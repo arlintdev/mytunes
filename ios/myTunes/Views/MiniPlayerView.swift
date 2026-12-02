@@ -23,6 +23,8 @@ struct MiniPlayerView: View {
             default:
                 expanded(track)
             }
+        } else {
+            EmptyView()
         }
     }
 

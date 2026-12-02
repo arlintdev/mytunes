@@ -6,22 +6,18 @@
 import SwiftUI
 
 struct PlaylistsView: View {
+    @Binding var path: NavigationPath
+
     @Environment(AppModel.self) private var app
-    @State private var model: PlaylistsViewModel?
     @State private var showingCreate = false
     @State private var newName = ""
     @State private var renaming: Playlist?
     @State private var renameText = ""
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let model {
-                    content(model)
-                } else {
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
+        let model = app.tabs.playlists
+        NavigationStack(path: $path) {
+            content(model)
             .myTunesBackground()
             .navigationTitle("Playlists")
             .navigationDestination(for: Playlist.self) { PlaylistDetailView(playlist: $0) }
@@ -37,7 +33,7 @@ struct PlaylistsView: View {
             .alert("New Playlist", isPresented: $showingCreate) {
                 TextField("Name", text: $newName)
                 Button("Create") {
-                    Task { await model?.create(name: newName) }
+                    Task { await model.create(name: newName) }
                 }
                 Button("Cancel", role: .cancel) {}
             }
@@ -47,16 +43,13 @@ struct PlaylistsView: View {
             )) {
                 TextField("Name", text: $renameText)
                 Button("Save") {
-                    if let renaming { Task { await model?.rename(renaming, to: renameText) } }
+                    if let renaming { Task { await model.rename(renaming, to: renameText) } }
                     renaming = nil
                 }
                 Button("Cancel", role: .cancel) { renaming = nil }
             }
         }
-        .task {
-            if model == nil { model = PlaylistsViewModel(api: app.api) }
-            await model?.load()
-        }
+        .task { await model.load() }
     }
 
     @ViewBuilder

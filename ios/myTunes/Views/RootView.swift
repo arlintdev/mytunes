@@ -48,6 +48,12 @@ struct SignedInView: View {
     @Environment(AppModel.self) private var app
     @State private var selection: TabIdentifier = .library
     @State private var showingNowPlaying = false
+    // Held here so a rebuild of the tab tree (which happens once, when the
+    // mini player first appears) does not throw away where the user was.
+    @State private var libraryPath = NavigationPath()
+    @State private var searchPath = NavigationPath()
+    @State private var requestsPath = NavigationPath()
+    @State private var playlistsPath = NavigationPath()
 
     enum TabIdentifier: Hashable {
         case library, search, requests, playlists
@@ -56,23 +62,26 @@ struct SignedInView: View {
     var body: some View {
         TabView(selection: $selection) {
             Tab("Library", systemImage: "square.stack", value: TabIdentifier.library) {
-                LibraryView()
+                LibraryView(path: $libraryPath)
             }
             Tab("Search", systemImage: "magnifyingglass", value: TabIdentifier.search) {
-                SearchView()
+                SearchView(path: $searchPath)
             }
             Tab("Requests", systemImage: "arrow.down.circle", value: TabIdentifier.requests) {
-                RequestsView()
+                RequestsView(path: $requestsPath)
             }
             Tab("Playlists", systemImage: "music.note.list", value: TabIdentifier.playlists) {
-                PlaylistsView()
+                PlaylistsView(path: $playlistsPath)
             }
         }
-        .tabViewBottomAccessory {
-            if app.player.currentTrack != nil {
-                MiniPlayerView { showingNowPlaying = true }
-            }
-        }
+        // An accessory with empty content still draws its glass capsule, so
+        // the modifier itself is applied conditionally. That changes the
+        // TabView's identity when playback first starts, which is why the
+        // navigation paths above and the view models on AppModel live outside
+        // this subtree.
+        .modifier(MiniPlayerAccessory(isActive: app.player.currentTrack != nil) {
+            showingNowPlaying = true
+        })
         .sheet(isPresented: $showingNowPlaying) {
             NowPlayingView()
         }
@@ -80,6 +89,21 @@ struct SignedInView: View {
             if let banner = app.banner {
                 BannerView(message: banner) { app.banner = nil }
             }
+        }
+    }
+}
+
+// MARK: - Mini player accessory
+
+private struct MiniPlayerAccessory: ViewModifier {
+    let isActive: Bool
+    let expand: () -> Void
+
+    func body(content: Content) -> some View {
+        if isActive {
+            content.tabViewBottomAccessory { MiniPlayerView(expand: expand) }
+        } else {
+            content
         }
     }
 }

@@ -8,8 +8,9 @@
 import SwiftUI
 
 struct LibraryView: View {
+    @Binding var path: NavigationPath
+
     @Environment(AppModel.self) private var app
-    @State private var model: LibraryViewModel?
     @State private var showingSettings = false
 
     private let columns = [
@@ -17,14 +18,9 @@ struct LibraryView: View {
     ]
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let model {
-                    content(model)
-                } else {
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
+        @Bindable var model = app.tabs.library
+        NavigationStack(path: $path) {
+            content(model)
             .myTunesBackground()
             .navigationTitle("Library")
             .toolbar {
@@ -32,7 +28,7 @@ struct LibraryView: View {
                     Button("Settings", systemImage: "gearshape") { showingSettings = true }
                         .accessibilityLabel("Settings")
                 }
-                if let model, model.section == .albums {
+                if model.section == .albums {
                     ToolbarItem(placement: .topBarLeading) {
                         Menu {
                             Picker("Sort", selection: Binding(
@@ -52,10 +48,7 @@ struct LibraryView: View {
             .navigationDestination(for: Artist.self) { ArtistDetailView(artist: $0) }
             .sheet(isPresented: $showingSettings) { SettingsView() }
         }
-        .task {
-            if model == nil { model = LibraryViewModel(api: app.api) }
-            await model?.load()
-        }
+        .task { await model.load() }
     }
 
     @ViewBuilder

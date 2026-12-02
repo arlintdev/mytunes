@@ -81,7 +81,7 @@ struct NowPlayingView: View {
             cornerRadius: 16
         )
         .aspectRatio(1, contentMode: .fit)
-        .frame(maxWidth: 340)
+        .frame(maxWidth: 340, maxHeight: 340)
         .padding(.horizontal, 32)
         .shadow(color: .black.opacity(0.6), radius: 28, y: 14)
         .scaleEffect(player.isPlaying ? 1 : 0.94)

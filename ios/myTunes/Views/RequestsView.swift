@@ -10,40 +10,34 @@
 import SwiftUI
 
 struct RequestsView: View {
+    @Binding var path: NavigationPath
+
     @Environment(AppModel.self) private var app
-    @State private var model: RequestsViewModel?
     @State private var pendingCancellation: MusicRequest?
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let model {
-                    content(model)
-                } else {
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
+        let model = app.tabs.requests
+        NavigationStack(path: $path) {
+            content(model)
             .myTunesBackground()
             .navigationTitle("Requests")
             .navigationDestination(for: Album.self) { AlbumDetailView(album: $0) }
             .toolbar {
-                if let model {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
-                            Picker("Filter", selection: Binding(
-                                get: { model.statusFilter },
-                                set: { model.statusFilter = $0 }
-                            )) {
-                                Text("All").tag(RequestStatus?.none)
-                                ForEach(RequestStatus.allCases, id: \.self) { status in
-                                    Text(status.label).tag(RequestStatus?.some(status))
-                                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Picker("Filter", selection: Binding(
+                            get: { model.statusFilter },
+                            set: { model.statusFilter = $0 }
+                        )) {
+                            Text("All").tag(RequestStatus?.none)
+                            ForEach(RequestStatus.allCases, id: \.self) { status in
+                                Text(status.label).tag(RequestStatus?.some(status))
                             }
-                        } label: {
-                            Label("Filter", systemImage: "line.3.horizontal.decrease.circle")
                         }
-                        .accessibilityLabel("Filter requests by status")
+                    } label: {
+                        Label("Filter", systemImage: "line.3.horizontal.decrease.circle")
                     }
+                    .accessibilityLabel("Filter requests by status")
                 }
             }
             .confirmationDialog(
@@ -56,7 +50,7 @@ struct RequestsView: View {
                 presenting: pendingCancellation
             ) { request in
                 Button("Cancel \(request.title)", role: .destructive) {
-                    Task { await model?.cancel(request) }
+                    Task { await model.cancel(request) }
                     pendingCancellation = nil
                 }
                 Button("Keep It", role: .cancel) { pendingCancellation = nil }
@@ -65,11 +59,10 @@ struct RequestsView: View {
             }
         }
         .task {
-            if model == nil { model = RequestsViewModel(api: app.api) }
-            await model?.load()
-            model?.startPolling()
+            await model.load()
+            model.startPolling()
         }
-        .onDisappear { model?.stopPolling() }
+        .onDisappear { model.stopPolling() }
     }
 
     @ViewBuilder

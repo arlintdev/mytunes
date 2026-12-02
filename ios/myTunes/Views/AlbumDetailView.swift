@@ -12,6 +12,11 @@ struct AlbumDetailView: View {
     @State private var model: AlbumDetailViewModel?
     @State private var showingPlaylistPicker = false
 
+    /// Navigation can hand us a stub album — a search result marked
+    /// `in_library` only carries `album_id`, a title and an artist — so prefer
+    /// the fully loaded record once `GET /library/albums/{id}` returns.
+    private var resolved: Album { model?.detail?.album ?? album }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
@@ -24,8 +29,8 @@ struct AlbumDetailView: View {
                     }
 
                     PlayShuffleButtons(
-                        play: { app.player.play(model.tracks, source: album.title) },
-                        shuffle: { app.player.play(model.tracks, source: album.title, shuffled: true) }
+                        play: { app.player.play(model.tracks, source: resolved.title) },
+                        shuffle: { app.player.play(model.tracks, source: resolved.title, shuffled: true) }
                     )
                     .padding(.horizontal, 16)
                     .disabled(model.tracks.isEmpty)
@@ -42,7 +47,7 @@ struct AlbumDetailView: View {
             .padding(.bottom, 28)
         }
         .myTunesBackground()
-        .navigationTitle(album.title)
+        .navigationTitle(resolved.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -72,22 +77,22 @@ struct AlbumDetailView: View {
     private var header: some View {
         VStack(spacing: 14) {
             ArtworkView(
-                source: .album(id: album.id),
-                seed: "\(album.artist) \(album.title)",
+                source: .album(id: resolved.id),
+                seed: "\(resolved.artist) \(resolved.title)",
                 size: .lg,
                 cornerRadius: 14
             )
-            .frame(maxWidth: 280)
             .aspectRatio(1, contentMode: .fit)
+            .frame(maxWidth: 280, maxHeight: 280)
             .shadow(color: .black.opacity(0.55), radius: 22, y: 12)
             .padding(.top, 8)
 
             VStack(spacing: 5) {
-                Text(album.title)
+                Text(resolved.title)
                     .font(.title2.bold())
                     .multilineTextAlignment(.center)
                     .foregroundStyle(Theme.primaryText)
-                Text(album.artist)
+                Text(resolved.artist)
                     .font(.headline)
                     .foregroundStyle(Theme.accent)
                 Text(subtitle)
@@ -100,9 +105,15 @@ struct AlbumDetailView: View {
 
     private var subtitle: String {
         var parts: [String] = []
-        if let year = album.year { parts.append(String(year)) }
-        parts.append("\(album.trackCount) track\(album.trackCount == 1 ? "" : "s")")
-        if album.durationS > 0 { parts.append(album.durationS.asApproximateDuration) }
+        if let year = resolved.year { parts.append(String(year)) }
+        // A stub album reports 0 tracks until the detail lands; fall back to
+        // what we have actually loaded.
+        let count = resolved.trackCount > 0 ? resolved.trackCount : (model?.tracks.count ?? 0)
+        if count > 0 { parts.append("\(count) track\(count == 1 ? "" : "s")") }
+        let duration = resolved.durationS > 0
+            ? resolved.durationS
+            : (model?.tracks.reduce(0) { $0 + $1.durationS } ?? 0)
+        if duration > 0 { parts.append(duration.asApproximateDuration) }
         return parts.joined(separator: " · ")
     }
 
@@ -143,7 +154,7 @@ struct AlbumDetailView: View {
 
     private var footer: some View {
         VStack(spacing: 2) {
-            if let added = album.addedAt {
+            if let added = resolved.addedAt {
                 Text("Added \(added.formatted(date: .abbreviated, time: .omitted))")
             }
             if let format = model?.tracks.first?.format {
@@ -157,6 +168,6 @@ struct AlbumDetailView: View {
 
     private func play(_ track: Track, in model: AlbumDetailViewModel) {
         guard let index = model.tracks.firstIndex(of: track) else { return }
-        app.player.play(model.tracks, startingAt: index, source: album.title)
+        app.player.play(model.tracks, startingAt: index, source: resolved.title)
     }
 }

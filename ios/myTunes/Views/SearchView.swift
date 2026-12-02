@@ -10,19 +10,15 @@
 import SwiftUI
 
 struct SearchView: View {
+    @Binding var path: NavigationPath
+
     @Environment(AppModel.self) private var app
-    @State private var model: SearchViewModel?
     @State private var toast: String?
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let model {
-                    content(model)
-                } else {
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
+        let model = app.tabs.search
+        NavigationStack(path: $path) {
+            content(model)
             .myTunesBackground()
             .navigationTitle("Search")
             .navigationDestination(for: Album.self) { AlbumDetailView(album: $0) }
@@ -40,9 +36,6 @@ struct SearchView: View {
                         .accessibilityAddTraits(.isStaticText)
                 }
             }
-        }
-        .task {
-            if model == nil { model = SearchViewModel(api: app.api) }
         }
     }
 
