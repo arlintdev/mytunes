@@ -76,6 +76,10 @@ func New(opts Options) (*Provider, error) {
 // Name implements provider.Provider.
 func (p *Provider) Name() string { return Name }
 
+// DisplayName implements provider.DisplayNamer: what a client puts on screen
+// for this source. It is the only provider string a client ever renders.
+func (p *Provider) DisplayName() string { return "Lidarr" }
+
 // Healthy implements provider.Provider.
 func (p *Provider) Healthy(ctx context.Context) error {
 	var st systemStatus

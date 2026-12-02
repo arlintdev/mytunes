@@ -29,6 +29,10 @@ func New() *Provider { return &Provider{} }
 // Name implements provider.Provider.
 func (p *Provider) Name() string { return Name }
 
+// DisplayName implements provider.DisplayNamer: what a client puts on screen
+// for this source.
+func (p *Provider) DisplayName() string { return "Added by Hand" }
+
 // Healthy implements provider.Provider. A provider that does nothing can never
 // be unreachable.
 func (p *Provider) Healthy(context.Context) error { return nil }

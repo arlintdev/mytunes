@@ -247,7 +247,12 @@ func buildRegistry(cfg *config.Config) (*provider.Registry, error) {
 		}
 	}
 
-	if cfg.LidarrURL != "" && cfg.LidarrAPIKey != "" {
+	// Selected, not merely configured. Leaving Lidarr's credentials in the
+	// environment must not register it behind the operator's back: whatever
+	// MYTUNES_PROVIDER lists is exactly what GET /api/v1/providers reports,
+	// and therefore exactly what the app offers. Taking a provider out of
+	// that list is how you turn it off.
+	if selected["lidarr"] && cfg.LidarrURL != "" && cfg.LidarrAPIKey != "" {
 		p, err := lidarr.New(lidarr.Options{
 			BaseURL:           cfg.LidarrURL,
 			APIKey:            cfg.LidarrAPIKey,
@@ -285,6 +290,17 @@ func buildRegistry(cfg *config.Config) (*provider.Registry, error) {
 
 	if err := reg.SetActive(cfg.ProviderName); err != nil {
 		return nil, err
+	}
+
+	// display_name is the only provider string the app ever renders, so a
+	// deployment may override it from configuration. A name that matches
+	// nothing registered is a typo worth saying out loud, not a failure: it
+	// only affects a label.
+	for name, display := range cfg.ProviderDisplayNames {
+		if err := reg.SetDisplayName(name, display); err != nil {
+			slog.Warn("ignoring a display-name override for an unregistered provider",
+				"provider", name, "display_name", display)
+		}
 	}
 	return reg, nil
 }

@@ -109,6 +109,10 @@ func (s *Server) Handler() http.Handler {
 	api("GET", "/me", s.handleMe)
 	api("POST", "/stream-token", s.handleStreamToken)
 
+	// Provider discovery. The client reads this after login and on resume and
+	// builds its UI from the answer; see docs/PLUGINS.md.
+	api("GET", "/providers", s.handleProviders)
+
 	api("GET", "/search", s.handleSearch)
 	api("POST", "/requests", s.handleCreateRequest)
 	api("GET", "/requests", s.handleListRequests)

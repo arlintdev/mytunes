@@ -457,3 +457,39 @@ func TestTokenTimingSettings(t *testing.T) {
 		}
 	})
 }
+
+// TestProviderDisplayNameOverrides covers the configuration half of the
+// promise that display_name is always presentable: a deployment can name any
+// provider, including one this repository has never heard of, without code.
+func TestProviderDisplayNameOverrides(t *testing.T) {
+	env := minimalEnv(t)
+	env["MYTUNES_PROVIDER_MANUAL_DISPLAY_NAME"] = "Dropped In By Hand"
+	env["MYTUNES_PROVIDER_MYPROVIDER_DISPLAY_NAME"] = "My Provider"
+	// An unset compose variable expands to empty and must not register as a
+	// blank display name.
+	env["MYTUNES_PROVIDER_BLANK_DISPLAY_NAME"] = "   "
+	// Neither a provider setting that is not a display name, nor a variable
+	// that merely looks similar, may be mistaken for one.
+	env["MYTUNES_PROVIDER_MYPROVIDER_URL"] = "http://myprovider:8080"
+	env["MYTUNES_DISPLAY_NAME"] = "not a provider"
+	setEnv(t, env)
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	if got := cfg.ProviderDisplayNames["manual"]; got != "Dropped In By Hand" {
+		t.Errorf("display name for manual = %q", got)
+	}
+	if got := cfg.ProviderDisplayNames["myprovider"]; got != "My Provider" {
+		t.Errorf("display name for myprovider = %q", got)
+	}
+	if _, ok := cfg.ProviderDisplayNames["blank"]; ok {
+		t.Error("a whitespace-only override was kept")
+	}
+	if len(cfg.ProviderDisplayNames) != 2 {
+		t.Errorf("display names = %v, want exactly the two real overrides",
+			cfg.ProviderDisplayNames)
+	}
+}

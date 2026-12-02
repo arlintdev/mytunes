@@ -559,3 +559,49 @@ reports it has finished writing now triggers a scan:
 
 The scheduled scan is unchanged and remains the backstop: this closes the
 latency, it is not a new route to completion.
+
+### 10.13 `GET /providers` — added, and `?provider=` on search
+
+`docs/PLUGINS.md` specifies provider discovery, and this is where it lands in
+the contract. `GET /api/v1/providers` is authenticated like the rest of the
+JSON API and answers with the shape PLUGINS.md gives:
+
+```json
+{ "providers": [ { "name": "youtube", "display_name": "YouTube",
+    "healthy": true,
+    "capabilities": { "search": true, "kinds": ["video"],
+                      "request": true, "cancel": true, "progress": true } } ] }
+```
+
+Points the client depends on, which §8's `/healthz` provider list does not
+give it:
+
+- `providers` is always an array. A server with no providers answers `[]`; it
+  is not an error, and it is how the app learns to be a pure library client.
+- `providers[0]` is the **active** provider — the one that serves a search
+  with no `provider=` parameter — and the rest follow in registration order.
+  There is no `active` field; the order carries it, which is what lets a
+  client default its source selector to the same provider the server would
+  have picked.
+- `display_name` is always non-empty. It is a configured override
+  (`MYTUNES_PROVIDER_<NAME>_DISPLAY_NAME`), else the provider's own display
+  name, else a presentable form of `name`. This matters because it is the only
+  provider string a client may render.
+- `capabilities` is **derived from the implementation**, never from a table of
+  provider names: each operation is called with a dead context and throwaway
+  arguments, and an `ErrUnsupported` answer — which §9 defines as permanent and
+  structural — is reported as `false`. A provider that is merely *down* keeps
+  its capabilities and gets `healthy: false`; capabilities describe what it is,
+  health describes how it is. `kinds` lists the kinds a provider can both find
+  and fetch, because a result that cannot be requested is a dead end.
+- Clients must treat an absent or unrecognised capability as `false` and an
+  unknown extra capability as ignorable, so a newer server cannot break a
+  shipped app.
+
+`GET /search` accordingly takes an optional `provider=<name>`, which is what
+makes the source selector PLUGINS.md requires mean anything: with more than one
+search-capable provider the client offers a choice and passes the chosen `name`
+back verbatim. Omitting it keeps the previous behaviour exactly — the active
+provider answers. A name that is not registered is `400 bad_request` (a stale
+client list is a parameter error, not an outage); a provider that cannot search
+is `503 provider_unavailable` as before.

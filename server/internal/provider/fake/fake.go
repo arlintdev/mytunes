@@ -126,6 +126,9 @@ func (p *Provider) RefFor(albumID string) string {
 // Name implements provider.Provider.
 func (p *Provider) Name() string { return p.name }
 
+// DisplayName implements provider.DisplayNamer.
+func (p *Provider) DisplayName() string { return "Sample Catalogue" }
+
 // Healthy implements provider.Provider.
 func (p *Provider) Healthy(context.Context) error {
 	p.mu.Lock()

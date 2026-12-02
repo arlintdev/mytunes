@@ -64,6 +64,15 @@ type Config struct {
 	// go to. It is the first entry in ProviderNames.
 	ProviderName string
 
+	// ProviderDisplayNames are MYTUNES_PROVIDER_<NAME>_DISPLAY_NAME overrides,
+	// keyed by lower-cased provider name.
+	//
+	// display_name is the only provider string a client ever renders
+	// (docs/PLUGINS.md), so being able to set it from configuration is how a
+	// deployment renames a source without an app update — and how a provider
+	// this repository has never heard of gets a presentable name at all.
+	ProviderDisplayNames map[string]string
+
 	// Lidarr provider
 	LidarrURL        string
 	LidarrAPIKey     string
@@ -97,6 +106,8 @@ func Load() (*Config, error) {
 	var missing []string
 
 	c := &Config{
+		ProviderDisplayNames: providerDisplayNames(os.Environ()),
+
 		ListenAddr:       envStr("LISTEN_ADDR", ":8080"),
 		MusicRoot:        envStr("MUSIC_ROOT", "/mnt/media/music"),
 		DataDir:          envStr("DATA_DIR", "/var/lib/mytunes"),
@@ -322,6 +333,34 @@ func splitProviders(s string) []string {
 		}
 		seen[name] = true
 		out = append(out, name)
+	}
+	return out
+}
+
+// providerDisplayNames picks MYTUNES_PROVIDER_<NAME>_DISPLAY_NAME out of the
+// environment.
+//
+// It reads the environment rather than taking a list of provider names, so a
+// provider added by configuration alone can be named by configuration alone —
+// the whole point of the plugin architecture is that adding one needs no code
+// here. Names are lower-cased to match registry keys; an empty value is
+// dropped so an unset compose variable does not blank out a display name.
+func providerDisplayNames(environ []string) map[string]string {
+	const suffix = "_DISPLAY_NAME"
+	prefix := envPrefix + "PROVIDER_"
+
+	out := make(map[string]string)
+	for _, entry := range environ {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok || !strings.HasPrefix(key, prefix) || !strings.HasSuffix(key, suffix) {
+			continue
+		}
+		name := strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(key, prefix), suffix))
+		value = strings.TrimSpace(value)
+		if name == "" || value == "" {
+			continue
+		}
+		out[name] = value
 	}
 	return out
 }

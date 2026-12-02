@@ -43,9 +43,9 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) error {
 		limit = searchMaxLimit
 	}
 
-	prov, err := s.Registry.Active()
+	prov, err := s.searchProvider(r)
 	if err != nil {
-		return apierr.ProviderUnavailable(err, "no acquisition provider is configured")
+		return err
 	}
 
 	results, err := prov.Search(r.Context(), q, kind, limit)
@@ -89,6 +89,31 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	return writeJSON(w, http.StatusOK, searchResponse{Results: results})
+}
+
+// searchProvider picks which provider serves this search.
+//
+// `?provider=<name>` names one from GET /api/v1/providers; without it the
+// active provider answers, which is what every client did before the parameter
+// existed. The parameter is what makes the source selector that appears when
+// more than one provider can search mean anything: the client passes back a
+// name it was given and never invents one.
+func (s *Server) searchProvider(r *http.Request) (provider.Provider, error) {
+	if name := strings.TrimSpace(r.URL.Query().Get("provider")); name != "" {
+		prov, err := s.Registry.Get(name)
+		if err != nil {
+			// A client holding a list from before a provider was removed gets
+			// a plain parameter error and re-reads /providers; it is not an
+			// outage, and it must not look like one.
+			return nil, apierr.BadRequest("unknown provider %q", name)
+		}
+		return prov, nil
+	}
+	prov, err := s.Registry.Active()
+	if err != nil {
+		return nil, apierr.ProviderUnavailable(err, "no acquisition provider is configured")
+	}
+	return prov, nil
 }
 
 type createRequestBody struct {
@@ -305,7 +330,7 @@ func (s *Server) decorateRequest(req model.Request) model.Request {
 func providerError(err error, what string) error {
 	switch {
 	case errors.Is(err, provider.ErrUnsupported):
-		return apierr.ProviderUnavailable(err, "the active provider does not support %s", what)
+		return apierr.ProviderUnavailable(err, "this provider does not support %s", what)
 	case errors.Is(err, provider.ErrNotFound):
 		return apierr.NotFound("the provider has no record of this")
 	default:
