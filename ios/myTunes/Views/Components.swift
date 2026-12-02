@@ -31,13 +31,14 @@ struct TrackRow: View {
     ///
     /// Where it *is* offered the affordance is deliberately heavier than its
     /// neighbours: last in the trailing swipe set so a full swipe cannot reach
-    /// it, `.destructive` in the menu, and never performed without the
-    /// confirmation below.
+    /// it, and `.destructive` in the menu.
+    ///
+    /// It means "the user asked to delete this", **not** "delete this". The
+    /// row does not confirm and must not: see `deleteTrackConfirmation`.
     var onDelete: (() -> Void)?
 
     @Environment(AppModel.self) private var app
     @State private var showingPlaylistPicker = false
-    @State private var showingDeleteConfirmation = false
 
     var body: some View {
         Button(action: onPlay) {
@@ -115,7 +116,7 @@ struct TrackRow: View {
             // land on this one.
             if onDelete != nil {
                 Button(role: .destructive) {
-                    showingDeleteConfirmation = true
+                    onDelete?()
                 } label: {
                     Label("Delete", systemImage: "trash")
                 }
@@ -140,55 +141,13 @@ struct TrackRow: View {
                 // a different kind of thing from the four above it.
                 Divider()
                 Button("Delete from Library…", systemImage: "trash", role: .destructive) {
-                    showingDeleteConfirmation = true
+                    onDelete?()
                 }
             }
         }
         .sheet(isPresented: $showingPlaylistPicker) {
             AddToPlaylistSheet(trackIDs: [track.id])
         }
-        // The confirmation names the track, because "Delete" on its own is
-        // not enough to act on: on a phone the row that was swiped is under
-        // your thumb and may not be the row you meant. The title carries the
-        // title and the artist; the message says what the consequence
-        // actually is, which is that it goes for everyone and not just here.
-        //
-        // An alert, not a confirmationDialog, and that is the whole point.
-        // A confirmationDialog is anchored to the view that presents it, and
-        // this one is presented by a row inside a List. Tapping Delete in the
-        // swipe actions closes the swipe, the row is laid out again, and the
-        // anchor is pulled out from under a presentation that is still going
-        // up — which dismissed the dialog on the way in, and crashed.
-        //
-        // An alert is presented at the window and is centred, so it has no
-        // anchor to lose and nothing about the row moving can reach it. The
-        // two sibling confirmations in this app (cancel a request, sign out)
-        // are attached to their *screen* rather than to a row, which is why
-        // they were never affected.
-        .alert(
-            "Delete “\(track.title)”?",
-            isPresented: $showingDeleteConfirmation
-        ) {
-            Button("Delete Song", role: .destructive) { onDelete?() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(deleteWarning)
-        }
-    }
-
-    /// What deleting actually does, in the user's terms.
-    ///
-    /// It says the library and not "this list", because a track deleted from a
-    /// playlist leaves the playlist *and* the library and that is the part
-    /// worth being sure about. It does not promise a recovery route: the audio
-    /// is kept on the server for a while, but recovering it is a thing done on
-    /// the server, and an app that says "you can undo this" when the app
-    /// cannot undo it would be lying.
-    private var deleteWarning: String {
-        let who = track.artist.isEmpty ? track.album : track.artist
-        let subject = who.isEmpty ? "This song" : "“\(track.title)” by \(who)"
-        return "\(subject) will be removed from your library, "
-            + "including every playlist and any offline copy on this iPhone."
     }
 
     @ViewBuilder private var leading: some View {
@@ -454,4 +413,62 @@ struct AddToPlaylistSheet: View {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
     }
+}
+
+// MARK: - Delete confirmation
+
+extension View {
+    /// The one place a track deletion is confirmed.
+    ///
+    /// Attach this to a *screen*, never to a row, and have the row's
+    /// `onDelete` set the binding. The reason is presentation lifetime: a row
+    /// in a `List` is not a stable place to present from. Tapping Delete in
+    /// the swipe actions closes the swipe, SwiftUI re-identifies the row and
+    /// re-runs its body, and `@State` on the row is reset — which tore down a
+    /// presentation that was still going up. The symptom was an alert that
+    /// vanished before it could be tapped, and a crash on the next attempt
+    /// racing the presentation that never finished cleanly. Changing the
+    /// presentation style did not fix it and could not: the bug was where the
+    /// state lived, not what it drew.
+    ///
+    /// A screen outlives every row in it, so the binding survives the row
+    /// being rebuilt, and the track to delete travels in the binding rather
+    /// than being implied by whichever view happens to be presenting.
+    ///
+    /// The confirmation names the track because "Delete" alone is not enough
+    /// to act on — on a phone the swiped row is under your thumb and may not
+    /// be the row you meant. It does not promise a recovery route: the audio
+    /// is kept on the server for a while, but recovering it is a server-side
+    /// job, and an app that says "you can undo this" when the app cannot
+    /// would be lying.
+    func deleteTrackConfirmation(
+        for pending: Binding<Track?>,
+        perform delete: @escaping (Track) -> Void
+    ) -> some View {
+        alert(
+            "Delete “\(pending.wrappedValue?.title ?? "Song")”?",
+            isPresented: Binding(
+                get: { pending.wrappedValue != nil },
+                set: { if !$0 { pending.wrappedValue = nil } }
+            ),
+            presenting: pending.wrappedValue
+        ) { track in
+            Button("Delete Song", role: .destructive) { delete(track) }
+            Button("Cancel", role: .cancel) { pending.wrappedValue = nil }
+        } message: { track in
+            Text(deleteTrackWarning(for: track))
+        }
+    }
+}
+
+/// What deleting actually does, in the user's terms.
+///
+/// It says the library and not "this list", because a track deleted from a
+/// playlist leaves the playlist *and* the library, and that is the part worth
+/// being sure about.
+func deleteTrackWarning(for track: Track) -> String {
+    let who = track.artist.isEmpty ? track.album : track.artist
+    let subject = who.isEmpty ? "This song" : "“\(track.title)” by \(who)"
+    return "\(subject) will be removed from your library, "
+        + "including every playlist and any offline copy on this device."
 }

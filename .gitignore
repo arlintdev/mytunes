@@ -55,3 +55,4 @@ fastlane/test_output
 
 # App Store Connect account identifiers (see release/asc)
 release/.asc.env
+.claude/worktrees/

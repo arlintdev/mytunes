@@ -11,6 +11,7 @@ struct AlbumDetailView: View {
     @Environment(AppModel.self) private var app
     @State private var model: AlbumDetailViewModel?
     @State private var showingPlaylistPicker = false
+    @State private var pendingDeletion: Track?
 
     /// Navigation can hand us a stub album — a search result marked
     /// `in_library` only carries `album_id`, a title and an artist — so prefer
@@ -48,6 +49,16 @@ struct AlbumDetailView: View {
         }
         .myTunesBackground()
         .navigationTitle(resolved.title)
+        // Presented by the screen, not by the row that asked. See
+        // `deleteTrackConfirmation` for why that distinction is the fix.
+        .deleteTrackConfirmation(for: $pendingDeletion) { track in
+            guard let model else { return }
+            Task {
+                if await model.delete(track) {
+                    app.player.forgetDeletedTrack(trackID: track.id)
+                }
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -144,13 +155,7 @@ struct AlbumDetailView: View {
                                     app.player.updateFavorite(trackID: track.id, favorite: !track.favorite)
                                 }
                             },
-                            onDelete: {
-                                Task {
-                                    if await model.delete(track) {
-                                        app.player.forgetDeletedTrack(trackID: track.id)
-                                    }
-                                }
-                            }
+                            onDelete: { pendingDeletion = track }
                         )
                         .padding(.horizontal, 16)
                         .padding(.vertical, 11)

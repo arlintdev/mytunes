@@ -140,6 +140,7 @@ struct PlaylistDetailView: View {
     @Environment(AppModel.self) private var app
     @State private var model: PlaylistDetailViewModel?
     @State private var isEditing = false
+    @State private var pendingDeletion: Track?
 
     var body: some View {
         Group {
@@ -151,6 +152,16 @@ struct PlaylistDetailView: View {
         }
         .myTunesBackground()
         .navigationTitle(playlist.name)
+        // Presented by the screen, not by the row that asked. See
+        // `deleteTrackConfirmation` for why that distinction is the fix.
+        .deleteTrackConfirmation(for: $pendingDeletion) { track in
+            guard let model else { return }
+            Task {
+                if await model.delete(track) {
+                    app.player.forgetDeletedTrack(trackID: track.id)
+                }
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -214,13 +225,7 @@ struct PlaylistDetailView: View {
                                 app.player.play(model.tracks, startingAt: index, source: playlist.name)
                             },
                             onToggleFavorite: { Task { await model.toggleFavorite(track) } },
-                            onDelete: {
-                                Task {
-                                    if await model.delete(track) {
-                                        app.player.forgetDeletedTrack(trackID: track.id)
-                                    }
-                                }
-                            }
+                            onDelete: { pendingDeletion = track }
                         )
                         .listRowBackground(Theme.background)
                         .listRowSeparatorTint(Theme.hairline)

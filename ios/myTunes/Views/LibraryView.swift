@@ -17,6 +17,7 @@ struct LibraryView: View {
 
     @Environment(AppModel.self) private var app
     @State private var showingSettings = false
+    @State private var pendingDeletion: Track?
 
     private let columns = [
         GridItem(.adaptive(minimum: 150, maximum: 240), spacing: 16)
@@ -28,6 +29,11 @@ struct LibraryView: View {
             content(model)
             .myTunesBackground()
             .navigationTitle("Library")
+            // Presented by the screen, not by the row that asked. See
+            // `deleteTrackConfirmation` for why that distinction is the fix.
+            .deleteTrackConfirmation(for: $pendingDeletion) { track in
+                Task { await delete(track, in: app.tabs.library) }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Settings", systemImage: "gearshape") { showingSettings = true }
@@ -234,7 +240,7 @@ struct LibraryView: View {
                                 app.player.play(tracks, startingAt: index, source: "Songs")
                             },
                             onToggleFavorite: { Task { await model.toggleFavorite(track) } },
-                            onDelete: { Task { await delete(track, in: model) } }
+                            onDelete: { pendingDeletion = track }
                         )
                         .listRowBackground(Theme.background)
                         .listRowSeparatorTint(Theme.hairline)
@@ -295,7 +301,7 @@ struct LibraryView: View {
                                 }
                             },
                             onToggleFavorite: { Task { await model.toggleFavorite(track) } },
-                            onDelete: { Task { await delete(track, in: model) } }
+                            onDelete: { pendingDeletion = track }
                         )
                         .listRowBackground(Theme.background)
                         .listRowSeparatorTint(Theme.hairline)
