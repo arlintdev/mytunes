@@ -15,7 +15,7 @@
 
 import Foundation
 
-actor MockAPIClient: MyTunesAPI, FamilyAdminAPI {
+actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
 
     // MARK: Stored state
 
@@ -294,6 +294,19 @@ actor MockAPIClient: MyTunesAPI, FamilyAdminAPI {
     }
 
     func forgetDevice(_ deviceID: String) async throws {}
+
+    // MARK: Connected agents (demo)
+
+    private var demoAgents: [ConnectedAgent] = [
+        ConnectedAgent(id: 1, name: "Claude", createdAt: .now.addingTimeInterval(-86_400 * 3),
+                       lastUsedAt: .now.addingTimeInterval(-3_600)),
+    ]
+
+    func connectedAgents() async throws -> [ConnectedAgent] { demoAgents }
+
+    func disconnectAgent(id: Int) async throws {
+        demoAgents.removeAll { $0.id == id }
+    }
 
     // MARK: Family accounts (demo)
 

@@ -50,6 +50,21 @@ struct SettingsView: View {
                     }
                 }
 
+                // Every account, children included: an agent can only ever do
+                // what the account that connected it can. Not in demo mode,
+                // which has no server for an agent to reach.
+                if !app.isDemoMode, app.agentsAPI != nil {
+                    Section {
+                        NavigationLink {
+                            ConnectedAgentsView()
+                        } label: {
+                            Label("Connected Agents", systemImage: "sparkles")
+                        }
+                    } footer: {
+                        Text("Let an AI agent like Claude search, request and organise your music.")
+                    }
+                }
+
                 playbackSection
 
                 offlineSection

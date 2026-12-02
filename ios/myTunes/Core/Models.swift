@@ -793,3 +793,18 @@ extension Int {
         return m == 0 ? "\(h) hr" : "\(h) hr \(m) min"
     }
 }
+
+
+/// An AI agent this account connected over MCP (docs/API.md §16.3).
+struct ConnectedAgent: Decodable, Sendable, Identifiable, Hashable {
+    var id: Int
+    var name: String
+    var createdAt: Date?
+    var lastUsedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name
+        case createdAt = "created_at"
+        case lastUsedAt = "last_used_at"
+    }
+}

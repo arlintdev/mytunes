@@ -188,6 +188,16 @@ struct AccountChange: Encodable, Sendable {
     }
 }
 
+// MARK: - Connected agents (§16.3)
+
+/// The agents this account has connected over MCP, and disconnecting them.
+/// Separate from `MyTunesAPI` for the same reason as `FamilyAdminAPI`: it is
+/// its own capability, and test stubs need not implement it.
+protocol ConnectedAgentsAPI: Sendable {
+    func connectedAgents() async throws -> [ConnectedAgent]
+    func disconnectAgent(id: Int) async throws
+}
+
 // MARK: - Sign-in method defaults
 
 extension MyTunesAPI {

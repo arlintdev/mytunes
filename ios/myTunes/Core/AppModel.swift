@@ -469,6 +469,12 @@ final class AppModel {
         return api as? any FamilyAdminAPI
     }
 
+    /// Agents connected over MCP, for Settings. Every account has its own,
+    /// children included — an agent can do only what its account can.
+    var agentsAPI: (any ConnectedAgentsAPI)? {
+        api as? any ConnectedAgentsAPI
+    }
+
     var currentUser: User? {
         if case .signedIn(let user) = phase { return user }
         return nil

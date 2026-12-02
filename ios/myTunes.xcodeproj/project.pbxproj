@@ -38,6 +38,7 @@
 		9BE9F4C3AAA26DC7E0D4353A /* ArtistDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A4547F87DCF4977ADF5E2C /* ArtistDetailView.swift */; };
 		9F6909CD20FFBFCE40939FEE /* Artwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = B77955F98F47DC5B74EEDFCF /* Artwork.swift */; };
 		1107F2CCD376FB01DD5C72FA /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = A119F5B2E4E67A1395012BA4 /* Components.swift */; };
+		0D80D3DF06B30095C483B508 /* ConnectedAgentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EED04355A31751D0FAF7EC84 /* ConnectedAgentsView.swift */; };
 		F14CA7BB19819B644563E8B9 /* DevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3652F16C11AB9B98A222A09F /* DevicesView.swift */; };
 		7179DB75FB38EADC482E5EE5 /* FamilyViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 283CA41032CD653372F06AC2 /* FamilyViews.swift */; };
 		2833FEEA6169CD56B9D7690C /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02B9EA558B7FB53EEAEA0CCF /* LibraryView.swift */; };
@@ -95,6 +96,7 @@
 		4609375C6ED87BAB04ADD546 /* ArtistDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A4547F87DCF4977ADF5E2C /* ArtistDetailView.swift */; };
 		1BDF4392AA5724788A249AF7 /* Artwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = B77955F98F47DC5B74EEDFCF /* Artwork.swift */; };
 		D824FAF39F11347535856A8D /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = A119F5B2E4E67A1395012BA4 /* Components.swift */; };
+		7F7F822A84575E1A79AC558C /* ConnectedAgentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EED04355A31751D0FAF7EC84 /* ConnectedAgentsView.swift */; };
 		7E66EDE0013B5F148B8FFD62 /* DevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3652F16C11AB9B98A222A09F /* DevicesView.swift */; };
 		A75AD90DD26A304BD5379C67 /* FamilyViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 283CA41032CD653372F06AC2 /* FamilyViews.swift */; };
 		D4F15EC7A35B50A0EEAA9E93 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02B9EA558B7FB53EEAEA0CCF /* LibraryView.swift */; };
@@ -151,6 +153,7 @@
 		A4A4547F87DCF4977ADF5E2C /* ArtistDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ArtistDetailView.swift"; sourceTree = "<group>"; };
 		B77955F98F47DC5B74EEDFCF /* Artwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Artwork.swift"; sourceTree = "<group>"; };
 		A119F5B2E4E67A1395012BA4 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Components.swift"; sourceTree = "<group>"; };
+		EED04355A31751D0FAF7EC84 /* ConnectedAgentsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ConnectedAgentsView.swift"; sourceTree = "<group>"; };
 		3652F16C11AB9B98A222A09F /* DevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DevicesView.swift"; sourceTree = "<group>"; };
 		283CA41032CD653372F06AC2 /* FamilyViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FamilyViews.swift"; sourceTree = "<group>"; };
 		02B9EA558B7FB53EEAEA0CCF /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LibraryView.swift"; sourceTree = "<group>"; };
@@ -303,6 +306,7 @@
 				A4A4547F87DCF4977ADF5E2C /* ArtistDetailView.swift */,
 				B77955F98F47DC5B74EEDFCF /* Artwork.swift */,
 				A119F5B2E4E67A1395012BA4 /* Components.swift */,
+				EED04355A31751D0FAF7EC84 /* ConnectedAgentsView.swift */,
 				3652F16C11AB9B98A222A09F /* DevicesView.swift */,
 				283CA41032CD653372F06AC2 /* FamilyViews.swift */,
 				02B9EA558B7FB53EEAEA0CCF /* LibraryView.swift */,
@@ -544,6 +548,7 @@
 				9BE9F4C3AAA26DC7E0D4353A /* ArtistDetailView.swift in Sources */,
 				9F6909CD20FFBFCE40939FEE /* Artwork.swift in Sources */,
 				1107F2CCD376FB01DD5C72FA /* Components.swift in Sources */,
+				0D80D3DF06B30095C483B508 /* ConnectedAgentsView.swift in Sources */,
 				F14CA7BB19819B644563E8B9 /* DevicesView.swift in Sources */,
 				7179DB75FB38EADC482E5EE5 /* FamilyViews.swift in Sources */,
 				2833FEEA6169CD56B9D7690C /* LibraryView.swift in Sources */,
@@ -597,6 +602,7 @@
 				4609375C6ED87BAB04ADD546 /* ArtistDetailView.swift in Sources */,
 				1BDF4392AA5724788A249AF7 /* Artwork.swift in Sources */,
 				D824FAF39F11347535856A8D /* Components.swift in Sources */,
+				7F7F822A84575E1A79AC558C /* ConnectedAgentsView.swift in Sources */,
 				7E66EDE0013B5F148B8FFD62 /* DevicesView.swift in Sources */,
 				A75AD90DD26A304BD5379C67 /* FamilyViews.swift in Sources */,
 				D4F15EC7A35B50A0EEAA9E93 /* LibraryView.swift in Sources */,

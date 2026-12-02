@@ -15,7 +15,7 @@ import OSLog
 
 private let log = Logger(subsystem: "dev.notdone.mytunes", category: "api")
 
-actor APIClient: MyTunesAPI, FamilyAdminAPI {
+actor APIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
 
     // MARK: Stored state
 
@@ -504,6 +504,17 @@ actor APIClient: MyTunesAPI, FamilyAdminAPI {
 
     func forgetDevice(_ deviceID: String) async throws {
         try await sendNoContent(.delete, "playback/devices/\(deviceID)")
+    }
+
+    // MARK: Connected agents
+
+    func connectedAgents() async throws -> [ConnectedAgent] {
+        struct Envelope: Decodable, Sendable { let agents: [ConnectedAgent]? }
+        return try await send(.get, "me/agents", as: Envelope.self).agents ?? []
+    }
+
+    func disconnectAgent(id: Int) async throws {
+        try await sendNoContent(.delete, "me/agents/\(id)")
     }
 
     // MARK: Family accounts (admin)

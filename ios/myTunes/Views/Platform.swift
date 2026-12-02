@@ -19,6 +19,11 @@
 //
 
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 // MARK: - Which machine this is
 
@@ -177,4 +182,19 @@ extension View {
             .submitLabel(.next)
         #endif
     }
+}
+
+// MARK: - Clipboard
+
+/// Puts text on the system clipboard — the pasteboard on iOS, the general
+/// pasteboard on macOS, which clears what was there first or the new string
+/// is appended to the old types rather than replacing them.
+@MainActor
+func copyToPasteboard(_ text: String) {
+    #if os(macOS)
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+    #else
+    UIPasteboard.general.string = text
+    #endif
 }
