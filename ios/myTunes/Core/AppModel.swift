@@ -46,6 +46,10 @@ final class AppModel {
     private var providersReadAt: Date?
 
     let player: PlayerEngine
+    /// Offline copies of favourites. Owned here because it outlives every
+    /// view: a download has to keep going while the user is somewhere else in
+    /// the app, or in another app entirely.
+    let offline: OfflineManager
     /// Session-scoped view models. Held here rather than in each tab so the
     /// library is fetched once per session, and so nothing is re-fetched when
     /// SwiftUI rebuilds the tab tree.
@@ -77,36 +81,42 @@ final class AppModel {
         let compiledForMock = false
         #endif
 
+        // Resolved first, then handed to everything that needs it, so the
+        // player, the offline store and the view models cannot disagree about
+        // which client is live.
+        let client: any MyTunesAPI
+        let demo: Bool
+        let server: URL?
+
         if launchWantsMock || compiledForMock {
-            let mock = MockAPIClient(autoSignIn: false)
-            api = mock
-            isDemoMode = true
-            serverURL = nil
-            player = PlayerEngine(api: mock)
-            tabs = TabViewModels(api: mock)
+            client = MockAPIClient(autoSignIn: false)
+            demo = true
+            server = nil
             log.notice("Launched in demo mode (mock API)")
         } else if let stored = ServerSettings.serverURL {
             // With biometric unlock on, the client starts with no credentials
             // at all: the only way to them is through a satisfied LAContext.
-            let client = APIClient(
+            client = APIClient(
                 serverURL: stored,
                 loadCredentialsEagerly: !BiometricLock.isEnabled
             )
-            api = client
-            isDemoMode = false
-            serverURL = stored
-            player = PlayerEngine(api: client)
-            tabs = TabViewModels(api: client)
+            demo = false
+            server = stored
         } else {
             // No server yet: park a mock behind the protocol so nothing is
             // optional downstream. The login screen is what the user sees.
-            let mock = MockAPIClient(autoSignIn: false)
-            api = mock
-            isDemoMode = true
-            serverURL = nil
-            player = PlayerEngine(api: mock)
-            tabs = TabViewModels(api: mock)
+            client = MockAPIClient(autoSignIn: false)
+            demo = true
+            server = nil
         }
+
+        api = client
+        isDemoMode = demo
+        serverURL = server
+        let offline = OfflineManager(api: client)
+        self.offline = offline
+        player = PlayerEngine(api: client)
+        tabs = TabViewModels(api: client, offline: offline)
     }
 
     private static func launchArgumentsRequestMock() -> Bool {
@@ -272,8 +282,9 @@ final class AppModel {
         serverURL = url
         isDemoMode = false
         api = client
-        tabs = TabViewModels(api: client)
+        tabs = TabViewModels(api: client, offline: offline)
         player.replaceAPI(client)
+        offline.replaceAPI(client)
         isHandlingExpiry = false
         await installSessionExpiryHandler()
         // Honour an already-on preference for the item login just wrote.
@@ -291,14 +302,17 @@ final class AppModel {
         api = mock
         isDemoMode = true
         serverURL = nil
-        tabs = TabViewModels(api: mock)
+        tabs = TabViewModels(api: mock, offline: offline)
         player.replaceAPI(mock)
+        offline.replaceAPI(mock)
         phase = .signedIn(User(id: 1, username: "demo", displayName: "Demo", isAdmin: true))
         await refreshServerState()
     }
 
     func signOut() async {
         await player.stopAndClear()
+        // Both the track ids and the bytes belong to the server being left.
+        offline.purge()
         await api.logout()
         if !isDemoMode { ServerSettings.serverURL = nil }
         serverURL = nil
@@ -310,8 +324,9 @@ final class AppModel {
         let mock = MockAPIClient(autoSignIn: false)
         api = mock
         isDemoMode = true
-        tabs = TabViewModels(api: mock)
+        tabs = TabViewModels(api: mock, offline: offline)
         player.replaceAPI(mock)
+        offline.replaceAPI(mock)
         phase = .signedOut
     }
 
@@ -353,6 +368,10 @@ final class AppModel {
     func refreshServerState() async {
         await refreshHealth()
         await refreshProviders()
+        // Favourites can have changed on another device, or while this one was
+        // offline, so the kept set is reconciled whenever a session begins or
+        // resumes. It is a no-op unless the setting is on.
+        await offline.synchronise()
     }
 
     /// Called when the app comes back to the foreground. The provider set is
@@ -392,8 +411,8 @@ final class TabViewModels {
     let requests: RequestsViewModel
     let playlists: PlaylistsViewModel
 
-    init(api: any MyTunesAPI) {
-        library = LibraryViewModel(api: api)
+    init(api: any MyTunesAPI, offline: OfflineManager? = nil) {
+        library = LibraryViewModel(api: api, offline: offline)
         search = SearchViewModel(api: api)
         requests = RequestsViewModel(api: api)
         playlists = PlaylistsViewModel(api: api)

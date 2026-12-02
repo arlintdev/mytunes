@@ -62,9 +62,14 @@ final class LibraryViewModel {
     private(set) var tracksTruncated = false
 
     private let api: any MyTunesAPI
+    /// Favouriting is the gesture that means "keep this with me", so every
+    /// toggle is reported here. Optional because previews and tests build view
+    /// models without one.
+    private let offline: OfflineManager?
 
-    init(api: any MyTunesAPI) {
+    init(api: any MyTunesAPI, offline: OfflineManager? = nil) {
         self.api = api
+        self.offline = offline
         // Restored, not defaulted: the order the user chose is theirs.
         let stored = UserDefaults.standard.string(forKey: Self.trackSortKey) ?? ""
         trackSort = TrackSort(rawValue: stored) ?? .title
@@ -262,6 +267,9 @@ final class LibraryViewModel {
             } else {
                 favorites.removeAll { $0.id == track.id }
             }
+            var updated = track
+            updated.favorite = newValue
+            offline?.favoriteChanged(updated, isFavorite: newValue)
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }

@@ -36,6 +36,8 @@ struct SettingsView: View {
                     }
                 }
 
+                offlineSection
+
                 if !app.isDemoMode {
                     biometricSection
                 }
@@ -115,6 +117,56 @@ struct SettingsView: View {
                 app.refreshBiometricAvailability()
                 await app.refreshHealth()
             }
+        }
+    }
+
+    // MARK: Offline favourites
+
+    /// One switch. After it, favouriting a track is what says "keep this with
+    /// me", and the space it uses is on screen rather than a mystery.
+    @ViewBuilder
+    private var offlineSection: some View {
+        Section {
+            Toggle(isOn: Binding(
+                get: { app.offline.isEnabled },
+                set: { on in Task { await app.offline.setEnabled(on) } }
+            )) {
+                Label("Keep Favourites Offline", systemImage: "arrow.down.circle")
+            }
+
+            if app.offline.isEnabled {
+                LabeledContent("Kept") {
+                    Text("\(app.offline.storedCount) \(app.offline.storedCount == 1 ? "track" : "tracks")")
+                }
+                LabeledContent("Space Used", value: app.offline.usedDescription)
+                if app.offline.isWorking {
+                    HStack {
+                        Label("Downloading", systemImage: "arrow.down")
+                        Spacer()
+                        Text("\(app.offline.activeCount) left")
+                            .foregroundStyle(Theme.secondaryText)
+                        ProgressView().controlSize(.small)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                if let error = app.offline.lastError {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                }
+            }
+        } header: {
+            Text("Offline")
+        } footer: {
+            Text(
+                app.offline.isEnabled
+                    ? "Every track you favourite is downloaded to this iPhone and played from "
+                        + "here instead of the network. Unfavouriting a track gives the space back, "
+                        + "and turning this off deletes all of it."
+                    : "Favourite a track and myTunes will keep a copy on this iPhone, so it plays "
+                        + "with no network at all. Off by default; nothing is downloaded until you "
+                        + "turn it on."
+            )
         }
     }
 

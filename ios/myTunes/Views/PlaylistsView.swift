@@ -159,7 +159,9 @@ struct PlaylistDetailView: View {
             }
         }
         .task {
-            if model == nil { model = PlaylistDetailViewModel(api: app.api, playlistID: playlist.id) }
+            if model == nil {
+                model = PlaylistDetailViewModel(api: app.api, playlistID: playlist.id, offline: app.offline)
+            }
             await model?.load()
         }
     }

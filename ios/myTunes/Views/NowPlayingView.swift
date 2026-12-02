@@ -253,8 +253,15 @@ struct NowPlayingView: View {
 
     private func toggleFavorite(_ track: Track) async {
         let newValue = !track.favorite
-        try? await app.api.setFavorite(trackID: track.id, favorite: newValue)
+        do {
+            try await app.api.setFavorite(trackID: track.id, favorite: newValue)
+        } catch {
+            return
+        }
         player.updateFavorite(trackID: track.id, favorite: newValue)
+        var updated = track
+        updated.favorite = newValue
+        app.offline.favoriteChanged(updated, isFavorite: newValue)
     }
 }
 

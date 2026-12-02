@@ -480,11 +480,26 @@ actor APIClient: MyTunesAPI {
     // MARK: - MyTunesAPI: media URLs
 
     /// `POST /stream-token`, cached until shortly before expiry.
-    private func currentStreamToken() async throws -> String {
-        if let streamToken, let streamTokenExpiry, streamTokenExpiry.timeIntervalSinceNow > 60 {
+    ///
+    /// `minimumRemaining` is how much of the token's hour a caller needs to
+    /// still be there. A minute is plenty for playback, which re-fetches on a
+    /// 401 and resumes where it was; a background download that 401s halfway
+    /// has to start the whole file again, so it asks for more.
+    private func currentStreamToken(minimumRemaining: TimeInterval = 60) async throws -> String {
+        if let streamToken, let streamTokenExpiry,
+           streamTokenExpiry.timeIntervalSinceNow > minimumRemaining {
             return streamToken
         }
-        if let streamTokenTask { return try await streamTokenTask.value }
+        if let streamTokenTask {
+            let token = try await streamTokenTask.value
+            // The flight we joined may have been started by a caller with a
+            // shorter need than ours, so the expiry is re-checked rather than
+            // assumed. In practice a fresh token has the full hour and this is
+            // always satisfied; it falls through to minting one if it is not.
+            if let streamTokenExpiry, streamTokenExpiry.timeIntervalSinceNow > minimumRemaining {
+                return token
+            }
+        }
 
         let task = Task<String, Error> { [weak self] in
             guard let self else { throw APIError.cancelled }
@@ -509,6 +524,16 @@ actor APIClient: MyTunesAPI {
 
     func streamURL(for track: Track) async throws -> URL {
         let token = try await currentStreamToken()
+        guard let url = mediaURL(forPath: track.streamURL, token: token, size: nil) else {
+            throw APIError.transport("Could not build a stream URL for track \(track.id)")
+        }
+        return url
+    }
+
+    /// Ten minutes of token life, which is long enough for any single track at
+    /// the bitrates this library holds, on a connection worth downloading over.
+    func downloadURL(for track: Track) async throws -> URL {
+        let token = try await currentStreamToken(minimumRemaining: 600)
         guard let url = mediaURL(forPath: track.streamURL, token: token, size: nil) else {
             throw APIError.transport("Could not build a stream URL for track \(track.id)")
         }

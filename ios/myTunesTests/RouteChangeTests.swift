@@ -172,7 +172,13 @@ final class RouteChangeEngineTests: XCTestCase {
     private func makeEngine(sessionActive: Bool) -> (PlayerEngine, FakeAudioSession) {
         let session = FakeAudioSession()
         session.isActive = sessionActive
-        let engine = PlayerEngine(api: MockAPIClient(autoSignIn: false), session: session)
+        let engine = PlayerEngine(
+            api: MockAPIClient(autoSignIn: false),
+            session: session,
+            // A folder of its own: these tests must not see, or leave, files
+            // belonging to anything else.
+            offline: OfflineLibrary(folderName: "RouteChangeTests")
+        )
         // Constructing the engine sets the category, which is a configure and
         // not an activate.
         XCTAssertEqual(session.configureCount, 1)

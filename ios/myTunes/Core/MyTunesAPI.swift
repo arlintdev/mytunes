@@ -11,7 +11,7 @@
 
 import Foundation
 
-protocol MyTunesAPI: AnyObject, Sendable {
+protocol MyTunesAPI: AnyObject, Sendable, OfflineSource {
 
     // MARK: Auth
     func login(username: String, password: String) async throws -> User
@@ -58,6 +58,15 @@ protocol MyTunesAPI: AnyObject, Sendable {
     // MARK: Media URLs
     /// Playable URL for `track`, with `?token=` from `POST /stream-token` appended.
     func streamURL(for track: Track) async throws -> URL
+    /// The same URL, for a transfer rather than for playback.
+    ///
+    /// A media token lasts an hour. Playback only needs one that is valid when
+    /// the first bytes are asked for — an expiry mid-track surfaces as a failed
+    /// item, and the player re-fetches and resumes. A background download of a
+    /// multi-megabyte file needs one that will still be valid when the transfer
+    /// *finishes*, so this asks for a token with real life left in it rather
+    /// than whatever the player last cached.
+    func downloadURL(for track: Track) async throws -> URL
     /// Artwork URL for an album, or `nil` when the backend has no artwork route
     /// (demo mode) so callers draw a generated placeholder instead.
     func artworkURL(albumID: Int, size: ArtSize) async -> URL?
@@ -89,6 +98,16 @@ extension MyTunesAPI {
     func adoptUnlocked(_ credentials: StoredCredentials) async {}
     @discardableResult
     func setBiometricProtection(_ enabled: Bool) async -> Bool { false }
+}
+
+// MARK: - Media defaults
+
+extension MyTunesAPI {
+    /// An implementation with no token to manage (demo mode) has nothing to
+    /// do differently for a download.
+    func downloadURL(for track: Track) async throws -> URL {
+        try await streamURL(for: track)
+    }
 }
 
 // MARK: - Convenience defaults

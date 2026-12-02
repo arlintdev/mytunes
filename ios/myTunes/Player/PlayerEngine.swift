@@ -111,6 +111,12 @@ final class PlayerEngine {
     /// Order before shuffle, so toggling shuffle off restores it.
     private var unshuffledQueue: [Track] = []
     private let session: any AudioSessionControlling
+    /// Where offline copies of favourites live. A value type doing nothing but
+    /// file-system lookups, so the engine can ask it on every track load.
+    private let offline: OfflineLibrary
+    /// True while the current item is a local offline copy, so a failure can
+    /// fall back to streaming rather than look like a dead track.
+    private(set) var isPlayingLocalCopy = false
     private var nowPlayingArtworkKey: Int?
     private var retriedCurrentItemAfterAuthFailure = false
 
@@ -128,10 +134,12 @@ final class PlayerEngine {
 
     init(
         api: any MyTunesAPI,
-        session: any AudioSessionControlling = AudioSession()
+        session: any AudioSessionControlling = AudioSession(),
+        offline: OfflineLibrary = OfflineLibrary()
     ) {
         self.api = api
         self.session = session
+        self.offline = offline
         session.configureForLongFormPlayback()
         observePlayer()
         observeNotifications()
@@ -259,6 +267,7 @@ final class PlayerEngine {
         currentTime = 0
         duration = 0
         isPlaying = false
+        isPlayingLocalCopy = false
         queueSource = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped
@@ -349,6 +358,19 @@ final class PlayerEngine {
         playedMilliseconds = 0
         updateNowPlayingInfo(for: track)
 
+        // An offline copy beats the network every time. The check is per track
+        // rather than per queue, so a queue that mixes kept and unkept tracks
+        // plays each one the best way it can, mid-queue, with no reload — and a
+        // local file needs no stream token at all, so there is nothing here
+        // that can expire.
+        if let local = offline.localURL(for: track) {
+            log.notice("Playing track \(track.id, privacy: .public) from its offline copy")
+            isPlayingLocalCopy = true
+            install(url: local, autoPlay: autoPlay)
+            return
+        }
+        isPlayingLocalCopy = false
+
         let api = self.api
         Task { [weak self] in
             do {
@@ -393,8 +415,34 @@ final class PlayerEngine {
         )
     }
 
-    private func handleItemFailure(code: Int?, underlyingCode: Int?, description: String?) {
+    /// Internal rather than private so the tests can drive a failure without
+    /// needing AVPlayer to produce one.
+    func handleItemFailure(code: Int?, underlyingCode: Int?, description: String?) {
         log.error("Player item failed: \(description ?? "unknown", privacy: .public)")
+
+        // A local copy that will not play is a corrupt file, or one whose name
+        // promises a format its bytes are not. Throw it away and stream the
+        // track instead: the user hears music now, and the next sync fetches a
+        // clean copy. This is the other half of preferring local files — the
+        // fallback has to exist for the preference to be safe.
+        if isPlayingLocalCopy, let track = currentTrack {
+            isPlayingLocalCopy = false
+            offline.remove(trackID: track.id)
+            log.error("The offline copy of track \(track.id, privacy: .public) would not play; streaming it instead")
+            let api = self.api
+            Task { [weak self] in
+                do {
+                    let url = try await api.streamURL(for: track)
+                    guard let self, self.currentTrack?.id == track.id else { return }
+                    self.install(url: url, autoPlay: true)
+                } catch {
+                    guard let self else { return }
+                    self.isBuffering = false
+                    self.lastError = "This track could not be played."
+                }
+            }
+            return
+        }
 
         // AVFoundation does not hand back the HTTP status, so we go by the
         // error codes that an expired stream token produces.

@@ -69,7 +69,9 @@ struct AlbumDetailView: View {
         }
         .refreshable { await model?.reload() }
         .task {
-            if model == nil { model = AlbumDetailViewModel(api: app.api, albumID: album.id) }
+            if model == nil {
+                model = AlbumDetailViewModel(api: app.api, albumID: album.id, offline: app.offline)
+            }
             await model?.load()
         }
     }

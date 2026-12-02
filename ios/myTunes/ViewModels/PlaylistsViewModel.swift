@@ -93,10 +93,12 @@ final class PlaylistDetailViewModel {
 
     private let api: any MyTunesAPI
     private let playlistID: Int
+    private let offline: OfflineManager?
 
-    init(api: any MyTunesAPI, playlistID: Int) {
+    init(api: any MyTunesAPI, playlistID: Int, offline: OfflineManager? = nil) {
         self.api = api
         self.playlistID = playlistID
+        self.offline = offline
     }
 
     var tracks: [Track] { detail?.tracks ?? [] }
@@ -154,6 +156,9 @@ final class PlaylistDetailViewModel {
             if let index = detail?.tracks.firstIndex(where: { $0.id == track.id }) {
                 detail?.tracks[index].favorite = newValue
             }
+            var updated = track
+            updated.favorite = newValue
+            offline?.favoriteChanged(updated, isFavorite: newValue)
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
