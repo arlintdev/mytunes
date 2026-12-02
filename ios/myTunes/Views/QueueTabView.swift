@@ -122,6 +122,10 @@ struct QueueTabView: View {
             QueueList()
                 .myTunesBackground()
                 .navigationTitle("Queue")
+                // Where the queue came from belongs under the title, not in a
+                // toolbar slot: a leading toolbar item is drawn as a small
+                // circular chip and truncates an album name to three letters.
+                .navigationSubtitle(app.player.queueSource ?? "")
                 .environment(\.editMode, .constant(isEditing ? .active : .inactive))
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -129,14 +133,6 @@ struct QueueTabView: View {
                             withAnimation { isEditing.toggle() }
                         }
                         .accessibilityLabel(isEditing ? "Finish reordering" : "Reorder the queue")
-                    }
-                    if let source = app.player.queueSource {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Text(source)
-                                .font(.footnote)
-                                .foregroundStyle(Theme.secondaryText)
-                                .lineLimit(1)
-                        }
                     }
                 }
         }
