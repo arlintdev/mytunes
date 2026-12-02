@@ -88,11 +88,29 @@ struct NowPlayingView: View {
         .animation(.spring(response: 0.45, dampingFraction: 0.8), value: player.isPlaying)
         .overlay {
             if player.isBuffering {
-                ProgressView()
-                    .controlSize(.large)
-                    .tint(.white)
-                    .padding(18)
-                    .background(.black.opacity(0.35), in: .circle)
+                VStack(spacing: 14) {
+                    ProgressView()
+                        .controlSize(.large)
+                        .tint(.white)
+                        .padding(18)
+                        .background(.black.opacity(0.35), in: .circle)
+                    // Only once the engine decides the wait is abnormal. A
+                    // spinner alone is fine for a second or two; past that it
+                    // has to say something, or a starved stream is
+                    // indistinguishable from playback.
+                    if let message = player.stallMessage {
+                        Text(message)
+                            .font(.footnote)
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(.white.opacity(0.9))
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 10)
+                            .background(.black.opacity(0.55), in: .rect(cornerRadius: 12, style: .continuous))
+                            .padding(.horizontal, 24)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(.easeOut(duration: 0.25), value: player.stallMessage)
             }
         }
     }

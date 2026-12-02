@@ -63,14 +63,26 @@ struct MiniPlayerView: View {
             Button {
                 player.togglePlayPause()
             } label: {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.title3)
-                    .frame(width: 32, height: 32)
-                    .contentShape(.rect)
+                Group {
+                    // A pause icon while nothing is coming out of the speaker
+                    // is a lie. Buffering gets a spinner here too, not only on
+                    // the now-playing screen, because this bar is what the
+                    // user is looking at most of the time.
+                    if player.isBuffering {
+                        ProgressView().controlSize(.small).tint(Theme.secondaryText)
+                    } else {
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.title3)
+                    }
+                }
+                .frame(width: 32, height: 32)
+                .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .foregroundStyle(Theme.primaryText)
-            .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
+            .accessibilityLabel(
+                player.isBuffering ? "Buffering" : (player.isPlaying ? "Pause" : "Play")
+            )
 
             Button {
                 player.next()

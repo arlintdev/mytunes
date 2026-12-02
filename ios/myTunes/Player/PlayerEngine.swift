@@ -57,6 +57,18 @@ final class PlayerEngine {
     private(set) var currentIndex: Int?
     private(set) var isPlaying = false
     private(set) var isBuffering = false
+    /// An explanation once buffering has gone on long enough that a spinner
+    /// is no longer honest.
+    ///
+    /// AVPlayer sits in `.waitingToPlayAtSpecifiedRate` indefinitely when a
+    /// stream is starved — it does not time out and it does not error. The
+    /// app used to show a spinner over artwork and leave `isPlaying` true, so
+    /// a stalled stream and a playing one looked identical. That is how a
+    /// network problem got mistaken for a Bluetooth audio problem: Bluetooth
+    /// and Wi-Fi share the 2.4GHz radio, A2DP starves the stream, and the UI
+    /// claimed everything was fine.
+    private(set) var stallMessage: String?
+    private var stallWatch: Task<Void, Never>?
     /// Playhead in seconds. Updated ~4x/second while playing.
     private(set) var currentTime: Double = 0
     /// Duration of the current item, from the asset once known, else metadata.
@@ -360,6 +372,38 @@ final class PlayerEngine {
         }
     }
 
+    // MARK: - Stall watch
+
+    /// Escalates a long buffer into words.
+    ///
+    /// Two stages rather than one: a few seconds of buffering is ordinary and
+    /// deserves nothing but a spinner, while twenty seconds means something is
+    /// actually wrong and the user should be told what, and what to do.
+    private func beginStallWatch() {
+        guard stallWatch == nil else { return }
+        let streaming = !isPlayingLocalCopy
+        stallWatch = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            guard !Task.isCancelled, let self, self.isBuffering else { return }
+            self.stallMessage = "Buffering…"
+
+            try? await Task.sleep(for: .seconds(12))
+            guard !Task.isCancelled, self.isBuffering else { return }
+            self.stallMessage = streaming
+                // Named explicitly because it is genuinely hard to guess: the
+                // phone's Bluetooth and Wi-Fi share one 2.4GHz radio, so
+                // headphones can starve a stream that was fine a moment ago.
+                ? "Still waiting for the server. If you are on Bluetooth, it can slow Wi-Fi down — keeping favourites offline avoids this."
+                : "This track is not playing. The downloaded file may be damaged."
+        }
+    }
+
+    private func endStallWatch() {
+        stallWatch?.cancel()
+        stallWatch = nil
+        stallMessage = nil
+    }
+
     // MARK: - Item loading
 
     private func loadCurrentItem(autoPlay: Bool) {
@@ -407,7 +451,21 @@ final class PlayerEngine {
             AVURLAssetPreferPreciseDurationAndTimingKey: true
         ])
         let item = AVPlayerItem(asset: asset)
-        item.preferredForwardBufferDuration = 10
+        // 0 means "buffer as much as you sensibly can", which is what this
+        // app wants. It was 10, which is a *cap*: AVPlayer was told never to
+        // get more than ten seconds ahead.
+        //
+        // That is a reasonable setting for hour-long video where buffering
+        // ahead wastes bandwidth. It is the wrong one here. These tracks are
+        // three or four megabytes and download in full in a second or two on
+        // a good connection, so there is nothing to save — and the cap meant
+        // the buffer was always nearly empty, so any dip in throughput
+        // starved playback instantly. Bluetooth is exactly such a dip: it
+        // shares the 2.4GHz radio with Wi-Fi.
+        //
+        // Letting it run ahead means a track is usually fully buffered before
+        // the radio contention matters at all.
+        item.preferredForwardBufferDuration = 0
         observeStatus(of: item)
         observeLifecycle(of: item)
         player.replaceCurrentItem(with: item)
@@ -542,11 +600,14 @@ final class PlayerEngine {
                 case .playing:
                     self.isPlaying = true
                     self.isBuffering = false
+                    self.endStallWatch()
                 case .paused:
                     self.isPlaying = false
                     self.isBuffering = false
+                    self.endStallWatch()
                 case .waitingToPlayAtSpecifiedRate:
                     self.isBuffering = true
+                    self.beginStallWatch()
                 @unknown default:
                     break
                 }
