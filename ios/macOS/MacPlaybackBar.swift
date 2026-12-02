@@ -26,8 +26,15 @@ struct MacPlaybackBar: View {
     /// restores the level rather than guessing at it.
     @State private var volumeBeforeMute: Double = 1
 
+    @Environment(\.openWindow) private var openWindow
+
     var body: some View {
-        if let track = player.currentTrack {
+        // Another device owning playback wins: the bar shows where the music
+        // is, and offers to bring it here. This replaced a banner at the top
+        // of the window — "what is playing" is the bar's whole job.
+        if let remote = app.handoff.playingElsewhere, let track = remote.track {
+            remoteBar(remote, track)
+        } else if let track = player.currentTrack {
             HStack(spacing: 18) {
                 nowPlaying(track)
                     .frame(width: 260, alignment: .leading)
@@ -91,6 +98,99 @@ struct MacPlaybackBar: View {
     }
 
     // MARK: Pieces
+
+    // MARK: Playing on another device
+
+    private func remoteBar(_ device: PlaybackDevice, _ track: Track) -> some View {
+        HStack(spacing: 18) {
+            Button { openWindow(id: MacWindowID.devices) } label: {
+                HStack(spacing: 10) {
+                    ArtworkView(
+                        source: .album(id: track.albumID),
+                        seed: "\(track.artist) \(track.album)",
+                        size: .sm,
+                        shape: .thumbnail
+                    )
+                    .frame(width: 42, height: 42)
+                    .opacity(device.isPlaying ? 1 : 0.6)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(track.title)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Theme.primaryText)
+                            .lineLimit(1)
+                        Text(track.artist)
+                            .font(.caption)
+                            .foregroundStyle(Theme.secondaryText)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .frame(width: 260, alignment: .leading)
+            .help("Show devices")
+            .accessibilityLabel("\(track.title) by \(track.artist), on \(device.name)")
+
+            VStack(spacing: 6) {
+                HStack(spacing: 10) {
+                    // Where it is, in the accent colour: the one line that
+                    // says this bar is not this Mac's player.
+                    Label(
+                        device.isPlaying ? "Playing on \(device.name)" : "Paused on \(device.name)",
+                        systemImage: device.systemImage
+                    )
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Theme.accent)
+
+                    Button {
+                        Task { await app.handoff.takeOver() }
+                    } label: {
+                        if app.handoff.isTransferring {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label("Play on This Mac", systemImage: "laptopcomputer.and.arrow.down")
+                                .font(.caption.weight(.semibold))
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .tint(Theme.accent)
+                    .disabled(app.handoff.isTransferring)
+                    .help("Bring the music to this Mac, at the same spot")
+                }
+                remoteProgress(device, track)
+            }
+            .frame(maxWidth: 560)
+
+            Spacer(minLength: 0)
+                .frame(width: 262)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .background(Theme.surface)
+    }
+
+    /// The other device's position, read-only — this Mac cannot seek a song
+    /// another device is playing — and carried forward between heartbeats so
+    /// it moves smoothly.
+    private func remoteProgress(_ device: PlaybackDevice, _ track: Track) -> some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let now = device.position(at: context.date)
+            let length = Double(max(track.durationS, 1))
+            HStack(spacing: 8) {
+                Text(now.asPlaybackDuration)
+                ProgressView(value: min(now, length), total: length)
+                    .progressViewStyle(.linear)
+                    .tint(Theme.accent)
+                Text("-" + max(0, length - now).asPlaybackDuration)
+            }
+            .font(.caption2.monospacedDigit())
+            .foregroundStyle(Theme.tertiaryText)
+        }
+        .accessibilityHidden(true)
+    }
 
     private func nowPlaying(_ track: Track) -> some View {
         Button(action: showNowPlaying) {

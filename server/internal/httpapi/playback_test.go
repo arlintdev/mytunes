@@ -304,3 +304,37 @@ func TestPlaybackValidation(t *testing.T) {
 		}).expect(http.StatusBadRequest)
 	})
 }
+
+// Another device's heartbeat answer says what it is playing, in full, so the
+// play bar can show the song without asking again.
+func TestPlaybackDevicesCarryTheirTrack(t *testing.T) {
+	e := newEnv(t)
+	s := e.admin()
+
+	e.heartbeat(s.AccessToken, map[string]any{
+		"device_id": "mac", "device_name": "Mac", "device_kind": "mac",
+		"track_id": e.trackIDs[0], "position_ms": 30_000, "is_playing": true,
+	})
+	var out struct {
+		ActiveDevice *struct {
+			DeviceName string `json:"device_name"`
+			Track      *struct {
+				ID        int64  `json:"id"`
+				Title     string `json:"title"`
+				AlbumID   int64  `json:"album_id"`
+				DurationS int    `json:"duration_s"`
+			} `json:"track"`
+		} `json:"active_device"`
+	}
+	e.do("PUT", "/api/v1/playback/state", s.AccessToken, map[string]any{
+		"device_id": "phone", "device_name": "Phone", "is_playing": false,
+	}).expect(http.StatusOK).JSON(&out)
+
+	if out.ActiveDevice == nil || out.ActiveDevice.Track == nil {
+		t.Fatalf("active_device = %+v, want it to carry its track", out.ActiveDevice)
+	}
+	tr := out.ActiveDevice.Track
+	if tr.ID != e.trackIDs[0] || tr.Title == "" || tr.AlbumID == 0 || tr.DurationS == 0 {
+		t.Errorf("track = %+v, want a full description", tr)
+	}
+}

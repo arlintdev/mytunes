@@ -113,22 +113,18 @@ struct MacLibraryView: View {
                     .navigationSplitViewColumnWidth(min: 520, ideal: 900)
             }
 
-            if app.player.currentTrack != nil {
+            if app.player.currentTrack != nil || app.handoff.playingElsewhere != nil {
                 Divider().overlay(Theme.hairline)
                 MacPlaybackBar { openWindow(id: MacWindowID.nowPlaying) }
             }
         }
         .overlay(alignment: .top) {
-            VStack(spacing: 8) {
-                if let banner = app.banner {
-                    MacBanner(message: banner) { app.banner = nil }
-                }
-                ListeningElsewhereBar()
-                    .frame(maxWidth: 420)
+            if let banner = app.banner {
+                MacBanner(message: banner) { app.banner = nil }
+                    .padding(.top, 8)
             }
-            .padding(.top, 8)
-            .animation(.easeOut(duration: 0.2), value: app.handoff.elsewhere?.deviceID)
         }
+        .animation(.easeInOut(duration: 0.2), value: app.handoff.playingElsewhere?.deviceID)
         .animation(.easeInOut(duration: 0.2), value: app.player.currentTrack?.id)
         // A section can stop existing under the user: a provider is turned off
         // at the server, or the queue is cleared. Selection has to come back to

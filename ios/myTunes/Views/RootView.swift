@@ -62,6 +62,7 @@ struct SignedInView: View {
     @Environment(AppModel.self) private var app
     @State private var selection: TabIdentifier = .library
     @State private var showingNowPlaying = false
+    @State private var showingDevices = false
     // Held here so a rebuild of the tab tree (which happens once, when the
     // mini player first appears) does not throw away where the user was.
     @State private var libraryPath = NavigationPath()
@@ -137,24 +138,19 @@ struct SignedInView: View {
         // TabView's identity when playback first starts, which is why the
         // navigation paths above and the view models on AppModel live outside
         // this subtree.
-        .modifier(MiniPlayerAccessory(isActive: app.player.currentTrack != nil) {
-            showingNowPlaying = true
-        })
+        .modifier(MiniPlayerAccessory(
+            isActive: app.player.currentTrack != nil || app.handoff.playingElsewhere != nil,
+            expand: { showingNowPlaying = true },
+            showDevices: { showingDevices = true }
+        ))
+        .sheet(isPresented: $showingDevices) { DevicesSheet() }
         .sheet(isPresented: $showingNowPlaying) {
             NowPlayingView()
         }
         .overlay(alignment: .top) {
-            VStack(spacing: 8) {
-                if let banner = app.banner {
-                    BannerView(message: banner) { app.banner = nil }
-                }
-                // In the way on purpose. Someone who opens the app while it is
-                // playing on the Mac wants to move it, and a control they have
-                // to go looking for is one they will not find.
-                ListeningElsewhereBar()
-                    .padding(.horizontal, 16)
+            if let banner = app.banner {
+                BannerView(message: banner) { app.banner = nil }
             }
-            .animation(.easeOut(duration: 0.2), value: app.handoff.elsewhere?.deviceID)
         }
         // Started here rather than in AppModel because this view exists only
         // while signed in, which is exactly the lifetime the heartbeat should
@@ -177,10 +173,11 @@ struct SignedInView: View {
 private struct MiniPlayerAccessory: ViewModifier {
     let isActive: Bool
     let expand: () -> Void
+    let showDevices: () -> Void
 
     func body(content: Content) -> some View {
         if isActive {
-            content.tabViewBottomAccessory { MiniPlayerView(expand: expand) }
+            content.tabViewBottomAccessory { MiniPlayerView(expand: expand, showDevices: showDevices) }
         } else {
             content
         }

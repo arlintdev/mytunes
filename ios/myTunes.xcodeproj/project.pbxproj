@@ -67,6 +67,7 @@
 		0ACB8F416314890C12DEE94F /* PlaybackSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85CF741F7FA00EC51FFB99A2 /* PlaybackSyncTests.swift */; };
 		E5693B306474717AF47E9D16 /* ProviderCapabilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0B2813B972EF312A63B1DDF /* ProviderCapabilityTests.swift */; };
 		2015598839CBA43A4682398E /* RefreshSingleFlightTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3C3F3897BCD6071A88041B1 /* RefreshSingleFlightTests.swift */; };
+		39046598D4D7396B5FD13D5B /* RemotePositionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEB7E108A4CA91DAAE6CC565 /* RemotePositionTests.swift */; };
 		0B20A1340FD3BE72EB17513F /* RouteChangeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F545DCCA3BE73633114850D /* RouteChangeTests.swift */; };
 		56496CEBC18C26FD043C3E17 /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DF099AF1AE9950917AACD7E /* APIClient.swift */; };
 		42E9C50013FCAE5C1D18B0E4 /* APIError.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93862F30FBBDAF5DA736A62D /* APIError.swift */; };
@@ -187,6 +188,7 @@
 		85CF741F7FA00EC51FFB99A2 /* PlaybackSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlaybackSyncTests.swift"; sourceTree = "<group>"; };
 		F0B2813B972EF312A63B1DDF /* ProviderCapabilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ProviderCapabilityTests.swift"; sourceTree = "<group>"; };
 		B3C3F3897BCD6071A88041B1 /* RefreshSingleFlightTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RefreshSingleFlightTests.swift"; sourceTree = "<group>"; };
+		DEB7E108A4CA91DAAE6CC565 /* RemotePositionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RemotePositionTests.swift"; sourceTree = "<group>"; };
 		0F545DCCA3BE73633114850D /* RouteChangeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RouteChangeTests.swift"; sourceTree = "<group>"; };
 		D3F6BCB629385EEE1F2A7629 /* MacAirPlayButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MacAirPlayButton.swift"; sourceTree = "<group>"; };
 		8DC77B8659081BAE91F6368B /* MacNowPlayingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MacNowPlayingView.swift"; sourceTree = "<group>"; };
@@ -355,6 +357,7 @@
 				85CF741F7FA00EC51FFB99A2 /* PlaybackSyncTests.swift */,
 				F0B2813B972EF312A63B1DDF /* ProviderCapabilityTests.swift */,
 				B3C3F3897BCD6071A88041B1 /* RefreshSingleFlightTests.swift */,
+				DEB7E108A4CA91DAAE6CC565 /* RemotePositionTests.swift */,
 				0F545DCCA3BE73633114850D /* RouteChangeTests.swift */,
 			);
 			path = "myTunesTests";
@@ -651,6 +654,7 @@
 				0ACB8F416314890C12DEE94F /* PlaybackSyncTests.swift in Sources */,
 				E5693B306474717AF47E9D16 /* ProviderCapabilityTests.swift in Sources */,
 				2015598839CBA43A4682398E /* RefreshSingleFlightTests.swift in Sources */,
+				39046598D4D7396B5FD13D5B /* RemotePositionTests.swift in Sources */,
 				0B20A1340FD3BE72EB17513F /* RouteChangeTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

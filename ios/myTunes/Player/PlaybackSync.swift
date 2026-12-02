@@ -50,6 +50,14 @@ final class PlaybackSync {
     /// Devices other than this one, for a picker.
     var others: [PlaybackDevice] { devices.filter { !$0.isThisDevice } }
 
+    /// What the play bar shows instead of this device's own player: another
+    /// device owns playback and has a song to show. Nil whenever the music is
+    /// here, or nowhere, or the other device has gone quiet.
+    var playingElsewhere: PlaybackDevice? {
+        guard let device = elsewhere, device.track != nil, !device.stale else { return nil }
+        return device
+    }
+
     /// Whether there is anywhere else to send playback.
     var canTransfer: Bool { !others.isEmpty }
 
@@ -106,7 +114,12 @@ final class PlaybackSync {
             while !Task.isCancelled {
                 guard let self else { return }
                 await self.beat()
-                let interval = self.player?.isPlaying == true ? self.playingInterval : self.idleInterval
+                // Fast while something is playing here, and fast while the play
+                // bar is showing something playing elsewhere — a pause or a
+                // track change on the Mac should reach the phone's bar in
+                // seconds, not half a minute.
+                let busy = self.player?.isPlaying == true || self.playingElsewhere != nil
+                let interval = busy ? self.playingInterval : self.idleInterval
                 try? await Task.sleep(for: interval)
             }
         }

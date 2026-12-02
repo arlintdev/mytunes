@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/austinarlint/mytunes/server/internal/model"
 )
 
 // StaleAfter is how long a device's report stays believable.
@@ -55,6 +57,11 @@ type Device struct {
 	Kind     string `json:"device_kind"`
 
 	TrackID *int64 `json:"track_id,omitempty"`
+	// Track is what TrackID is, filled in by the HTTP layer so a client can
+	// show what is playing on another device — title, artist, artwork,
+	// duration — without a request per device. Nil when the track is gone or
+	// not visible to this account.
+	Track *model.Track `json:"track,omitempty"`
 	// PositionMS is advanced to now for a device that was playing when it last
 	// reported, so a client transferring playback lands where the music
 	// actually is rather than where it was at the last heartbeat.

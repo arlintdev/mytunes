@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -89,6 +90,7 @@ func (s *Server) handleReportPlayback(w http.ResponseWriter, r *http.Request) er
 	if err != nil {
 		return apierr.Internal(err, "listing devices failed")
 	}
+	s.withDeviceTracks(r.Context(), user.ID, devices)
 
 	isActive := true
 	var activeDevice *store.Device
@@ -142,6 +144,7 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return apierr.Internal(err, "listing devices failed")
 	}
+	s.withDeviceTracks(r.Context(), user.ID, devices)
 	return writeJSON(w, http.StatusOK, map[string]any{"devices": devices})
 }
 
@@ -321,4 +324,22 @@ func truncate(s string, max int) string {
 		return s
 	}
 	return s[:max]
+}
+
+// withDeviceTracks fills in what each device is playing, so a client can put
+// "playing on the Mac" in its play bar — with the song's title and artwork —
+// from the one response it already has. Through GetTrack, so a track the
+// account cannot see is simply not described.
+func (s *Server) withDeviceTracks(ctx context.Context, userID int64, devices []store.Device) {
+	for i := range devices {
+		if devices[i].TrackID == nil {
+			continue
+		}
+		t, err := s.Store.GetTrack(ctx, userID, *devices[i].TrackID)
+		if err != nil {
+			continue
+		}
+		withStreamURL(t)
+		devices[i].Track = t
+	}
 }

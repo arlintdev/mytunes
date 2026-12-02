@@ -4,88 +4,13 @@
 //
 //  "Listening on Austin's Mac" — and moving it here, or sending it there.
 //
-//  Two pieces, both driven by `PlaybackSync`:
-//
-//    * `ListeningElsewhereBar`, which appears only when another device owns
-//      playback. One tap brings the music here, at the second it is actually
-//      at. It is the whole feature for most uses, which is why it is a bar in
-//      the way rather than something to go looking for.
-//    * `DevicesSheet`, the picker, for sending playback the other way.
-//
-//  Nothing here is shown when there is nothing to say. A single-device
-//  household sees no bar and no picker, because a device list with one row in
-//  it is a worse version of no device list.
+//  The picker, for sending playback to another device or bringing it here.
+//  "Playing on another device" itself lives in the play bar (MiniPlayerView,
+//  MacPlaybackBar), which shows that device's song and offers to bring it here
+//  — the play bar's job is "what is playing", wherever that is.
 //
 
 import SwiftUI
-
-// MARK: - The bar
-
-/// Shown when playback belongs to another device.
-struct ListeningElsewhereBar: View {
-    @Environment(AppModel.self) private var app
-
-    private var sync: PlaybackSync { app.handoff }
-
-    var body: some View {
-        if let device = sync.elsewhere {
-            Button {
-                Task { await sync.takeOver() }
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: device.systemImage)
-                        .font(.footnote.weight(.semibold))
-
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Listening on \(device.name)")
-                            .font(.caption.weight(.semibold))
-                            .lineLimit(1)
-                        if let subtitle = subtitle(device) {
-                            Text(subtitle)
-                                .font(.caption2)
-                                .foregroundStyle(Theme.secondaryText)
-                                .lineLimit(1)
-                        }
-                    }
-
-                    Spacer(minLength: 8)
-
-                    if sync.isTransferring {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Text("Play Here")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Theme.accent, in: .capsule)
-                            .foregroundStyle(.white)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(Theme.surfaceRaised, in: .rect(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(Theme.hairline)
-                )
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(Theme.primaryText)
-            .disabled(sync.isTransferring)
-            .accessibilityLabel("Listening on \(device.name). Play here instead.")
-        }
-    }
-
-    /// What it is playing, when the device said so recently enough to be
-    /// believed. A stale device gets no claim about what is playing, because
-    /// it may have been killed mid-track.
-    private func subtitle(_ device: PlaybackDevice) -> String? {
-        if device.stale { return "Not responding" }
-        if let source = device.source, !source.isEmpty { return source }
-        return device.isPlaying ? "Playing" : "Paused"
-    }
-}
 
 // MARK: - The picker
 

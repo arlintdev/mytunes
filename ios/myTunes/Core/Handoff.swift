@@ -37,6 +37,14 @@ struct PlaybackDevice: Codable, Sendable, Identifiable, Hashable {
     var stale: Bool
     var isThisDevice: Bool
     var lastSeen: Date?
+    /// What it is playing, described in full by the server so the play bar
+    /// can show the song — artwork, title, length — from this one answer.
+    var track: Track?
+    /// When this answer arrived, on this device's clock. The server's position
+    /// was correct at that moment; the play bar carries it forward from here,
+    /// so the remote progress moves smoothly between heartbeats rather than
+    /// jumping every few seconds.
+    var receivedAt: Date = .now
 
     var id: String { deviceID }
 
@@ -52,6 +60,7 @@ struct PlaybackDevice: Codable, Sendable, Identifiable, Hashable {
         case stale
         case isThisDevice = "is_this_device"
         case lastSeen = "last_seen"
+        case track
     }
 
     init(from decoder: any Decoder) throws {
@@ -71,13 +80,15 @@ struct PlaybackDevice: Codable, Sendable, Identifiable, Hashable {
             // writes fractional seconds here and not everywhere.
             lastSeen = RFC3339.date(from: raw)
         }
+        track = try? c.decodeIfPresent(Track.self, forKey: .track)
+        receivedAt = .now
     }
 
     init(
         deviceID: String, name: String, kind: String = "", trackID: Int? = nil,
         positionMS: Int = 0, isPlaying: Bool = false, source: String? = nil,
         isActive: Bool = false, stale: Bool = false, isThisDevice: Bool = false,
-        lastSeen: Date? = nil
+        lastSeen: Date? = nil, track: Track? = nil
     ) {
         self.deviceID = deviceID
         self.name = name
@@ -90,6 +101,7 @@ struct PlaybackDevice: Codable, Sendable, Identifiable, Hashable {
         self.stale = stale
         self.isThisDevice = isThisDevice
         self.lastSeen = lastSeen
+        self.track = track
     }
 
     /// An SF Symbol for the device.
@@ -110,6 +122,23 @@ struct PlaybackDevice: Codable, Sendable, Identifiable, Hashable {
     }
 
     var positionSeconds: Double { Double(positionMS) / 1000 }
+
+    /// Where the music on this device is at `now`, in seconds.
+    ///
+    /// Carried forward from the last answer while it is playing, and clamped
+    /// to the song's length: a heartbeat can be a few seconds old, and a bar
+    /// that ran past the end of the song would be claiming something no
+    /// device is doing. A paused or unresponsive device stays where it was.
+    func position(at now: Date) -> Double {
+        var seconds = positionSeconds
+        if isPlaying && !stale {
+            seconds += max(0, now.timeIntervalSince(receivedAt))
+        }
+        if let length = track?.durationS, length > 0 {
+            seconds = min(seconds, Double(length))
+        }
+        return max(0, seconds)
+    }
 }
 
 /// What a device is told to start playing, when playback is sent to it.
