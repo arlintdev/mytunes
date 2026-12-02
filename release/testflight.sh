@@ -1,8 +1,11 @@
 #!/bin/bash
 # Archive myTunes, sign it for distribution, and upload the build to TestFlight.
 #
-#   ./release/testflight.sh            # archive + upload
-#   ./release/testflight.sh --dry-run  # archive and export to disk, upload nothing
+#   ./release/testflight.sh                  # iPhone: archive + upload
+#   ./release/testflight.sh --mac            # Mac: archive + upload
+#   ./release/testflight.sh [--mac] --dry-run  # archive and export to disk, upload nothing
+#
+# Both apps share one bundle ID and one App Store listing (universal purchase).
 #
 # Prerequisites, each checked below rather than assumed:
 #   * App Store Connect API key at ~/.appstoreconnect/private_keys/AuthKey_<id>.p8
@@ -17,6 +20,8 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT="$REPO/ios/myTunes.xcodeproj"
 SCHEME="myTunes"
+DESTINATION='generic/platform=iOS'
+PLATFORM_NAME="ios"
 BUNDLE_ID="dev.notdone.mytunes"
 TEAM_ID="2S4A4V6TJD"
 
@@ -36,7 +41,15 @@ EXPORT_DIR="$BUILD_DIR/export"
 LOG_DIR="$BUILD_DIR/logs"
 
 DRY_RUN=0
-[[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY_RUN=1 ;;
+    --mac) SCHEME="myTunes-Mac"; DESTINATION='generic/platform=macOS'; PLATFORM_NAME="mac" ;;
+    *) echo "unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
+ARCHIVE="$BUILD_DIR/myTunes-$PLATFORM_NAME.xcarchive"
+EXPORT_DIR="$BUILD_DIR/export-$PLATFORM_NAME"
 
 die() { printf '\n[FATAL] %s\n' "$*" >&2; exit 1; }
 step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
@@ -99,19 +112,19 @@ xcodebuild archive \
   -project "$PROJECT" \
   -scheme "$SCHEME" \
   -configuration Release \
-  -destination 'generic/platform=iOS' \
+  -destination "$DESTINATION" \
   -archivePath "$ARCHIVE" \
   "${AUTH[@]}" \
   DEVELOPMENT_TEAM="$TEAM_ID" \
   PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
-  > "$LOG_DIR/archive.log" 2>&1
+  > "$LOG_DIR/archive-$PLATFORM_NAME.log" 2>&1
 rc=$?
 set -e
 if [[ $rc -ne 0 ]]; then
-  echo "--- last 40 lines of $LOG_DIR/archive.log ---" >&2
-  tail -40 "$LOG_DIR/archive.log" >&2
-  die "archive failed (rc=$rc); full log at $LOG_DIR/archive.log"
+  echo "--- last 40 lines of $LOG_DIR/archive-$PLATFORM_NAME.log ---" >&2
+  tail -40 "$LOG_DIR/archive-$PLATFORM_NAME.log" >&2
+  die "archive failed (rc=$rc); full log at $LOG_DIR/archive-$PLATFORM_NAME.log"
 fi
 [[ -d "$ARCHIVE" ]] || die "archive reported success but $ARCHIVE does not exist"
 echo "  archived to $ARCHIVE"
@@ -133,13 +146,13 @@ xcodebuild -exportArchive \
   -exportOptionsPlist "$PLIST" \
   -exportPath "$EXPORT_DIR" \
   "${AUTH[@]}" \
-  > "$LOG_DIR/export.log" 2>&1
+  > "$LOG_DIR/export-$PLATFORM_NAME.log" 2>&1
 rc=$?
 set -e
 if [[ $rc -ne 0 ]]; then
-  echo "--- last 40 lines of $LOG_DIR/export.log ---" >&2
-  tail -40 "$LOG_DIR/export.log" >&2
-  die "export/upload failed (rc=$rc); full log at $LOG_DIR/export.log"
+  echo "--- last 40 lines of $LOG_DIR/export-$PLATFORM_NAME.log ---" >&2
+  tail -40 "$LOG_DIR/export-$PLATFORM_NAME.log" >&2
+  die "export/upload failed (rc=$rc); full log at $LOG_DIR/export-$PLATFORM_NAME.log"
 fi
 
 if [[ $DRY_RUN -eq 1 ]]; then

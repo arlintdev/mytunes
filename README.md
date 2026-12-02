@@ -38,9 +38,20 @@ keeps everything in one SQLite file, and never phones home.
 
 ## Screenshots
 
-Screenshots live in [`docs/screenshots/`](docs/screenshots/).
+The screenshots use the apps' demo mode, so every artist and album in them is invented.
 
-<!-- Images are added to docs/screenshots/ and linked here. -->
+<p>
+  <img src="docs/screenshots/iphone/1-library.jpg" width="19%" alt="Library on iPhone">
+  <img src="docs/screenshots/iphone/2-album.jpg" width="19%" alt="An album on iPhone">
+  <img src="docs/screenshots/iphone/3-now-playing.jpg" width="19%" alt="Now Playing on iPhone">
+  <img src="docs/screenshots/iphone/4-search.jpg" width="19%" alt="Search on iPhone">
+  <img src="docs/screenshots/iphone/5-requests.jpg" width="19%" alt="Requests on iPhone">
+</p>
+
+<p>
+  <img src="docs/screenshots/mac/1-library.jpg" width="49%" alt="Library on the Mac">
+  <img src="docs/screenshots/mac/2-album.jpg" width="49%" alt="An album on the Mac">
+</p>
 
 ## Get the apps
 

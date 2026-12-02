@@ -1,0 +1,18 @@
+myTunes plays the music library on your own server — at home or on the go, on your iPhone and your Mac.
+
+Point the free, open-source myTunes server at your music folder and it becomes a library you can stream anywhere. No subscription, no ads, no tracking: your music stays on hardware you control.
+
+• Browse albums, artists and songs with big, beautiful artwork
+• Playlists and favourites that follow you between iPhone and Mac
+• Keep favourites offline for flights and dead zones
+• Request music you don't have yet and watch it arrive in your library
+• Carry on where you left off: see what's playing on your other device and move it here at the exact same spot
+• Volume equalisation, so a loud track never blasts after a quiet one
+• AirPlay, lock screen and Control Center controls
+• Family accounts: whoever runs the server can add the household, and kid accounts see only the music shared with them
+• Sign in with a username and password, or any sign-in provider your server offers
+• Face ID and Touch ID lock
+
+myTunes needs a myTunes server to connect to. Setting one up takes a few minutes with Docker; the instructions are at github.com/arlintdev/mytunes. Not ready yet? Tap "Explore demo mode" on the sign-in screen and look around a sample library.
+
+myTunes is free software under the GNU GPL v3.

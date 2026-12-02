@@ -72,8 +72,23 @@ struct NowPlayingView: View {
     private var volume: some View {
         HStack(spacing: 10) {
             Image(systemName: "speaker.fill")
+            #if targetEnvironment(simulator)
+            // The simulator has no system volume, so MPVolumeView draws
+            // nothing there. A still picture of the slider keeps the layout
+            // (and screenshots taken in the simulator) as a phone shows it.
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Theme.tertiaryText.opacity(0.35))
+                    Capsule().fill(Theme.secondaryText).frame(width: proxy.size.width * 0.6)
+                }
+                .frame(height: 6)
+                .frame(maxHeight: .infinity)
+            }
+            .frame(height: 34)
+            #else
             SystemVolumeSlider()
                 .frame(height: 34)
+            #endif
             Image(systemName: "speaker.wave.3.fill")
         }
         .font(.caption)

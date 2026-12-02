@@ -1,0 +1,7 @@
+myTunes is a client for a self-hosted music server that the user runs on their own hardware (open source: https://github.com/arlintdev/mytunes).
+
+To review it without a server, tap "Explore demo mode" on the sign-in screen. Demo mode runs entirely on the device, with a sample library and generated audio, and reaches every screen: library, playback, playlists, search and requests, family accounts and settings. Every artist, album, song and cover in demo mode is invented for the demo.
+
+Accounts are created by the server's administrator, not by sign-up. Any adult account can delete itself in Settings > Delete Account when signed in to a server.
+
+The same app runs on iPhone and Mac (universal purchase).
