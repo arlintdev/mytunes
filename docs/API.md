@@ -408,7 +408,20 @@ Beyond the `206`/`Content-Range` requirement in §5, the server:
 - honours `If-Range`, `If-None-Match` and `If-Modified-Since`;
 - ignores a `Range` header whose unit is not `bytes`, per RFC 9110 §14.2.
 
-### 10.8 Request `art_url` for a request with no album yet
+### 10.8 `/healthz` is served at both paths
+
+§8 writes the endpoint as a bare `/healthz`, but §7 gives the base URL as
+`https://<host>/api/v1`, so a client that resolves the documented path against
+the documented base URL asks for `/api/v1/healthz`. Infrastructure probes —
+container health checks, load balancers — conventionally want the unprefixed
+path. Rather than force a choice, the server answers **both**, identically:
+
+- `GET /healthz`
+- `GET /api/v1/healthz`
+
+Either is correct; clients need not change.
+
+### 10.9 Request `art_url` for a request with no album yet
 
 A request's `art_url` (`/requests/{id}/art`) serves the album cover once the
 audio is in the library. Before that there is only the provider's own image, so

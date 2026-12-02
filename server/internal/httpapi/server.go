@@ -83,7 +83,16 @@ func (s *Server) Handler() http.Handler {
 	// /healthz is public by design (§8). The auth endpoints below are
 	// unauthenticated because they *establish* a session: requiring a valid
 	// access token to refresh one would defeat the point of refresh tokens.
+	//
+	// Health is served at both paths on purpose. §8 writes the endpoint as a
+	// bare `/healthz`, but §7 gives the base URL as `https://<host>/api/v1`,
+	// so a client that resolves the documented path against the documented
+	// base lands on /api/v1/healthz — which is exactly what the iOS client
+	// does. Meanwhile container and load-balancer probes conventionally want
+	// the unprefixed path, which is what this image's HEALTHCHECK uses.
+	// Answering both costs one line and removes the ambiguity.
 	mux.Handle("GET /healthz", s.wrap(s.handleHealth))
+	mux.Handle("GET "+APIPrefix+"/healthz", s.wrap(s.handleHealth))
 	mux.Handle("POST "+APIPrefix+"/auth/login", s.wrap(s.handleLogin))
 	mux.Handle("POST "+APIPrefix+"/auth/refresh", s.wrap(s.handleRefresh))
 	mux.Handle("POST "+APIPrefix+"/auth/logout", s.wrap(s.handleLogout))

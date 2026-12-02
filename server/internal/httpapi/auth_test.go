@@ -449,6 +449,32 @@ func TestUnknownRouteReturnsTheErrorEnvelope(t *testing.T) {
 	e.do("GET", "/totally/unknown", "", nil).expectError(http.StatusNotFound, "not_found")
 }
 
+func TestHealthzIsServedAtBothPaths(t *testing.T) {
+	// §8 writes the path as a bare /healthz, but §7 gives the base URL as
+	// .../api/v1, so a client resolving the documented path against the
+	// documented base asks for /api/v1/healthz — which the iOS client does.
+	// Infrastructure probes want the unprefixed path. Both must answer.
+	e := newEnv(t)
+
+	for _, path := range []string{"/healthz", "/api/v1/healthz"} {
+		t.Run(path, func(t *testing.T) {
+			e := e.sub(t)
+			resp := e.do("GET", path, "", nil).expect(http.StatusOK)
+			var health struct {
+				Status  string `json:"status"`
+				Version string `json:"version"`
+			}
+			resp.JSON(&health)
+			if health.Status != "ok" {
+				t.Errorf("status = %q, want ok", health.Status)
+			}
+			if health.Version == "" {
+				t.Error("version is empty")
+			}
+		})
+	}
+}
+
 func TestHealthz(t *testing.T) {
 	e := newEnv(t)
 
