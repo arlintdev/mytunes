@@ -10,3 +10,40 @@
 
 # macOS
 .DS_Store
+
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+*.xcuserdatad/
+xcuserdata/
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.xcarchive
+*.xcscmblueprint
+*.xccheckout
+timeline.xctimeline
+playground.xcworkspace
+.swiftpm/
+Packages/
+Package.resolved
+*.playground
+
+# Swift Package Manager
+.build/
+
+# CocoaPods / Carthage (not used, but keep the repo tidy if they ever are)
+Pods/
+Carthage/Build/
+
+# fastlane
+fastlane/report.xml
+fastlane/screenshots/**/*.png
+fastlane/test_output
+
+# Editors
+.idea/
+*.swp
