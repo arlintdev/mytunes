@@ -2,7 +2,12 @@
 //  LibraryView.swift
 //  myTunes
 //
-//  Albums, artists and favourites. Album art gets room to breathe.
+//  Albums, artists, every song, and favourites. Album art gets room to breathe.
+//
+//  Songs lives in this tab's segmented control rather than in the bottom bar:
+//  a flat list of tracks is a view of the library, not a peer of it, and the
+//  bottom bar is already four items — one of which (Search) only exists when
+//  the server has a provider that can search, so it shrinks rather than grows.
 //
 
 import SwiftUI
@@ -43,6 +48,20 @@ struct LibraryView: View {
                         .accessibilityLabel("Sort albums")
                     }
                 }
+                if model.section == .songs {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Menu {
+                            Picker("Sort", selection: $model.trackSort) {
+                                ForEach(LibraryViewModel.TrackSort.allCases) {
+                                    Text($0.label).tag($0)
+                                }
+                            }
+                        } label: {
+                            Label("Sort", systemImage: "arrow.up.arrow.down")
+                        }
+                        .accessibilityLabel("Sort songs")
+                    }
+                }
             }
             .navigationDestination(for: Album.self) { AlbumDetailView(album: $0) }
             .navigationDestination(for: Artist.self) { ArtistDetailView(artist: $0) }
@@ -76,6 +95,7 @@ struct LibraryView: View {
                     switch model.section {
                     case .albums: albumGrid(model)
                     case .artists: artistList(model)
+                    case .songs: songsList(model)
                     case .favorites: favoritesList(model)
                     }
                 }
@@ -146,7 +166,7 @@ struct LibraryView: View {
                                 source: .path(artist.artURL),
                                 seed: artist.name,
                                 size: .sm,
-                                cornerRadius: 26,
+                                shape: .circle,
                                 glyph: "person.fill"
                             )
                             .frame(width: 52, height: 52)
@@ -172,6 +192,68 @@ struct LibraryView: View {
                     .accessibilityLabel("\(artist.name), \(artist.albumCount) albums, \(artist.trackCount) tracks")
                     Divider().overlay(Theme.hairline).padding(.leading, 82)
                 }
+            }
+        }
+    }
+
+    // MARK: Songs
+
+    /// Every track in the library, flat.
+    ///
+    /// Tapping a row plays it *and queues the rest of the list below it, in the
+    /// order shown* — a songs list that plays one track and stops is the usual
+    /// mistake. `model.filteredTracks` is evaluated once here and handed to the
+    /// player whole, so the queue is exactly what the user can see.
+    @ViewBuilder
+    private func songsList(_ model: LibraryViewModel) -> some View {
+        let tracks = model.filteredTracks
+        if tracks.isEmpty {
+            EmptyStateView(
+                icon: "music.note",
+                title: model.tracks.isEmpty ? "No songs yet" : "No matches",
+                message: model.tracks.isEmpty
+                    ? "Anything the server scans into the library shows up here."
+                    : "No song matches “\(model.filter)”."
+            )
+        } else {
+            VStack(spacing: 12) {
+                PlayShuffleButtons(
+                    play: { app.player.play(tracks, source: "Songs") },
+                    shuffle: { app.player.play(tracks, source: "Songs", shuffled: true) }
+                )
+                .padding(.horizontal, 16)
+
+                List {
+                    ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                        TrackRow(
+                            track: track,
+                            showsArtwork: true,
+                            showsAlbum: true,
+                            isCurrent: app.player.currentTrack?.id == track.id,
+                            onPlay: {
+                                app.player.play(tracks, startingAt: index, source: "Songs")
+                            },
+                            onToggleFavorite: { Task { await model.toggleFavorite(track) } }
+                        )
+                        .listRowBackground(Theme.background)
+                        .listRowSeparatorTint(Theme.hairline)
+                    }
+
+                    if model.tracksTruncated {
+                        Text("Showing the first \(tracks.count) songs. Filter to narrow the list.")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.tertiaryText)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .listRowBackground(Theme.background)
+                    }
+                }
+                .listStyle(.plain)
+                .scrollDisabled(true)
+                .frame(minHeight: CGFloat(tracks.count) * 62 + (model.tracksTruncated ? 44 : 0))
+
+                Text("\(tracks.count) song\(tracks.count == 1 ? "" : "s")")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.tertiaryText)
             }
         }
     }
@@ -248,7 +330,7 @@ struct AlbumTile: View {
                 source: .album(id: album.id),
                 seed: "\(album.artist) \(album.title)",
                 size: .md,
-                cornerRadius: 10
+                shape: .tile
             )
             .aspectRatio(1, contentMode: .fit)
             .shadow(color: .black.opacity(0.45), radius: 8, y: 4)

@@ -82,7 +82,7 @@ struct PlaylistsView: View {
                     NavigationLink(value: playlist) {
                         HStack(spacing: 14) {
                             ZStack {
-                                RoundedRectangle(cornerRadius: 8)
+                                RoundedRectangle(cornerRadius: ArtworkShape.row.radius, style: .continuous)
                                     .fill(Theme.placeholderGradient(for: playlist.name))
                                 Image(systemName: "music.note.list")
                                     .foregroundStyle(.white.opacity(0.75))

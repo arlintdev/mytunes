@@ -53,16 +53,21 @@ struct SettingsView: View {
                                 value: lastScan.formatted(date: .abbreviated, time: .shortened)
                             )
                         }
-                        ForEach(health.providers) { provider in
+                        // Sources come from `GET /providers`, and are rendered
+                        // with the display name the server supplied — the only
+                        // provider string this app may put on screen. A server
+                        // with no providers simply lists none, which is a
+                        // supported configuration and not a fault.
+                        ForEach(app.providers) { source in
                             HStack {
-                                Text(provider.name.capitalized)
+                                Text(source.displayName)
                                 Spacer()
                                 Label(
-                                    provider.healthy ? "Healthy" : "Unavailable",
-                                    systemImage: provider.healthy ? "checkmark.circle.fill" : "xmark.circle.fill"
+                                    source.healthy ? "Healthy" : "Unavailable",
+                                    systemImage: source.healthy ? "checkmark.circle.fill" : "xmark.circle.fill"
                                 )
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(provider.healthy ? .green : .red)
+                                .foregroundStyle(source.healthy ? .green : .red)
                             }
                             .accessibilityElement(children: .combine)
                         }
@@ -71,7 +76,10 @@ struct SettingsView: View {
 
                 Section {
                     Button("Refresh Server Info", systemImage: "arrow.clockwise") {
-                        Task { await app.refreshHealth() }
+                        // Re-reads the provider list too, so turning a
+                        // provider on at the server shows up here without
+                        // relaunching.
+                        Task { await app.refreshServerState() }
                     }
                     Button("Sign Out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
                         confirmingSignOut = true

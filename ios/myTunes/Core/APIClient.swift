@@ -331,13 +331,23 @@ actor APIClient: MyTunesAPI {
         try await send(.get, "healthz", authorized: false, as: Health.self)
     }
 
+    // MARK: - MyTunesAPI: provider discovery
+
+    /// `GET /providers`. The app's entire knowledge of what the server can
+    /// acquire, and the only reason it draws a search UI at all.
+    func providers() async throws -> [ProviderInfo] {
+        try await send(.get, "providers", as: ProvidersEnvelope.self).providers
+    }
+
     // MARK: - MyTunesAPI: search & requests
 
-    func search(query: String, scope: SearchScope, limit: Int) async throws -> [SearchResult] {
+    func search(query: String, scope: SearchScope, limit: Int, source: String?) async throws -> [SearchResult] {
         let items = [
             URLQueryItem(name: "q", value: query),
             URLQueryItem(name: "type", value: scope.rawValue),
             URLQueryItem(name: "limit", value: String(min(max(limit, 1), 100))),
+            // A `name` from /providers, handed back exactly as it arrived.
+            URLQueryItem(name: "provider", value: source),
         ]
         return try await send(.get, "search", query: items, as: SearchEnvelope.self).results
     }

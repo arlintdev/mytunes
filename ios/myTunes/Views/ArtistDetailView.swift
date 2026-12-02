@@ -69,7 +69,7 @@ struct ArtistDetailView: View {
                 source: .path(artist.artURL),
                 seed: artist.name,
                 size: .lg,
-                cornerRadius: 90,
+                shape: .circle,
                 glyph: "person.fill"
             )
             .frame(width: 180, height: 180)

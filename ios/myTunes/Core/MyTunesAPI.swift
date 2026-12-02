@@ -20,8 +20,15 @@ protocol MyTunesAPI: AnyObject, Sendable {
     func restoreSession() async throws -> User?
     func health() async throws -> Health
 
+    // MARK: Provider discovery
+    /// `GET /providers`. Everything the app is allowed to know about providers.
+    /// Read after login and on resume; see docs/PLUGINS.md.
+    func providers() async throws -> [ProviderInfo]
+
     // MARK: Search & requests
-    func search(query: String, scope: SearchScope, limit: Int) async throws -> [SearchResult]
+    /// `source` is a `name` from `providers()`, passed back verbatim. `nil`
+    /// lets the server use its default provider.
+    func search(query: String, scope: SearchScope, limit: Int, source: String?) async throws -> [SearchResult]
     func createRequest(ref: String, note: String?) async throws -> MusicRequest
     func requests(status: RequestStatus?, limit: Int, offset: Int) async throws -> Page<MusicRequest>
     func cancelRequest(id: Int) async throws
@@ -111,7 +118,11 @@ extension MyTunesAPI {
         try await requests(status: status, limit: 100, offset: 0)
     }
 
+    /// The contract's default limit, against the server's default provider.
+    /// Deliberately a different signature from the protocol requirement: a
+    /// convenience that only adds default arguments would *be* the requirement
+    /// and call itself.
     func search(query: String, scope: SearchScope = .all) async throws -> [SearchResult] {
-        try await search(query: query, scope: scope, limit: 25)
+        try await search(query: query, scope: scope, limit: 25, source: nil)
     }
 }

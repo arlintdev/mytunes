@@ -9,6 +9,7 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -29,6 +30,13 @@ struct RootView: View {
         }
         .animation(.easeInOut(duration: 0.25), value: app.phase)
         .task { await app.start() }
+        // The provider list is re-read on resume as well as after login: the
+        // server's configuration can change while the app is backgrounded, and
+        // the app's own shape follows from it.
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            Task { await app.applicationDidBecomeActive() }
+        }
     }
 }
 
@@ -67,14 +75,32 @@ struct SignedInView: View {
             Tab("Library", systemImage: "square.stack", value: TabIdentifier.library) {
                 LibraryView(path: $libraryPath)
             }
-            Tab("Search", systemImage: "magnifyingglass", value: TabIdentifier.search) {
-                SearchView(path: $searchPath)
-            }
-            Tab("Requests", systemImage: "arrow.down.circle", value: TabIdentifier.requests) {
-                RequestsView(path: $requestsPath)
+            // Searching and requesting exist only because some provider on
+            // this server can do them. With none that can, these two tabs are
+            // never constructed — not hidden, not disabled, not present. A
+            // myTunes server with no providers is a personal media server and
+            // its client, and this is the app being exactly that: a complete
+            // library browser and player with nothing missing from it.
+            //
+            // Nothing here names a provider or asks which one it is; the only
+            // question is whether any of them reported `search`.
+            if app.canSearch {
+                Tab("Search", systemImage: "magnifyingglass", value: TabIdentifier.search) {
+                    SearchView(path: $searchPath)
+                }
+                Tab("Requests", systemImage: "arrow.down.circle", value: TabIdentifier.requests) {
+                    RequestsView(path: $requestsPath)
+                }
             }
             Tab("Playlists", systemImage: "music.note.list", value: TabIdentifier.playlists) {
                 PlaylistsView(path: $playlistsPath)
+            }
+        }
+        // A provider going away while the app is open must not leave the user
+        // staring at a tab that no longer exists.
+        .onChange(of: app.canSearch) { _, canSearch in
+            if !canSearch, selection == .search || selection == .requests {
+                selection = .library
             }
         }
         // An accessory with empty content still draws its glass capsule, so

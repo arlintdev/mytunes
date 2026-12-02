@@ -42,14 +42,33 @@ struct SearchView: View {
     @ViewBuilder
     private func content(_ model: SearchViewModel) -> some View {
         List {
-            if let error = model.errorMessage {
+            // More than one source that can search: offer a choice, built
+            // entirely from what the server sent. With exactly one there is no
+            // selector — the search field is the whole UI.
+            if model.showsSourceSelector {
                 Section {
-                    InlineErrorView(message: error) { Task { await model.search() } }
+                    SourceSelector(model: model)
                 }
                 .listRowBackground(Theme.background)
             }
 
-            if model.providerUnavailable {
+            // A source that is down is a fact about that source. Said plainly,
+            // and said here rather than anywhere near the library.
+            if let source = model.selectedSource, !source.healthy {
+                Section {
+                    EmptyStateView(
+                        icon: "antenna.radiowaves.left.and.right.slash",
+                        title: "\(source.displayName) is unavailable",
+                        message: "The server cannot reach this source right now. Your library is unaffected — everything you already have still plays."
+                    )
+                }
+                .listRowBackground(Theme.background)
+            } else if let error = model.errorMessage {
+                Section {
+                    InlineErrorView(message: error) { Task { await model.search() } }
+                }
+                .listRowBackground(Theme.background)
+            } else if model.providerUnavailable {
                 Section {
                     EmptyStateView(
                         icon: "antenna.radiowaves.left.and.right.slash",
@@ -90,6 +109,7 @@ struct SearchView: View {
                         SearchResultRow(
                             result: result,
                             isSubmitting: model.isSubmitting(result),
+                            canRequest: model.canRequest,
                             onRequest: {
                                 Task {
                                     await model.request(result)
@@ -114,14 +134,13 @@ struct SearchView: View {
         .searchable(
             text: Binding(get: { model.query }, set: { model.query = $0 }),
             placement: .navigationBarDrawer(displayMode: .always),
-            prompt: "Artists and albums"
+            prompt: model.showsSourceSelector
+                ? "Search \(model.selectedSource?.displayName ?? "")"
+                : "Search"
         )
-        .searchScopes(Binding(get: { model.scope }, set: { newValue in
-            model.scope = newValue
-            Task { await model.search() }
-        })) {
-            ForEach(SearchScope.allCases) { Text($0.label).tag($0) }
-        }
+        // The scope filter is whatever the chosen source said it deals in. A
+        // source with one kind of thing in it gets no filter at all.
+        .modifier(SourceScopes(model: model))
         .onChange(of: model.query) { _, _ in model.queryChanged() }
         .onSubmit(of: .search) { Task { await model.search() } }
         .animation(.easeInOut(duration: 0.2), value: model.results)
@@ -136,11 +155,87 @@ struct SearchView: View {
     }
 }
 
+// MARK: - Source selector
+
+/// The choice between sources, built from `GET /providers` and nothing else.
+///
+/// There is no icon per source and no name compiled into the app: a row is a
+/// `display_name` the server supplied, plus whether the server can reach it.
+private struct SourceSelector: View {
+    let model: SearchViewModel
+
+    var body: some View {
+        HStack {
+            Text("Source")
+                .foregroundStyle(Theme.secondaryText)
+            Spacer(minLength: 12)
+            Menu {
+                ForEach(model.sources) { source in
+                    Button {
+                        model.selectSource(source)
+                    } label: {
+                        if source.name == model.selectedSource?.name {
+                            Label(menuTitle(source), systemImage: "checkmark")
+                        } else {
+                            Text(menuTitle(source))
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(model.selectedSource?.displayName ?? "None")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(Theme.primaryText)
+                    if model.isSourceUnavailable {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption2)
+                        .foregroundStyle(Theme.tertiaryText)
+                }
+            }
+            .accessibilityLabel("Search source")
+            .accessibilityValue(model.selectedSource?.displayName ?? "none")
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func menuTitle(_ source: ProviderInfo) -> String {
+        source.healthy ? source.displayName : "\(source.displayName) (unavailable)"
+    }
+}
+
+/// Applies the scope filter only when the chosen source offers more than one
+/// kind. An empty `.searchScopes` still draws its bar, so the modifier itself
+/// has to be conditional.
+private struct SourceScopes: ViewModifier {
+    let model: SearchViewModel
+
+    func body(content: Content) -> some View {
+        let scopes = model.scopes
+        if scopes.isEmpty {
+            content
+        } else {
+            content.searchScopes(Binding(get: { model.scope }, set: { newValue in
+                model.scope = newValue
+                Task { await model.search() }
+            })) {
+                ForEach(scopes) { Text($0.label).tag($0) }
+            }
+        }
+    }
+}
+
 // MARK: - Result row
 
 struct SearchResultRow: View {
     let result: SearchResult
     let isSubmitting: Bool
+    /// Whether this source accepts requests at all. A source that only has a
+    /// catalogue still shows results; it just cannot be asked for anything.
+    let canRequest: Bool
     let onRequest: () -> Void
 
     @Environment(AppModel.self) private var app
@@ -151,7 +246,7 @@ struct SearchResultRow: View {
                 source: .path(result.artURL),
                 seed: "\(result.artist ?? "") \(result.title)",
                 size: .sm,
-                cornerRadius: result.type == "artist" ? 25 : 6,
+                shape: result.type == "artist" ? .circle : .row,
                 glyph: result.type == "artist" ? "person.fill" : "music.note"
             )
             .frame(width: 50, height: 50)
@@ -211,6 +306,10 @@ struct SearchResultRow: View {
                     .foregroundStyle(.green)
                     .accessibilityLabel("Already in your library")
             }
+        } else if !canRequest {
+            // Nothing to offer: no button, no explanation of a provider the
+            // app could not name anyway.
+            EmptyView()
         } else if result.requested {
             Label("Requested", systemImage: "clock.badge.checkmark")
                 .font(.caption2.weight(.semibold))

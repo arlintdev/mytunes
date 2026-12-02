@@ -14,6 +14,9 @@ struct TrackRow: View {
     /// `nil` shows artwork instead of a track number.
     var number: Int?
     var showsArtwork = false
+    /// Adds the album to the subtitle, for a flat list where a title and an
+    /// artist are not enough to tell two rows apart.
+    var showsAlbum = false
     var isCurrent = false
     var onPlay: () -> Void
     var onToggleFavorite: (() -> Void)?
@@ -32,7 +35,7 @@ struct TrackRow: View {
                         .foregroundStyle(isCurrent ? Theme.accent : Theme.primaryText)
                         .lineLimit(1)
                     if showsArtwork {
-                        Text(track.artist)
+                        Text(subtitle)
                             .font(.caption)
                             .foregroundStyle(Theme.secondaryText)
                             .lineLimit(1)
@@ -118,7 +121,7 @@ struct TrackRow: View {
                 source: .album(id: track.albumID),
                 seed: "\(track.artist) \(track.album)",
                 size: .sm,
-                cornerRadius: 6
+                shape: .row
             )
             .frame(width: 44, height: 44)
         } else if isCurrent {
@@ -134,6 +137,16 @@ struct TrackRow: View {
                 .frame(width: 26, alignment: .center)
                 .accessibilityHidden(true)
         }
+    }
+
+    private var subtitle: String {
+        guard showsAlbum, !track.album.isEmpty, track.album != track.title else {
+            return track.artist
+        }
+        // An untagged file has no artist, and a dangling separator in front of
+        // the album looks like a bug rather than like missing metadata.
+        guard !track.artist.isEmpty else { return track.album }
+        return "\(track.artist) · \(track.album)"
     }
 
     private var accessibilityDescription: String {

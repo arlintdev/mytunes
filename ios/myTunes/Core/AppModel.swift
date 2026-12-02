@@ -36,6 +36,15 @@ final class AppModel {
     private(set) var serverURL: URL?
     private(set) var health: Health?
 
+    /// What this server can acquire, straight from `GET /providers`, cached
+    /// for the session. It is the app's only knowledge of providers, and the
+    /// whole of its basis for deciding which UI exists — see docs/PLUGINS.md
+    /// and `Providers.swift`.
+    private(set) var providers: [ProviderInfo] = []
+    /// When the list was last read, so a resume that follows launch by a
+    /// second does not fetch it twice.
+    private var providersReadAt: Date?
+
     let player: PlayerEngine
     /// Session-scoped view models. Held here rather than in each tab so the
     /// library is fetched once per session, and so nothing is re-fetched when
@@ -155,7 +164,7 @@ final class AppModel {
         do {
             if let user = try await api.restoreSession() {
                 phase = .signedIn(user)
-                await refreshHealth()
+                await refreshServerState()
             } else {
                 phase = .signedOut
             }
@@ -272,7 +281,7 @@ final class AppModel {
             await client.setBiometricProtection(true)
         }
         phase = .signedIn(user)
-        await refreshHealth()
+        await refreshServerState()
     }
 
     /// Enters demo mode from the login screen, so the app is explorable with no
@@ -285,7 +294,7 @@ final class AppModel {
         tabs = TabViewModels(api: mock)
         player.replaceAPI(mock)
         phase = .signedIn(User(id: 1, username: "demo", displayName: "Demo", isAdmin: true))
-        await refreshHealth()
+        await refreshServerState()
     }
 
     func signOut() async {
@@ -294,6 +303,10 @@ final class AppModel {
         if !isDemoMode { ServerSettings.serverURL = nil }
         serverURL = nil
         health = nil
+        // The next server may have an entirely different set of providers, so
+        // nothing about this one survives a sign-out.
+        providers = []
+        providersReadAt = nil
         let mock = MockAPIClient(autoSignIn: false)
         api = mock
         isDemoMode = true
@@ -304,6 +317,54 @@ final class AppModel {
 
     func refreshHealth() async {
         health = try? await api.health()
+    }
+
+    // MARK: - Provider discovery
+
+    /// Sources that can be searched. Everything the search and request UI
+    /// exists for is here: if this is empty, that UI is not built at all.
+    var searchSources: [ProviderInfo] {
+        providers.filter(\.capabilities.search)
+    }
+
+    /// Whether this server can search for anything. False on a server with no
+    /// providers, or with none that has a catalogue — in which case myTunes is
+    /// a library browser and player, which is the whole product.
+    var canSearch: Bool { !searchSources.isEmpty }
+
+    /// Reads `GET /providers` and caches it.
+    ///
+    /// A failed read keeps the list we already had: a resume on a flaky
+    /// connection must not make the search UI flicker out of existence.
+    /// Nothing here can affect the library, which is the point — a dead
+    /// provider, or a provider endpoint that cannot be reached at all, leaves
+    /// a working library client.
+    func refreshProviders() async {
+        do {
+            providers = try await api.providers()
+            providersReadAt = Date()
+        } catch {
+            log.notice("Could not read the provider list: \(error.localizedDescription, privacy: .public)")
+        }
+        tabs.search.updateSources(searchSources)
+    }
+
+    /// Everything the app re-reads about the server when a session begins.
+    func refreshServerState() async {
+        await refreshHealth()
+        await refreshProviders()
+    }
+
+    /// Called when the app comes back to the foreground. The provider set is
+    /// server-side configuration: enabling one there changes this app's UI
+    /// here, with nothing shipped to the device.
+    func applicationDidBecomeActive() async {
+        guard case .signedIn = phase else { return }
+        if let providersReadAt, Date().timeIntervalSince(providersReadAt) < 5 {
+            // The cold-launch read just happened; this is the same event.
+            return
+        }
+        await refreshServerState()
     }
 
     /// Centralised handling for an error that means the session is gone. The

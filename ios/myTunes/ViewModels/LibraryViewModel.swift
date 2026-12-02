@@ -10,13 +10,30 @@ import Observation
 @Observable
 final class LibraryViewModel {
     enum Section: String, CaseIterable, Identifiable {
-        case albums, artists, favorites
+        case albums, artists, songs, favorites
         var id: String { rawValue }
         var label: String {
             switch self {
             case .albums: "Albums"
             case .artists: "Artists"
+            case .songs: "Songs"
             case .favorites: "Favourites"
+            }
+        }
+    }
+
+    /// How the flat songs list is ordered. The library endpoints sort albums
+    /// server-side (`?sort=`) but `GET /library/tracks` has no sort parameter,
+    /// so this is applied here, over the whole list.
+    enum TrackSort: String, CaseIterable, Identifiable {
+        case title, artist, album, added
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .title: "Title"
+            case .artist: "Artist"
+            case .album: "Album"
+            case .added: "Recently Added"
             }
         }
     }
@@ -25,17 +42,32 @@ final class LibraryViewModel {
     var sort: AlbumSort = .added
     var filter: String = ""
 
+    /// The songs list's order, remembered between launches.
+    var trackSort: TrackSort {
+        didSet { UserDefaults.standard.set(trackSort.rawValue, forKey: Self.trackSortKey) }
+    }
+
+    private static let trackSortKey = "LibrarySongsSort"
+
     private(set) var albums: [Album] = []
     private(set) var artists: [Artist] = []
+    private(set) var tracks: [Track] = []
     private(set) var favorites: [Track] = []
     private(set) var isLoading = false
     private(set) var errorMessage: String?
     private(set) var hasLoadedOnce = false
+    /// True when the library is larger than `trackCeiling` and the songs list
+    /// is therefore not all of it. Surfaced on screen rather than hidden: a
+    /// list that quietly stops short is worse than one that says so.
+    private(set) var tracksTruncated = false
 
     private let api: any MyTunesAPI
 
     init(api: any MyTunesAPI) {
         self.api = api
+        // Restored, not defaulted: the order the user chose is theirs.
+        let stored = UserDefaults.standard.string(forKey: Self.trackSortKey) ?? ""
+        trackSort = TrackSort(rawValue: stored) ?? .title
     }
 
     var filteredAlbums: [Album] {
@@ -51,6 +83,75 @@ final class LibraryViewModel {
         return artists.filter { $0.name.localizedCaseInsensitiveContains(filter) }
     }
 
+    /// The songs list as shown: filtered, then ordered. This exact array is
+    /// what gets queued when a row is tapped, so what plays after a track is
+    /// what is underneath it on screen.
+    var filteredTracks: [Track] {
+        sorted(matching(tracks))
+    }
+
+    private func matching(_ tracks: [Track]) -> [Track] {
+        guard !filter.isEmpty else { return tracks }
+        return tracks.filter {
+            $0.title.localizedCaseInsensitiveContains(filter)
+                || $0.artist.localizedCaseInsensitiveContains(filter)
+                || $0.album.localizedCaseInsensitiveContains(filter)
+        }
+    }
+
+    private func sorted(_ tracks: [Track]) -> [Track] {
+        switch trackSort {
+        case .title:
+            tracks.sorted { compare($0.title, $1.title, then: $0, $1) }
+        case .artist:
+            tracks.sorted {
+                $0.artist.localizedCaseInsensitiveCompare($1.artist) == .orderedSame
+                    ? inAlbumOrder($0, $1)
+                    : $0.artist.localizedCaseInsensitiveCompare($1.artist) == .orderedAscending
+            }
+        case .album:
+            tracks.sorted {
+                $0.album.localizedCaseInsensitiveCompare($1.album) == .orderedSame
+                    ? inAlbumOrder($0, $1)
+                    : $0.album.localizedCaseInsensitiveCompare($1.album) == .orderedAscending
+            }
+        case .added:
+            // A track carries no timestamp of its own in the contract; its
+            // album does, and a track arrives when its album does. Newest
+            // first, then in album order within a release.
+            tracks.sorted {
+                let left = addedAt(for: $0)
+                let right = addedAt(for: $1)
+                if left == right { return inAlbumOrder($0, $1) }
+                return left > right
+            }
+        }
+    }
+
+    private func compare(_ a: String, _ b: String, then left: Track, _ right: Track) -> Bool {
+        let order = a.localizedCaseInsensitiveCompare(b)
+        return order == .orderedSame ? inAlbumOrder(left, right) : order == .orderedAscending
+    }
+
+    /// A stable tie-break: disc, then track number, then id, so equal keys
+    /// never reshuffle between renders.
+    private func inAlbumOrder(_ a: Track, _ b: Track) -> Bool {
+        if a.albumID != b.albumID, a.album != b.album {
+            return a.album.localizedCaseInsensitiveCompare(b.album) == .orderedAscending
+        }
+        if a.disc != b.disc { return a.disc < b.disc }
+        if a.number != b.number { return a.number < b.number }
+        return a.id < b.id
+    }
+
+    private func addedAt(for track: Track) -> Date {
+        albumsByID[track.albumID]?.addedAt ?? .distantPast
+    }
+
+    private var albumsByID: [Int: Album] {
+        Dictionary(albums.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    }
+
     var filteredFavorites: [Track] {
         guard !filter.isEmpty else { return favorites }
         return favorites.filter {
@@ -64,6 +165,7 @@ final class LibraryViewModel {
         switch section {
         case .albums: albums.isEmpty
         case .artists: artists.isEmpty
+        case .songs: tracks.isEmpty
         case .favorites: favorites.isEmpty
         }
     }
@@ -84,6 +186,7 @@ final class LibraryViewModel {
             albums = try await albumsPage.items
             artists = try await artistsPage.items
             favorites = try await favoritesPage.items
+            try await loadAllTracks()
             hasLoadedOnce = true
         } catch is CancellationError {
             // Pulling to refresh twice in a row is not an error.
@@ -91,6 +194,46 @@ final class LibraryViewModel {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
         isLoading = false
+    }
+
+    /// The flat songs list, paged until the library runs out.
+    ///
+    /// `GET /library/tracks` caps `limit` at 200 (§5), so a library bigger than
+    /// that needs more than one request — a flat list of every song is the
+    /// first view where that matters. Pages are fetched until `total` is
+    /// reached, so the list is the whole library rather than its first 200.
+    ///
+    /// It is eager rather than scroll-driven because the sort is applied
+    /// client-side, and you cannot order a list you have only part of. The
+    /// proper fix for a very large library is a `sort` parameter on
+    /// `GET /library/tracks` plus incremental paging here; until then
+    /// `trackCeiling` bounds the work and `tracksTruncated` says so on screen
+    /// rather than quietly cutting the list off.
+    private static let trackPageSize = 200
+    private static let trackCeiling = 5_000
+
+    private func loadAllTracks() async throws {
+        var collected: [Track] = []
+        var offset = 0
+        var truncated = false
+
+        while true {
+            let page = try await api.tracks(
+                albumID: nil, artistID: nil, query: nil,
+                limit: Self.trackPageSize, offset: offset
+            )
+            collected.append(contentsOf: page.items)
+            offset += page.items.count
+
+            if page.items.isEmpty || collected.count >= page.total { break }
+            if collected.count >= Self.trackCeiling {
+                truncated = collected.count < page.total
+                break
+            }
+        }
+
+        tracks = collected
+        tracksTruncated = truncated
     }
 
     func resort(to sort: AlbumSort) async {
@@ -106,6 +249,9 @@ final class LibraryViewModel {
         let newValue = !track.favorite
         do {
             try await api.setFavorite(trackID: track.id, favorite: newValue)
+            if let index = tracks.firstIndex(where: { $0.id == track.id }) {
+                tracks[index].favorite = newValue
+            }
             if newValue {
                 if !favorites.contains(where: { $0.id == track.id }) {
                     var updated = track

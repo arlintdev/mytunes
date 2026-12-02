@@ -38,7 +38,7 @@ struct MiniPlayerView: View {
                         source: .album(id: track.albumID),
                         seed: "\(track.artist) \(track.album)",
                         size: .sm,
-                        cornerRadius: 6
+                        shape: .thumbnail
                     )
                     .frame(width: 38, height: 38)
 
@@ -108,7 +108,7 @@ struct MiniPlayerView: View {
                         source: .album(id: track.albumID),
                         seed: "\(track.artist) \(track.album)",
                         size: .sm,
-                        cornerRadius: 4
+                        shape: .micro
                     )
                     .frame(width: 24, height: 24)
                     Text(track.title)

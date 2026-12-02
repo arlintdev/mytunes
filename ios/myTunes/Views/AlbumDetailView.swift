@@ -80,7 +80,7 @@ struct AlbumDetailView: View {
                 source: .album(id: resolved.id),
                 seed: "\(resolved.artist) \(resolved.title)",
                 size: .lg,
-                cornerRadius: 14
+                shape: .detail
             )
             .aspectRatio(1, contentMode: .fit)
             .frame(maxWidth: 280, maxHeight: 280)

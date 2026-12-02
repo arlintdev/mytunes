@@ -23,11 +23,80 @@ final class SearchViewModel {
     private(set) var submitting: Set<String> = []
     var lastRequestConfirmation: String?
 
+    /// The sources that can be searched, as the server described them. The app
+    /// renders `displayName` and passes `name` back; it knows nothing else
+    /// about any of them.
+    private(set) var sources: [ProviderInfo] = []
+    /// Which source the user picked, by `name`. Nil means the first one, which
+    /// is the server's own default.
+    private(set) var selectedSourceName: String?
+
     private let api: any MyTunesAPI
     private var searchTask: Task<Void, Never>?
 
     init(api: any MyTunesAPI) {
         self.api = api
+    }
+
+    // MARK: - Sources
+
+    /// A selector is offered only when there is a choice to make. With exactly
+    /// one source there is no picker at all — just a search field.
+    var showsSourceSelector: Bool { sources.count > 1 }
+
+    var selectedSource: ProviderInfo? {
+        if let selectedSourceName, let match = sources.first(where: { $0.name == selectedSourceName }) {
+            return match
+        }
+        return sources.first
+    }
+
+    /// The scope filter the chosen source supports. Empty means it deals in
+    /// one kind of thing and a filter would be noise.
+    var scopes: [SearchScope] { selectedSource?.searchScopes ?? [] }
+
+    /// True when the chosen source is known to be down. The library is
+    /// unaffected by this, and says so on screen.
+    var isSourceUnavailable: Bool {
+        guard let source = selectedSource else { return false }
+        return !source.healthy
+    }
+
+    /// Whether this source accepts requests at all. A catalogue that cannot
+    /// acquire anything is still worth searching — the results may already be
+    /// in the library — but it must not be offered a Request button.
+    var canRequest: Bool { selectedSource?.capabilities.request ?? false }
+
+    /// Called whenever the app re-reads `GET /providers`.
+    func updateSources(_ list: [ProviderInfo]) {
+        sources = list
+
+        // A source that has gone away cannot stay selected, and its results
+        // are no longer answers to anything.
+        if let selectedSourceName, !list.contains(where: { $0.name == selectedSourceName }) {
+            self.selectedSourceName = nil
+            results = []
+            hasSearched = false
+        }
+        // Nor can a scope the newly chosen source does not deal in.
+        let available = scopes
+        if !available.isEmpty, !available.contains(scope) {
+            scope = .all
+        } else if available.isEmpty, scope != .all {
+            scope = .all
+        }
+    }
+
+    func selectSource(_ source: ProviderInfo) {
+        guard source.name != selectedSource?.name else { return }
+        selectedSourceName = source.name
+        results = []
+        hasSearched = false
+        errorMessage = nil
+        providerUnavailable = false
+        if !scopes.contains(scope) { scope = .all }
+        guard !isSourceUnavailable else { return }
+        Task { await search() }
     }
 
     /// Debounced: `.searchable` fires on every keystroke.
@@ -51,11 +120,21 @@ final class SearchViewModel {
     func search() async {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        // A source the server has told us is down is not worth asking.
+        guard !isSourceUnavailable else { return }
         isSearching = true
         errorMessage = nil
         providerUnavailable = false
         do {
-            results = try await api.search(query: trimmed, scope: scope, limit: 50)
+            // The source's own `name`, handed back unread. Always sent when we
+            // have one: the server's default provider is not necessarily the
+            // one that can search.
+            results = try await api.search(
+                query: trimmed,
+                scope: scope,
+                limit: 50,
+                source: selectedSource?.name
+            )
             hasSearched = true
         } catch is CancellationError {
         } catch let error as APIError where error.isProviderUnavailable {

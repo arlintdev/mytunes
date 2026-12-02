@@ -78,7 +78,7 @@ struct NowPlayingView: View {
             source: .album(id: track.albumID),
             seed: "\(track.artist) \(track.album)",
             size: .lg,
-            cornerRadius: 16
+            shape: .hero
         )
         .aspectRatio(1, contentMode: .fit)
         .frame(maxWidth: 340, maxHeight: 340)

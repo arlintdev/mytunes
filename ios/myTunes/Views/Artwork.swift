@@ -59,6 +59,58 @@ enum ArtworkFactory {
     }
 }
 
+// MARK: - Shape
+
+/// How artwork is cut out, chosen by where it appears rather than by number.
+///
+/// Two things this fixes. The corners are iOS's continuous curve — the
+/// squircle — not the circular arc `RoundedRectangle` defaults to, which reads
+/// subtly wrong beside system chrome that is all continuous. And the radius
+/// scales with the art: roughly 8% of the side at every size, so a grid tile
+/// gets a generous curve and a 24pt mini-player thumbnail gets a small one,
+/// and the *curvature* looks like one decision instead of one radius applied
+/// to everything.
+///
+/// Every piece of artwork in the app goes through here, placeholders included
+/// — a generated placeholder that was a different shape from real art would
+/// give away which rows have covers.
+enum ArtworkShape: Hashable {
+    /// The now-playing canvas, around 340pt.
+    case hero
+    /// An album or playlist header, around 280pt.
+    case detail
+    /// A library grid tile, around 170pt.
+    case tile
+    /// A list row, 44–52pt.
+    case row
+    /// Mini-player and other compact chrome, around 38pt.
+    case thumbnail
+    /// The inline mini-player chip, around 24pt — the smallest art drawn.
+    case micro
+    /// Artists, who are round everywhere in this app and in every other.
+    case circle
+
+    var radius: CGFloat {
+        switch self {
+        case .hero: 26
+        case .detail: 22
+        case .tile: 14
+        case .row: 8
+        case .thumbnail: 6
+        case .micro: 4
+        case .circle: 0
+        }
+    }
+
+    /// The clip shape. Erased so one property can be a squircle or a circle.
+    var clipShape: AnyShape {
+        switch self {
+        case .circle: AnyShape(Circle())
+        default: AnyShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        }
+    }
+}
+
 // MARK: - Placeholder view
 
 struct ArtworkPlaceholder: View {
@@ -92,7 +144,8 @@ struct ArtworkView: View {
     let source: Source
     let seed: String
     var size: ArtSize = .md
-    var cornerRadius: CGFloat = 8
+    /// Where this artwork appears, which is what decides its corners.
+    var shape: ArtworkShape = .row
     var glyph: String = "music.note"
 
     @Environment(AppModel.self) private var app
@@ -121,7 +174,7 @@ struct ArtworkView: View {
                 ArtworkPlaceholder(seed: seed, glyph: glyph)
             }
         }
-        .clipShape(.rect(cornerRadius: cornerRadius))
+        .clipShape(shape.clipShape)
         .accessibilityHidden(true)
         .task(id: source) { await resolve() }
     }

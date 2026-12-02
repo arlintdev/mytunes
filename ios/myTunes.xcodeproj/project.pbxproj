@@ -16,6 +16,7 @@
 		056107DAE42753F59A980EEA /* MockAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 531AB3FAC6261DF479C493B0 /* MockAPIClient.swift */; };
 		AE923B1BF65B1DD92BB41F8F /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = F87A888C2CE74683FBC44F77 /* Models.swift */; };
 		DDDF3CDAB02EBDF8434B018A /* MyTunesAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E8CD1CC9C158B8AD1FD117F /* MyTunesAPI.swift */; };
+		25EED1E79A8ED26088A88A11 /* Providers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B9882B5992D3F89D4713842 /* Providers.swift */; };
 		AC9EE51142FD99B6C524607A /* ServerSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60ADAC9136C92D80FF9AA4FC /* ServerSettings.swift */; };
 		A16F07ABE5124CC902192A39 /* TokenStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBDD4347544772A37DBF68E9 /* TokenStore.swift */; };
 		3C9162FC8D66BC3E0D934082 /* PlayerEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 211E92087DC36884FD4C9B67 /* PlayerEngine.swift */; };
@@ -41,6 +42,7 @@
 		70CDA6E9220758EE0BF83613 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD9FE8AB8F757D8DD1E91335 /* Theme.swift */; };
 		A105160A4E48BDBF675F75D2 /* myTunesApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AF011695BB5FFDC35C42523 /* myTunesApp.swift */; };
 		9D5A0C7D1811022E459A3572 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 1EF1F83A1F04C58E7EA7E397 /* Assets.xcassets */; };
+		E5693B306474717AF47E9D16 /* ProviderCapabilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0B2813B972EF312A63B1DDF /* ProviderCapabilityTests.swift */; };
 		2015598839CBA43A4682398E /* RefreshSingleFlightTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3C3F3897BCD6071A88041B1 /* RefreshSingleFlightTests.swift */; };
 /* End PBXBuildFile section */
 
@@ -56,6 +58,7 @@
 		531AB3FAC6261DF479C493B0 /* MockAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MockAPIClient.swift"; sourceTree = "<group>"; };
 		F87A888C2CE74683FBC44F77 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Models.swift"; sourceTree = "<group>"; };
 		8E8CD1CC9C158B8AD1FD117F /* MyTunesAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MyTunesAPI.swift"; sourceTree = "<group>"; };
+		2B9882B5992D3F89D4713842 /* Providers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Providers.swift"; sourceTree = "<group>"; };
 		60ADAC9136C92D80FF9AA4FC /* ServerSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ServerSettings.swift"; sourceTree = "<group>"; };
 		DBDD4347544772A37DBF68E9 /* TokenStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TokenStore.swift"; sourceTree = "<group>"; };
 		211E92087DC36884FD4C9B67 /* PlayerEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlayerEngine.swift"; sourceTree = "<group>"; };
@@ -82,6 +85,7 @@
 		0AF011695BB5FFDC35C42523 /* myTunesApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "myTunesApp.swift"; sourceTree = "<group>"; };
 		1EF1F83A1F04C58E7EA7E397 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Assets.xcassets"; sourceTree = "<group>"; };
 		EE25CEC503932A7E4387F432 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info.plist"; sourceTree = "<group>"; };
+		F0B2813B972EF312A63B1DDF /* ProviderCapabilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ProviderCapabilityTests.swift"; sourceTree = "<group>"; };
 		B3C3F3897BCD6071A88041B1 /* RefreshSingleFlightTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RefreshSingleFlightTests.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -147,6 +151,7 @@
 				531AB3FAC6261DF479C493B0 /* MockAPIClient.swift */,
 				F87A888C2CE74683FBC44F77 /* Models.swift */,
 				8E8CD1CC9C158B8AD1FD117F /* MyTunesAPI.swift */,
+				2B9882B5992D3F89D4713842 /* Providers.swift */,
 				60ADAC9136C92D80FF9AA4FC /* ServerSettings.swift */,
 				DBDD4347544772A37DBF68E9 /* TokenStore.swift */,
 			);
@@ -206,6 +211,7 @@
 		1AED9812908127FFFB4C4578 /* myTunesTests */ = {
 			isa = PBXGroup;
 			children = (
+				F0B2813B972EF312A63B1DDF /* ProviderCapabilityTests.swift */,
 				B3C3F3897BCD6071A88041B1 /* RefreshSingleFlightTests.swift */,
 			);
 			path = "myTunesTests";
@@ -334,6 +340,7 @@
 				056107DAE42753F59A980EEA /* MockAPIClient.swift in Sources */,
 				AE923B1BF65B1DD92BB41F8F /* Models.swift in Sources */,
 				DDDF3CDAB02EBDF8434B018A /* MyTunesAPI.swift in Sources */,
+				25EED1E79A8ED26088A88A11 /* Providers.swift in Sources */,
 				AC9EE51142FD99B6C524607A /* ServerSettings.swift in Sources */,
 				A16F07ABE5124CC902192A39 /* TokenStore.swift in Sources */,
 				3C9162FC8D66BC3E0D934082 /* PlayerEngine.swift in Sources */,
@@ -365,6 +372,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E5693B306474717AF47E9D16 /* ProviderCapabilityTests.swift in Sources */,
 				2015598839CBA43A4682398E /* RefreshSingleFlightTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

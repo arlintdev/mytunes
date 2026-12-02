@@ -102,13 +102,58 @@ actor MockAPIClient: MyTunesAPI {
                 tracks: tracksByID.count,
                 lastScan: Date().addingTimeInterval(-3_600)
             ),
-            providers: [ProviderHealth(name: "lidarr", healthy: true)]
+            providers: Self.demoProviders.map {
+                ProviderHealth(name: $0.name, healthy: $0.healthy)
+            }
         )
+    }
+
+    // MARK: - Provider discovery
+
+    /// Two invented sources, so demo mode exercises the real paths: a source
+    /// selector (because there is more than one that can search) and a source
+    /// that is unavailable without the library noticing.
+    ///
+    /// The names are deliberately not any real provider's. The app has no idea
+    /// what a provider is called and must not learn one from its own fixtures.
+    static let demoProviders: [ProviderInfo] = [
+        ProviderInfo(
+            name: "demo",
+            displayName: "Demo Catalogue",
+            healthy: true,
+            capabilities: ProviderCapabilities(
+                search: true,
+                kinds: ["album", "artist"],
+                request: true,
+                cancel: true,
+                progress: true
+            )
+        ),
+        ProviderInfo(
+            name: "demo-offline",
+            displayName: "Second Source",
+            healthy: false,
+            capabilities: ProviderCapabilities(
+                search: true,
+                kinds: ["album"],
+                request: true,
+                cancel: true,
+                progress: false
+            )
+        ),
+    ]
+
+    func providers() async throws -> [ProviderInfo] {
+        try await Task.sleep(for: .milliseconds(120))
+        return Self.demoProviders
     }
 
     // MARK: - Search & requests
 
-    func search(query: String, scope: SearchScope, limit: Int) async throws -> [SearchResult] {
+    /// `source` is accepted and ignored: there is one sample catalogue behind
+    /// both demo sources, and the unhealthy one is never searched because the
+    /// app does not search a source it has been told is unavailable.
+    func search(query: String, scope: SearchScope, limit: Int, source: String?) async throws -> [SearchResult] {
         try await Task.sleep(for: .milliseconds(350))
         let needle = query.folding(options: .diacriticInsensitive, locale: .current).lowercased()
         guard !needle.isEmpty else { return [] }
@@ -521,87 +566,87 @@ actor MockAPIClient: MyTunesAPI {
         // Provider library.catalogue for search. Deliberately overlaps the library so
         // `in_library` suppression is visible.
         library.catalogue = [
-            SearchResult(ref: "provider:lidarr:album:3f9c21", type: "album", title: "In Rainbows",
+            SearchResult(ref: "provider:demo:album:3f9c21", type: "album", title: "In Rainbows",
                          artist: "Radiohead", year: 2007, mbid: "4b9b1f22"),
-            SearchResult(ref: "provider:lidarr:album:7a1e88", type: "album", title: "Kid A",
+            SearchResult(ref: "provider:demo:album:7a1e88", type: "album", title: "Kid A",
                          artist: "Radiohead", year: 2000, mbid: "b1392450"),
-            SearchResult(ref: "provider:lidarr:album:c0ff33", type: "album", title: "OK Computer",
+            SearchResult(ref: "provider:demo:album:c0ff33", type: "album", title: "OK Computer",
                          artist: "Radiohead", year: 1997),
-            SearchResult(ref: "provider:lidarr:artist:88d2aa", type: "artist", title: "Radiohead",
+            SearchResult(ref: "provider:demo:artist:88d2aa", type: "artist", title: "Radiohead",
                          artist: "Radiohead"),
-            SearchResult(ref: "provider:lidarr:album:9b4421", type: "album", title: "Mordechai",
+            SearchResult(ref: "provider:demo:album:9b4421", type: "album", title: "Mordechai",
                          artist: "Khruangbin", year: 2020),
-            SearchResult(ref: "provider:lidarr:album:5512ef", type: "album", title: "A L L A",
+            SearchResult(ref: "provider:demo:album:5512ef", type: "album", title: "A L L A",
                          artist: "Khruangbin", year: 2024),
-            SearchResult(ref: "provider:lidarr:artist:2277bc", type: "artist", title: "Khruangbin",
+            SearchResult(ref: "provider:demo:artist:2277bc", type: "artist", title: "Khruangbin",
                          artist: "Khruangbin"),
-            SearchResult(ref: "provider:lidarr:album:aa71c3", type: "album", title: "Fragments",
+            SearchResult(ref: "provider:demo:album:aa71c3", type: "album", title: "Fragments",
                          artist: "Bonobo", year: 2022),
-            SearchResult(ref: "provider:lidarr:album:0d19fe", type: "album", title: "Black Sands",
+            SearchResult(ref: "provider:demo:album:0d19fe", type: "album", title: "Black Sands",
                          artist: "Bonobo", year: 2010),
-            SearchResult(ref: "provider:lidarr:album:61ab07", type: "album", title: "Lotus",
+            SearchResult(ref: "provider:demo:album:61ab07", type: "album", title: "Lotus",
                          artist: "Little Simz", year: 2025),
-            SearchResult(ref: "provider:lidarr:album:9ce440", type: "album", title: "No Thank You",
+            SearchResult(ref: "provider:demo:album:9ce440", type: "album", title: "No Thank You",
                          artist: "Little Simz", year: 2022),
-            SearchResult(ref: "provider:lidarr:album:14cc90", type: "album", title: "Cavalcade",
+            SearchResult(ref: "provider:demo:album:14cc90", type: "album", title: "Cavalcade",
                          artist: "Black Country, New Road", year: 2021),
-            SearchResult(ref: "provider:lidarr:album:7f00aa", type: "album", title: "Ants From Up There",
+            SearchResult(ref: "provider:demo:album:7f00aa", type: "album", title: "Ants From Up There",
                          artist: "Black Country, New Road", year: 2022),
-            SearchResult(ref: "provider:lidarr:album:33ba91", type: "album", title: "The Epic",
+            SearchResult(ref: "provider:demo:album:33ba91", type: "album", title: "The Epic",
                          artist: "Kamasi Washington", year: 2015),
-            SearchResult(ref: "provider:lidarr:album:5de122", type: "album", title: "Choose Your Weapon",
+            SearchResult(ref: "provider:demo:album:5de122", type: "album", title: "Choose Your Weapon",
                          artist: "Hiatus Kaiyote", year: 2015),
-            SearchResult(ref: "provider:lidarr:album:a9e301", type: "album", title: "Promises",
+            SearchResult(ref: "provider:demo:album:a9e301", type: "album", title: "Promises",
                          artist: "Floating Points", year: 2021),
-            SearchResult(ref: "provider:lidarr:album:b7cd12", type: "album", title: "Crush",
+            SearchResult(ref: "provider:demo:album:b7cd12", type: "album", title: "Crush",
                          artist: "Floating Points", year: 2019),
-            SearchResult(ref: "provider:lidarr:album:ee4471", type: "album", title: "Untitled (Black Is)",
+            SearchResult(ref: "provider:demo:album:ee4471", type: "album", title: "Untitled (Black Is)",
                          artist: "Sault", year: 2020),
-            SearchResult(ref: "provider:lidarr:album:120bcd", type: "album", title: "Air",
+            SearchResult(ref: "provider:demo:album:120bcd", type: "album", title: "Air",
                          artist: "Sault", year: 2022),
-            SearchResult(ref: "provider:lidarr:album:7781fa", type: "album", title: "U.F.O.F.",
+            SearchResult(ref: "provider:demo:album:7781fa", type: "album", title: "U.F.O.F.",
                          artist: "Big Thief", year: 2019),
         ]
 
         // A spread of request states, including one status this build has never
         // heard of — it must render as "Queued", not crash or error.
         library.requests[41] = MusicRequest(
-            id: 41, ref: "provider:lidarr:album:7a1e88", artist: "Radiohead", title: "Kid A",
+            id: 41, ref: "provider:demo:album:7a1e88", artist: "Radiohead", title: "Kid A",
             year: 2000, artURL: "/api/v1/requests/41/art", status: .downloading, progress: 0.62,
             statusDetail: "6 of 10 tracks",
             createdAt: now.addingTimeInterval(-420), updatedAt: now.addingTimeInterval(-12)
         )
         library.requests[40] = MusicRequest(
-            id: 40, ref: "provider:lidarr:album:c0ff33", artist: "Radiohead", title: "OK Computer",
+            id: 40, ref: "provider:demo:album:c0ff33", artist: "Radiohead", title: "OK Computer",
             year: 1997, status: .searching, statusDetail: "Looking for a 24-bit release",
             createdAt: now.addingTimeInterval(-900), updatedAt: now.addingTimeInterval(-60)
         )
         library.requests[39] = MusicRequest(
-            id: 39, ref: "provider:lidarr:album:14cc90", artist: "Black Country, New Road",
+            id: 39, ref: "provider:demo:album:14cc90", artist: "Black Country, New Road",
             title: "Cavalcade", year: 2021, status: .importing,
             statusDetail: "Tagging and moving into the library",
             createdAt: now.addingTimeInterval(-1_800), updatedAt: now.addingTimeInterval(-30)
         )
         library.requests[38] = MusicRequest(
-            id: 38, ref: "provider:lidarr:album:a9e301", artist: "Floating Points", title: "Promises",
+            id: 38, ref: "provider:demo:album:a9e301", artist: "Floating Points", title: "Promises",
             year: 2021, status: .available, albumID: 6,
             createdAt: now.addingTimeInterval(-86_400), updatedAt: now.addingTimeInterval(-82_000)
         )
         library.requests[37] = MusicRequest(
-            id: 37, ref: "provider:lidarr:album:0d19fe", artist: "Bonobo", title: "Black Sands",
+            id: 37, ref: "provider:demo:album:0d19fe", artist: "Bonobo", title: "Black Sands",
             year: 2010, status: .failed,
             error: "No release matched the requested quality profile after 6 attempts.",
             createdAt: now.addingTimeInterval(-172_800), updatedAt: now.addingTimeInterval(-160_000)
         )
         library.requests[36] = MusicRequest(
-            id: 36, ref: "provider:soulseek:album:5e1104", artist: "Sault", title: "Air", year: 2022,
+            id: 36, ref: "provider:demo-offline:album:5e1104", artist: "Sault", title: "Air", year: 2022,
             // Decoded from an unrecognised wire value; see RequestStatus.init.
             status: RequestStatus(rawValue: "negotiating") ?? .pending,
             statusDetail: "Waiting on a peer",
             createdAt: now.addingTimeInterval(-240), updatedAt: now.addingTimeInterval(-20)
         )
         library.requests[35] = MusicRequest(
-            id: 35, ref: "provider:lidarr:album:7781fa", artist: "Big Thief", title: "U.F.O.F.",
+            id: 35, ref: "provider:demo:album:7781fa", artist: "Big Thief", title: "U.F.O.F.",
             year: 2019, status: .cancelled, statusDetail: "Cancelled by you",
             createdAt: now.addingTimeInterval(-259_200), updatedAt: now.addingTimeInterval(-250_000)
         )

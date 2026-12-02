@@ -80,8 +80,16 @@ struct StreamTokenResponse: Codable, Sendable {
 
 // MARK: - Search
 
+/// The `type=` filter on `GET /search`, and the client-side half of a
+/// provider's `kinds` capability.
+///
+/// A scope is offered only when the chosen source says it deals in that kind
+/// (see `ProviderInfo.searchScopes`), so this list is the set the app has UI
+/// for rather than a claim about what any provider supports. A kind the server
+/// knows and this app does not is ignored, which is how a new one ships without
+/// an app update.
 enum SearchScope: String, Sendable, CaseIterable, Identifiable {
-    case all, artist, album
+    case all, artist, album, video
     var id: String { rawValue }
 
     var label: String {
@@ -89,6 +97,7 @@ enum SearchScope: String, Sendable, CaseIterable, Identifiable {
         case .all: "All"
         case .artist: "Artists"
         case .album: "Albums"
+        case .video: "Tracks"
         }
     }
 }

@@ -157,7 +157,7 @@ struct RequestRow: View {
                     source: .path(request.artURL),
                     seed: "\(request.artist ?? "") \(request.title)",
                     size: .sm,
-                    cornerRadius: 6
+                    shape: .row
                 )
                 .frame(width: 50, height: 50)
 
