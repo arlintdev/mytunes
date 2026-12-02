@@ -119,6 +119,15 @@ final class AudioSession: AudioSessionControlling {
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 try AVAudioSession.sharedInstance().setActive(true)
+                // Where the audio is actually going, recorded at the moment
+                // playback starts. Silence-while-showing-playing is only
+                // diagnosable with this: it says whether iOS believes the
+                // output is the Bluetooth device, the speaker, or somewhere
+                // else entirely. Port *types* are public; the port names are
+                // the user's own device names and stay private.
+                let route = AVAudioSession.sharedInstance().currentRoute
+                let types = route.outputs.map(\.portType.rawValue).joined(separator: ",")
+                log.notice("Audio session active. outputs=\(types, privacy: .public) count=\(route.outputs.count, privacy: .public)")
             } catch {
                 log.error("Could not activate the audio session: \(error.localizedDescription)")
                 await MainActor.run { [weak self] in self?.isActive = false }

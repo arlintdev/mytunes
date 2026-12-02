@@ -100,7 +100,22 @@ final class PlayerEngine {
     // MARK: Private state
 
     private var api: any MyTunesAPI
-    private let player = AVPlayer()
+    private let player: AVPlayer = {
+        let p = AVPlayer()
+        // AVPlayer's "external playback" is a *video* feature: it hands the
+        // whole presentation to an AirPlay screen. It defaults to true, and
+        // combined with the session's `.longFormAudio` policy — which makes
+        // iOS remember and prefer the last long-form audio route chosen on
+        // this device — the player can route audio to that remembered route
+        // instead of the one actually in use. The result is a player that
+        // reports .playing, a lock screen that agrees, and a connected
+        // Bluetooth device that receives nothing.
+        //
+        // Audio-only apps want the audio *session* to own routing. AirPlay
+        // still works: it goes through the session's route, not through this.
+        p.allowsExternalPlayback = false
+        return p
+    }()
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
     private var timeControlObservation: NSKeyValueObservation?
