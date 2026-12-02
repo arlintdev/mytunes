@@ -109,6 +109,11 @@ func (s *Store) migrate(ctx context.Context) error {
 // that already has it, including a freshly created one.
 var addedColumns = []struct{ table, column, decl string }{
 	{"refresh_tokens", "replaced_by", "INTEGER REFERENCES refresh_tokens (id) ON DELETE SET NULL"},
+	// The track a request is meant to replace, for "find me a better copy of
+	// this". ON DELETE SET NULL matters: if the original is deleted some other
+	// way while the replacement is still downloading, the request must become
+	// an ordinary request rather than a swap with nothing to swap.
+	{"requests", "replaces_track_id", "INTEGER REFERENCES tracks (id) ON DELETE SET NULL"},
 }
 
 // ensureColumn adds a column unless the table already has it. SQLite has no

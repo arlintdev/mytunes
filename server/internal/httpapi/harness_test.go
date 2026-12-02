@@ -141,7 +141,7 @@ func newEnv(t *testing.T, opts ...func(*config.Config)) *env {
 	bin := trash.New(cfg.TrashDir, musicDir, cfg.TrashRetention, quiet)
 	remover := library.NewRemover(st, bin, musicDir, quiet)
 
-	scanner := library.NewScanner(st, musicDir, quiet).WithSweeper(remover)
+	scanner := library.NewScanner(st, musicDir, quiet).WithSweeper(remover).WithTrackDeleter(remover)
 	if _, err := scanner.Scan(ctx); err != nil {
 		t.Fatalf("initial scan: %v", err)
 	}

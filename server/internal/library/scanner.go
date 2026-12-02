@@ -37,6 +37,11 @@ type Scanner struct {
 	// scans.
 	sweeper Sweeper
 
+	// deleter retires a track that a replacement has superseded. Optional:
+	// without one, a replacement lands in the library and the original is left
+	// alone, so the user ends up with both copies. See replace.go.
+	deleter TrackDeleter
+
 	// mu makes Scan single-flight: a scheduled scan and an admin-triggered one
 	// must not interleave, or they would fight over the same rows.
 	mu       sync.Mutex
@@ -86,6 +91,8 @@ type Result struct {
 	Unchanged int `json:"unchanged"`
 	Errors    int `json:"errors"`
 	Completed int `json:"requests_completed"`
+	// Replaced is how many tracks a finished replacement request displaced.
+	Replaced int `json:"tracks_replaced"`
 	// TrashSwept is how many expired deletions this scan cleared out. Only a
 	// full scan sweeps; a directory scan is not the retention tick.
 	TrashSwept int           `json:"trash_swept"`
@@ -262,6 +269,12 @@ func (s *Scanner) Scan(ctx context.Context) (Result, error) {
 	}
 	res.Completed = completed
 
+	// Replacements finish here, after the scan has given the new audio a row
+	// and after Reconcile has marked the request available. On the tick rather
+	// than at completion, because that is what makes it work whichever route
+	// completed the request; see replace.go.
+	res.Replaced = s.completeReplacements(ctx)
+
 	// The trash retention rides on the scan tick. It is last, and its failure
 	// does not fail the scan: leaving deleted files in the bin a while longer
 	// is a tidiness problem, while reporting a failed scan over it would make
@@ -293,7 +306,8 @@ func (s *Scanner) Scan(ctx context.Context) (Result, error) {
 	log.InfoContext(ctx, "library scan finished",
 		"scanned", res.Scanned, "added", res.Added, "updated", res.Updated,
 		"unchanged", res.Unchanged, "removed", res.Removed, "errors", res.Errors,
-		"requests_completed", res.Completed, "trash_swept", res.TrashSwept,
+		"requests_completed", res.Completed, "tracks_replaced", res.Replaced,
+		"trash_swept", res.TrashSwept,
 		"duration", res.Duration)
 	return res, nil
 }
@@ -440,13 +454,15 @@ func (s *Scanner) ScanPath(ctx context.Context, dir string) (Result, error) {
 		log.ErrorContext(ctx, "reconciling requests after a directory scan failed", "err", err)
 	}
 	res.Completed = completed
+	res.Replaced = s.completeReplacements(ctx)
 
 	res.Duration = time.Since(start)
 	res.DurationS = res.Duration.Seconds()
 	log.InfoContext(ctx, "directory scan finished",
 		"scanned", res.Scanned, "added", res.Added, "updated", res.Updated,
 		"unchanged", res.Unchanged, "removed", res.Removed, "errors", res.Errors,
-		"requests_completed", res.Completed, "duration", res.Duration)
+		"requests_completed", res.Completed, "tracks_replaced", res.Replaced,
+		"duration", res.Duration)
 	return res, nil
 }
 

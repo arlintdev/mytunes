@@ -14,7 +14,7 @@ import (
 const requestColumns = `
 SELECT id, user_id, ref, provider, provider_request_id, artist, title, year,
        remote_art_url, status, progress, status_detail, error, album_id,
-       created_at, updated_at
+       created_at, updated_at, replaces_track_id
   FROM requests`
 
 // NewRequest is the input for creating a request.
@@ -28,6 +28,10 @@ type NewRequest struct {
 	RemoteArtURL string
 	Note         string
 	Status       model.RequestState
+	// ReplacesTrackID marks this as a replacement for an existing track. The
+	// track is deleted only once the replacement is actually in the library;
+	// see Scanner.Reconcile.
+	ReplacesTrackID *int64
 }
 
 // CreateRequest inserts a request. It returns ErrConflict when the user already
@@ -39,10 +43,12 @@ func (s *Store) CreateRequest(ctx context.Context, nr NewRequest) (*model.Reques
 	now := time.Now()
 	res, err := s.db.ExecContext(ctx,
 		`INSERT INTO requests (user_id, ref, provider, artist, title, year, remote_art_url,
-		                       note, status, status_detail, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)`,
+		                       note, status, status_detail, created_at, updated_at,
+		                       replaces_track_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)`,
 		nr.UserID, nr.Ref, nr.Provider, nr.Artist, nr.Title, intPtrToNull(nr.Year),
-		nr.RemoteArtURL, nr.Note, string(nr.Status), formatTime(now), formatTime(now))
+		nr.RemoteArtURL, nr.Note, string(nr.Status), formatTime(now), formatTime(now),
+		nr.ReplacesTrackID)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return nil, fmt.Errorf("an open request for this ref already exists: %w", ErrConflict)
@@ -242,12 +248,12 @@ func scanRequest(sc scanner) (model.Request, error) {
 	var year sql.NullInt64
 	var progress sql.NullFloat64
 	var errMsg sql.NullString
-	var albumID sql.NullInt64
+	var albumID, replaces sql.NullInt64
 	var status, created, updated string
 
 	err := sc.Scan(&r.ID, &r.UserID, &r.Ref, &r.Provider, &r.ProviderRequestID,
 		&r.Artist, &r.Title, &year, &r.RemoteArtURL, &status, &progress,
-		&r.StatusDetail, &errMsg, &albumID, &created, &updated)
+		&r.StatusDetail, &errMsg, &albumID, &created, &updated, &replaces)
 	if err != nil {
 		return r, err
 	}
@@ -256,6 +262,7 @@ func scanRequest(sc scanner) (model.Request, error) {
 	r.Progress = nullFloat(progress)
 	r.Error = nullStr(errMsg)
 	r.AlbumID = nullInt64(albumID)
+	r.ReplacesTrackID = nullInt64(replaces)
 	r.CreatedAt = mustParseTime(created)
 	r.UpdatedAt = mustParseTime(updated)
 	return r, nil

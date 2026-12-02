@@ -119,6 +119,11 @@ func (s *Server) searchProvider(r *http.Request) (provider.Provider, error) {
 type createRequestBody struct {
 	Ref  string `json:"ref"`
 	Note string `json:"note"`
+	// ReplacesTrackID asks for this to displace a track already in the
+	// library once it arrives. The original is deleted only after the
+	// replacement is in and its playlist places and favourites have moved; see
+	// library/replace.go.
+	ReplacesTrackID *int64 `json:"replaces_track_id"`
 }
 
 func (s *Server) handleCreateRequest(w http.ResponseWriter, r *http.Request) error {
@@ -134,6 +139,17 @@ func (s *Server) handleCreateRequest(w http.ResponseWriter, r *http.Request) err
 	}
 	if len(body.Note) > 2000 {
 		return apierr.BadRequest("note must be at most 2000 characters")
+	}
+	// A replacement names a track the caller can see. Checked here rather than
+	// at swap time so a typo is a 404 the user gets an answer to, instead of a
+	// request that downloads successfully and then silently replaces nothing.
+	if body.ReplacesTrackID != nil {
+		if _, err := s.Store.GetTrack(r.Context(), user.ID, *body.ReplacesTrackID); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return apierr.NotFound("the track to replace does not exist")
+			}
+			return apierr.Internal(err, "loading the track to replace failed")
+		}
 	}
 
 	// The registry is the only thing that reads a ref, and it reads only the
@@ -152,15 +168,16 @@ func (s *Server) handleCreateRequest(w http.ResponseWriter, r *http.Request) err
 	artist, title, year, artURL := s.describeRef(r, prov, parsed, body.Ref)
 
 	created, err := s.Store.CreateRequest(r.Context(), store.NewRequest{
-		UserID:       user.ID,
-		Ref:          body.Ref,
-		Provider:     prov.Name(),
-		Artist:       artist,
-		Title:        title,
-		Year:         year,
-		RemoteArtURL: artURL,
-		Note:         body.Note,
-		Status:       model.StatePending,
+		UserID:          user.ID,
+		Ref:             body.Ref,
+		Provider:        prov.Name(),
+		Artist:          artist,
+		Title:           title,
+		Year:            year,
+		RemoteArtURL:    artURL,
+		Note:            body.Note,
+		Status:          model.StatePending,
+		ReplacesTrackID: body.ReplacesTrackID,
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrConflict) {

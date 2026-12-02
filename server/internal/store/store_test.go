@@ -1282,3 +1282,75 @@ func TestOpenAddsTheRotationChainColumnToAnOlderDatabase(t *testing.T) {
 	}
 	_ = st2.Close()
 }
+
+// mkTracksNamed creates one album with the given track titles, in order, and
+// returns their ids in that order.
+//
+// Separate from mkTracks because the replacement tests are entirely about
+// titles: "Track 1".."Track n" cannot express a prefix match, two tracks that
+// normalise to the same thing, or a title a provider spelled differently.
+func mkTracksNamed(t *testing.T, st *store.Store, artist, album string, titles []string) []int64 {
+	t.Helper()
+	ctx := context.Background()
+
+	byTitle := make(map[string]int64, len(titles))
+	for i, title := range titles {
+		if _, err := st.UpsertTrack(ctx, store.TrackFile{
+			// The index is in the path so two tracks may share a title; the
+			// path is the unique key, as it is on disk.
+			Path:      fmt.Sprintf("/music/%s/%s/%02d-%d.flac", artist, album, i+1, i),
+			Artist:    artist,
+			AlbumArt:  artist,
+			Album:     album,
+			Title:     title,
+			Number:    i + 1,
+			Disc:      1,
+			DurationS: 120 + i,
+			Format:    "flac",
+			ModTime:   time.Now(),
+			Size:      int64(2000 + i),
+		}); err != nil {
+			t.Fatalf("UpsertTrack(%q): %v", title, err)
+		}
+	}
+
+	tracks, _, err := st.ListTracks(ctx, 1, store.TrackFilter{}, store.Page{Limit: 500})
+	if err != nil {
+		t.Fatalf("ListTracks: %v", err)
+	}
+	for _, tr := range tracks {
+		if tr.Album == album {
+			// First id wins for a duplicated title; callers that care about a
+			// specific one of a duplicate pair index by position below.
+			if _, seen := byTitle[tr.Title]; !seen {
+				byTitle[tr.Title] = tr.ID
+			}
+		}
+	}
+
+	ids := make([]int64, 0, len(titles))
+	used := map[int64]bool{}
+	for _, title := range titles {
+		id := byTitle[title]
+		if id == 0 || used[id] {
+			// A duplicated title: find the next track with it that is unused,
+			// so the returned slice lines up with the titles asked for.
+			for _, tr := range tracks {
+				if tr.Album == album && tr.Title == title && !used[tr.ID] {
+					id = tr.ID
+					break
+				}
+			}
+		}
+		if id == 0 {
+			t.Fatalf("track %q was not created", title)
+		}
+		used[id] = true
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// nowForTest is a fixed-ish clock for tests that only need "now" to be
+// consistent within one test.
+func nowForTest() time.Time { return time.Now() }

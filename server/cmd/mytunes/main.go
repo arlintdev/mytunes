@@ -125,7 +125,12 @@ func run() error {
 	bin := trash.New(cfg.TrashDir, cfg.MusicRoot, cfg.TrashRetention, log)
 	remover := library.NewRemover(st, bin, cfg.MusicRoot, log)
 
-	scanner := library.NewScanner(st, cfg.MusicRoot, log).WithSweeper(remover)
+	// The remover is both: it enforces the trash retention on the tick, and it
+	// retires a track that a replacement has superseded. Without it a
+	// replacement still lands and the original is simply left alone.
+	scanner := library.NewScanner(st, cfg.MusicRoot, log).
+		WithSweeper(remover).
+		WithTrackDeleter(remover)
 
 	// A provider finishing a download is the earliest the audio can be
 	// indexed; without this the request waits out MYTUNES_SCAN_INTERVAL (an

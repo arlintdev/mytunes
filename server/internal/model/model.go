@@ -154,6 +154,12 @@ type Request struct {
 	CreatedAt    time.Time    `json:"created_at"`
 	UpdatedAt    time.Time    `json:"updated_at"`
 
+	// ReplacesTrackID is the library track this request is meant to replace,
+	// for "find me a better copy of this". Serialised so a client can show a
+	// pending replacement as such rather than as an unexplained duplicate
+	// request for something already in the library.
+	ReplacesTrackID *int64 `json:"replaces_track_id,omitempty"`
+
 	// Internal routing/bookkeeping fields, never serialised. The provider name
 	// and its opaque request id are implementation detail of acquisition.
 	Provider          string `json:"-"`

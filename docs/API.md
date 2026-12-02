@@ -1035,3 +1035,129 @@ Devices not seen for 30 days are forgotten automatically on the scan tick.
 - **Devices are per user.** One account's devices are invisible to another, and
   a transfer naming a device that is not yours is a `404`, not a `403` —
   it is not a device that exists as far as that account is concerned.
+
+---
+
+## 13. Alternatives and replacement
+
+The copy in the library is a bad rip, the wrong mix, mono, clipped, eight
+seconds short, or has an intro someone talked over. Hold the row, ask for
+something better, and either take a copy alongside or swap it out.
+
+### 13.1 `GET /api/v1/library/tracks/{id}/alternatives?limit=&provider=`
+
+**It takes a track id, not a query, and that is the design decision.** The
+client could build `"title artist"` itself and call `/search` — but then the
+client would own what "an alternative" means, and would need a second opinion
+about it for every provider. Naming a track it is looking at keeps the rule
+that the client contains no provider knowledge (`docs/PLUGINS.md`).
+
+```json
+{
+  "track":    { "…": "the track being replaced, echoed back" },
+  "query":    "Weird Fishes / Arpeggi Radiohead",
+  "provider": "youtube",
+  "results":  [ { "ref": "provider:youtube:…", "type": "video",
+                  "title": "…", "artist": "…", "duration_s": 318,
+                  "requested": false } ]
+}
+```
+
+- **`query`** is what was actually searched for, and it is in the response
+  because a search that returns nothing useful is far easier to understand
+  when you can see the words it used.
+- The query is **title and artist, never the album.** An alternative to a song
+  is the song, and pinning the search to the release it happens to sit in is
+  what stops a provider finding the better copy that exists on a different one
+  — which is the usual reason for looking. The album is used only when there
+  is no artist at all.
+- Results are annotated with `requested` exactly as `/search` is, so the UI can
+  avoid offering something already on its way.
+- The search asks for `all` kinds. There is no "track" kind in the provider
+  contract — a catalogue is artists, albums and videos — and one song arrives
+  as whichever of those its provider models it as.
+- A client should offer this **only when a provider reports `search`**
+  (`GET /providers`). With no such provider the menu item does not exist,
+  because the feature does not.
+
+### 13.2 Requesting a replacement
+
+The same `POST /api/v1/requests`, with one extra field:
+
+```json
+{ "ref": "provider:youtube:…", "replaces_track_id": 412 }
+```
+
+The track is checked **at request time**, so a bad id is a `404` the user gets
+an answer to rather than a download that succeeds and then silently replaces
+nothing. Requests carry `replaces_track_id` in their responses, so a client can
+show a pending replacement as such instead of as an unexplained duplicate
+request for something already in the library.
+
+Omit the field and it is an ordinary request: you get both copies.
+
+### 13.3 What happens when it arrives
+
+**The original is never deleted until the replacement is actually in the
+library.** Everything about the implementation exists to enforce that, and the
+order is not negotiable:
+
+1. **Identify** the new track in the delivered album.
+2. **Transplant** playlist places and favourites onto it.
+3. **Delete** the original, moving its audio to the trash.
+
+Every failure before step 3 leaves the library exactly as it was. The worst
+outcome of a replacement going wrong is a duplicate the user can see and
+remove; the outcome this must never produce is a library that lost a track in
+exchange for nothing.
+
+It runs on the scan tick rather than at the moment a request completes, because
+a request can be completed by either route — the library scanner matching audio
+on disk, or the provider poller reporting `available` — and neither knows which
+track the new audio became. By the tick, the file has been scanned and has a
+row.
+
+#### Identifying the replacement, and refusing to guess
+
+Matching is on the normalised title (lowercased, non-alphanumerics dropped), in
+passes from strict to loose:
+
+1. A **one-track album** is unambiguous whatever it is called. This is the
+   common single-track provider result, and insisting on a title match here
+   would reject correct replacements whose title the provider spelled
+   differently.
+2. **Exactly one** exact normalised match.
+3. **Exactly one** candidate that contains the target or is contained by it —
+   "Weird Fishes" against "Weird Fishes / Arpeggi".
+
+There is no fuzzy-distance pass. That is where a replacement quietly deletes
+the wrong song, and the cost of giving up is a duplicate. Two equally good
+matches give up rather than flip a coin.
+
+When no match can be made, the replacement is **abandoned permanently** —
+`replaces_track_id` is cleared and `status_detail` says why — rather than
+re-matched on every scan for the life of the database. The user has both copies
+and can choose.
+
+#### What moves, and what does not
+
+Playlist membership and favourites move, **with their positions**: replacing a
+track with a better copy must not drop it out of the four playlists it was in.
+A playlist already holding both ends up with one entry, not two. Favourites
+move for every user who had one. Any device parked on the old track follows it,
+so a handoff straight after a replacement does not point at a file that is
+about to be deleted.
+
+Play history stays on the old row. It records what was played, which is a fact
+about the past.
+
+#### Degrading without a trash bin
+
+A deployment with no `Remover` configured still downloads the replacement,
+still transplants playlists and favourites, and simply leaves the original
+alone — the user has both copies. That is the right behaviour for a server that
+cannot delete safely, and it is not an error.
+
+If the original is deleted by hand while the replacement is still downloading,
+the request becomes an ordinary request (`replaces_track_id` is set to null by
+the foreign key), not a swap with nothing to swap.

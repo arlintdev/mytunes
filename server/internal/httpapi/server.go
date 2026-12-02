@@ -130,6 +130,11 @@ func (s *Server) Handler() http.Handler {
 	api("GET", "/library/tracks", s.handleListTracks)
 	api("GET", "/library/favorites", s.handleListFavorites)
 
+	// Other copies of a track the user already has. Takes a track id, not a
+	// query, so the client never has to decide what "an alternative" means;
+	// see alternatives.go.
+	api("GET", "/library/tracks/{id}/alternatives", s.handleTrackAlternatives)
+
 	// Deleting from the library. The audio moves to a trash directory under
 	// the data directory and is swept after the retention; see delete.go.
 	api("DELETE", "/library/tracks/{id}", s.handleDeleteTrack)
