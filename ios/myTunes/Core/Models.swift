@@ -418,6 +418,15 @@ struct Track: Codable, Sendable, Identifiable, Hashable {
     var streamURL: String
     var favorite: Bool
 
+    /// The adjustment, in decibels, that brings this track to the server's
+    /// loudness target (docs/API.md §11).
+    ///
+    /// `nil` means the file has not been analysed, which is **not** the same as
+    /// zero: zero is a real answer meaning "already at the target". A track
+    /// without a gain plays at its own level, which is what this app did before
+    /// volume equalisation existed.
+    var gainDB: Double?
+
     enum CodingKeys: String, CodingKey {
         case id
         case albumID = "album_id"
@@ -426,6 +435,7 @@ struct Track: Codable, Sendable, Identifiable, Hashable {
         case format, bitrate, size
         case streamURL = "stream_url"
         case favorite
+        case gainDB = "gain_db"
     }
 
     init(from decoder: any Decoder) throws {
@@ -443,12 +453,14 @@ struct Track: Codable, Sendable, Identifiable, Hashable {
         size = try c.decodeIfPresent(Int.self, forKey: .size)
         streamURL = try c.decodeIfPresent(String.self, forKey: .streamURL) ?? "/api/v1/tracks/\(id)/stream"
         favorite = try c.decodeIfPresent(Bool.self, forKey: .favorite) ?? false
+        gainDB = try c.decodeIfPresent(Double.self, forKey: .gainDB)
     }
 
     init(
         id: Int, albumID: Int, artist: String, album: String, title: String, disc: Int = 1,
         number: Int, durationS: Int, format: String? = nil, bitrate: Int? = nil,
-        size: Int? = nil, streamURL: String? = nil, favorite: Bool = false
+        size: Int? = nil, streamURL: String? = nil, favorite: Bool = false,
+        gainDB: Double? = nil
     ) {
         self.id = id
         self.albumID = albumID
@@ -463,6 +475,7 @@ struct Track: Codable, Sendable, Identifiable, Hashable {
         self.size = size
         self.streamURL = streamURL ?? "/api/v1/tracks/\(id)/stream"
         self.favorite = favorite
+        self.gainDB = gainDB
     }
 
     var qualityLabel: String? {

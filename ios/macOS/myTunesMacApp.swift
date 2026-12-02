@@ -135,6 +135,24 @@ struct PlaybackCommands: Commands {
 
             Divider()
 
+            // The app's own volume, which macOS has nowhere else: the system
+            // volume turns down the whole Mac, not myTunes. ⌘↑/⌘↓ rather than
+            // the bare arrows so the list keeps them for selection.
+            Button("Louder") { app.player.volume = min(1, app.player.volume + 0.05) }
+                .keyboardShortcut(.upArrow, modifiers: .command)
+                .disabled(app.player.volume >= 1)
+
+            Button("Quieter") { app.player.volume = max(0, app.player.volume - 0.05) }
+                .keyboardShortcut(.downArrow, modifiers: .command)
+                .disabled(app.player.volume <= 0)
+
+            Toggle("Volume Equalisation", isOn: Binding(
+                get: { app.player.volumeEqualization },
+                set: { app.player.volumeEqualization = $0 }
+            ))
+
+            Divider()
+
             MacNowPlayingCommand()
         }
     }

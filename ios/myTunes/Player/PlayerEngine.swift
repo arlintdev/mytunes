@@ -108,6 +108,66 @@ final class PlayerEngine {
         return min(1, max(0, displayTime / duration))
     }
 
+    // MARK: Volume and equalisation
+
+    /// Whether to level tracks to the server's loudness target.
+    ///
+    /// Persisted, and off by default: it changes how every track sounds, and a
+    /// feature that quietly alters playback is one the user should turn on
+    /// rather than discover.
+    var volumeEqualization: Bool {
+        didSet {
+            guard volumeEqualization != oldValue else { return }
+            UserDefaults.standard.set(volumeEqualization, forKey: Self.equalizationKey)
+            applyVolume()
+        }
+    }
+
+    /// The app's own output level, 0...1.
+    ///
+    /// Only macOS surfaces this. On iOS the hardware buttons and the Control
+    /// Centre slider are the volume control, and a second one inside the app
+    /// would be a second answer to the same question — but a Mac has no
+    /// per-app volume anywhere in the system, so without this there is no way
+    /// to make myTunes quieter than everything else.
+    var volume: Double {
+        didSet {
+            guard volume != oldValue else { return }
+            UserDefaults.standard.set(volume, forKey: Self.volumeKey)
+            applyVolume()
+        }
+    }
+
+    /// What equalisation did to the current track, for display. `nil` when it
+    /// is off or there is nothing to say.
+    var loudnessDescription: String? {
+        Loudness.describe(gainDB: currentTrack?.gainDB, enabled: volumeEqualization)
+    }
+
+    private static let equalizationKey = "VolumeEqualizationEnabled"
+    private static let volumeKey = "PlayerVolume"
+
+    /// The saved volume, or full volume on a first run.
+    ///
+    /// `UserDefaults.double(forKey:)` returns 0 for a missing key, which would
+    /// start a fresh install silent and look exactly like a broken player.
+    private static func restoredVolume() -> Double {
+        guard UserDefaults.standard.object(forKey: volumeKey) != nil else { return 1 }
+        return max(0, min(1, UserDefaults.standard.double(forKey: volumeKey)))
+    }
+
+    /// Pushes the current volume and the current track's gain onto the player.
+    ///
+    /// Called on every track change as well as on every settings change,
+    /// because the multiplier is per track: the whole point is that the next
+    /// track is set differently from this one.
+    private func applyVolume() {
+        let multiplier = Loudness.multiplier(
+            forGainDB: currentTrack?.gainDB, enabled: volumeEqualization
+        )
+        player.volume = Float(max(0, min(1, volume * multiplier)))
+    }
+
     // MARK: Private state
 
     private var api: any MyTunesAPI
@@ -171,6 +231,10 @@ final class PlayerEngine {
         self.api = api
         self.session = session
         self.offline = offline
+        // Restored before anything plays, so the first track is already at
+        // the right level rather than correcting itself a moment later.
+        self.volumeEqualization = UserDefaults.standard.bool(forKey: Self.equalizationKey)
+        self.volume = Self.restoredVolume()
         session.configureForLongFormPlayback()
         observePlayer()
         observeNotifications()
@@ -189,8 +253,13 @@ final class PlayerEngine {
     ) {
         self.api = api
         self.offline = offline
+        // Restored before anything plays, so the first track is already at
+        // the right level rather than correcting itself a moment later.
+        self.volumeEqualization = UserDefaults.standard.bool(forKey: Self.equalizationKey)
+        self.volume = Self.restoredVolume()
         observePlayer()
         configureRemoteCommands()
+        applyVolume()
     }
     #endif
 
@@ -492,6 +561,10 @@ final class PlayerEngine {
         playStartedAt = Date()
         playedMilliseconds = 0
         updateNowPlayingInfo(for: track)
+        // Per track, before the item is installed: the gain belongs to the
+        // file, so a queue that mixes a loud remaster with a quiet rip is set
+        // differently for each one.
+        applyVolume()
 
         // An offline copy beats the network every time. The check is per track
         // rather than per queue, so a queue that mixes kept and unkept tracks

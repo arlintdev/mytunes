@@ -22,6 +22,10 @@ struct MacPlaybackBar: View {
 
     private var player: PlayerEngine { app.player }
 
+    /// Where the slider was before the speaker icon muted it, so unmuting
+    /// restores the level rather than guessing at it.
+    @State private var volumeBeforeMute: Double = 1
+
     var body: some View {
         if let track = player.currentTrack {
             HStack(spacing: 18) {
@@ -49,8 +53,10 @@ struct MacPlaybackBar: View {
                         label: player.repeatMode.accessibilityLabel,
                         value: nil
                     ) { player.cycleRepeatMode() }
+
+                    volume
                 }
-                .frame(width: 120)
+                .frame(width: 232)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 10)
@@ -152,6 +158,61 @@ struct MacPlaybackBar: View {
             .disabled(!player.hasNext)
             .help("Next (⌘→)")
             .accessibilityLabel("Next track")
+        }
+    }
+
+    /// The app's own volume.
+    ///
+    /// iOS does not have this and should not: the hardware buttons and Control
+    /// Centre are the volume control there, and a second slider inside the app
+    /// would be a second answer to the same question. macOS has no per-app
+    /// volume anywhere in the system, so without this there is no way to make
+    /// myTunes quieter than everything else on the machine — you can only turn
+    /// down the whole Mac.
+    ///
+    /// The speaker icon is a mute toggle that remembers where the slider was,
+    /// because dragging back to roughly the old level is not the same as
+    /// getting it back.
+    private var volume: some View {
+        HStack(spacing: 4) {
+            Button {
+                if player.volume > 0 {
+                    volumeBeforeMute = player.volume
+                    player.volume = 0
+                } else {
+                    player.volume = volumeBeforeMute > 0 ? volumeBeforeMute : 1
+                }
+            } label: {
+                Image(systemName: volumeIcon)
+                    .font(.caption)
+                    // A fixed width, so the icon changing between one and three
+                    // waves does not shuffle the slider sideways.
+                    .frame(width: 18, height: 22)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Theme.secondaryText)
+            .help(player.volume > 0 ? "Mute" : "Unmute")
+            .accessibilityLabel(player.volume > 0 ? "Mute" : "Unmute")
+
+            Slider(value: Binding(
+                get: { player.volume },
+                set: { player.volume = $0 }
+            ), in: 0...1)
+            .controlSize(.mini)
+            .tint(Theme.accent)
+            .frame(width: 74)
+            .accessibilityLabel("Volume")
+            .accessibilityValue("\(Int(player.volume * 100)) percent")
+        }
+    }
+
+    private var volumeIcon: String {
+        switch player.volume {
+        case ..<0.001: "speaker.slash.fill"
+        case ..<0.34: "speaker.wave.1.fill"
+        case ..<0.67: "speaker.wave.2.fill"
+        default: "speaker.wave.3.fill"
         }
     }
 

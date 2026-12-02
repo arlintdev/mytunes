@@ -36,6 +36,8 @@ struct SettingsView: View {
                     }
                 }
 
+                playbackSection
+
                 offlineSection
 
                 if !app.isDemoMode {
@@ -125,6 +127,37 @@ struct SettingsView: View {
     /// One switch. After it, favouriting a track is what says "keep this with
     /// me", and the space it uses is on screen rather than a mystery.
     @ViewBuilder
+    // MARK: Playback
+
+    private var playbackSection: some View {
+        Section {
+            Toggle(isOn: Binding(
+                get: { app.player.volumeEqualization },
+                set: { app.player.volumeEqualization = $0 }
+            )) {
+                Label("Volume Equalisation", systemImage: "speaker.wave.2.circle")
+            }
+
+            if app.player.volumeEqualization, let description = app.player.loudnessDescription {
+                LabeledContent("This Track", value: description)
+                    .font(.footnote)
+            }
+        } header: {
+            Text("Playback")
+        } footer: {
+            // Says what it actually does, including the half it cannot do. A
+            // user who turns this on expecting quiet tracks to come up and
+            // finds they have not should be able to read why here rather than
+            // conclude the feature is broken.
+            Text(
+                "Levels tracks so one does not come on at twice the volume of the last. "
+                + "myTunes can only turn loud tracks down, not quiet ones up, so nothing "
+                + "plays louder than the target and the jumps go away. Tracks the server "
+                + "has not analysed yet play at their own level."
+            )
+        }
+    }
+
     private var offlineSection: some View {
         Section {
             Toggle(isOn: Binding(
