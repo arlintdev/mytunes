@@ -24,6 +24,14 @@ services:
     container_name: mytunes
     restart: unless-stopped
 
+    # Sign-in providers (OIDC), in their own file so provider client secrets
+    # reach only this container rather than every service that reads .env.
+    # Optional: without it, username and password is the only way in. See
+    # mytunes-oidc.env.example and docs/API.md §15.
+    env_file:
+      - path: ./mytunes-oidc.env
+        required: false
+
     # The uid that owns the music directory, not the 65532 baked into the
     # image.
     #
