@@ -252,3 +252,56 @@ CREATE TABLE IF NOT EXISTS oidc_codes (
     app_challenge TEXT    NOT NULL,
     expires_at    TEXT    NOT NULL
 );
+
+-- Agents connected over MCP (docs/API.md §16). myTunes is its own OAuth 2.1
+-- authorization server for /mcp, so these are its clients, codes and tokens.
+--
+-- A client is a program (Claude, an editor) that registered itself through
+-- dynamic client registration. Registration is unauthenticated by design —
+-- that is how MCP clients connect to a server they have never seen — so a
+-- client row grants nothing: only a person signing in on the web login page
+-- turns one into a grant.
+CREATE TABLE IF NOT EXISTS oauth_clients (
+    client_id     TEXT PRIMARY KEY,
+    name          TEXT NOT NULL DEFAULT '',
+    redirect_uris TEXT NOT NULL,
+    created_at    TEXT NOT NULL,
+    last_used_at  TEXT
+);
+
+-- A one-time authorization code between the login page and the token
+-- endpoint. Hashed, single use, minutes long, and bound to the client, the
+-- redirect URI and the PKCE challenge it was issued against.
+CREATE TABLE IF NOT EXISTS oauth_codes (
+    code_hash      TEXT    PRIMARY KEY,
+    client_id      TEXT    NOT NULL REFERENCES oauth_clients (client_id) ON DELETE CASCADE,
+    user_id        INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    redirect_uri   TEXT    NOT NULL,
+    code_challenge TEXT    NOT NULL,
+    expires_at     TEXT    NOT NULL
+);
+
+-- A grant is one connected agent: this person let this client act as them.
+-- It is what Settings › Connected Agents lists and what Revoke deletes, and
+-- its tokens go with it. One per (user, client) — authorising the same agent
+-- again refreshes the grant rather than stacking duplicates in the list.
+CREATE TABLE IF NOT EXISTS oauth_grants (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id      INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    client_id    TEXT    NOT NULL REFERENCES oauth_clients (client_id) ON DELETE CASCADE,
+    client_name  TEXT    NOT NULL DEFAULT '',
+    created_at   TEXT    NOT NULL,
+    last_used_at TEXT,
+    UNIQUE (user_id, client_id)
+);
+
+-- Access and refresh tokens, hashed. Opaque rather than JWTs on purpose: an
+-- MCP token must be revocable the moment someone taps Revoke, and a token the
+-- server has to look up is a token the server can forget.
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+    token_hash TEXT    PRIMARY KEY,
+    grant_id   INTEGER NOT NULL REFERENCES oauth_grants (id) ON DELETE CASCADE,
+    kind       TEXT    NOT NULL,
+    expires_at TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS oauth_tokens_grant ON oauth_tokens (grant_id);

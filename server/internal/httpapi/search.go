@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -102,7 +103,13 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) error {
 // more than one provider can search mean anything: the client passes back a
 // name it was given and never invents one.
 func (s *Server) searchProvider(r *http.Request) (provider.Provider, error) {
-	if name := strings.TrimSpace(r.URL.Query().Get("provider")); name != "" {
+	return s.providerNamed(strings.TrimSpace(r.URL.Query().Get("provider")))
+}
+
+// providerNamed resolves a provider name from GET /providers, or the active
+// provider when name is empty.
+func (s *Server) providerNamed(name string) (provider.Provider, error) {
+	if name != "" {
 		prov, err := s.Registry.Get(name)
 		if err != nil {
 			// A client holding a list from before a provider was removed gets
@@ -139,95 +146,110 @@ func (s *Server) handleCreateRequest(w http.ResponseWriter, r *http.Request) err
 	if err := decodeJSON(r, &body); err != nil {
 		return err
 	}
-	body.Ref = strings.TrimSpace(body.Ref)
-	if body.Ref == "" {
-		return apierr.BadRequest("ref is required")
+	created, err := s.createRequest(r.Context(), user, body.Ref, body.Note, body.ReplacesTrackID)
+	if err != nil {
+		return err
 	}
-	if len(body.Note) > 2000 {
-		return apierr.BadRequest("note must be at most 2000 characters")
+	return writeJSON(w, http.StatusCreated, s.decorateRequest(*created))
+}
+
+// createRequest is the one implementation of "request this", shared by the
+// HTTP API and the MCP `request_music` tool so the two cannot drift apart.
+// Errors are already apierr values with messages fit for a person — or an
+// agent — to read.
+func (s *Server) createRequest(ctx context.Context, user model.User, ref, note string, replaces *int64) (*model.Request, error) {
+	if user.Role == model.RoleChild {
+		return nil, apierr.Forbidden("Requesting music is not available on a child account")
+	}
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return nil, apierr.BadRequest("ref is required")
+	}
+	if len(note) > 2000 {
+		return nil, apierr.BadRequest("note must be at most 2000 characters")
 	}
 	// A replacement names a track the caller can see. Checked here rather than
 	// at swap time so a typo is a 404 the user gets an answer to, instead of a
 	// request that downloads successfully and then silently replaces nothing.
-	if body.ReplacesTrackID != nil {
-		if _, err := s.Store.GetTrack(r.Context(), user.ID, *body.ReplacesTrackID); err != nil {
+	if replaces != nil {
+		if _, err := s.Store.GetTrack(ctx, user.ID, *replaces); err != nil {
 			if errors.Is(err, store.ErrNotFound) {
-				return apierr.NotFound("the track to replace does not exist")
+				return nil, apierr.NotFound("the track to replace does not exist")
 			}
-			return apierr.Internal(err, "loading the track to replace failed")
+			return nil, apierr.Internal(err, "loading the track to replace failed")
 		}
 	}
 
 	// The registry is the only thing that reads a ref, and it reads only the
 	// provider name out of it.
-	prov, parsed, err := s.Registry.For(body.Ref)
+	prov, parsed, err := s.Registry.For(ref)
 	if err != nil {
 		if errors.Is(err, provider.ErrNotFound) {
-			return apierr.BadRequest("no provider is configured for this ref")
+			return nil, apierr.BadRequest("no provider is configured for this ref")
 		}
-		return apierr.BadRequest("%s", err.Error())
+		return nil, apierr.BadRequest("%s", err.Error())
 	}
 
 	// Look the ref up so the request carries a human-readable artist and title.
 	// Those two fields are what lets the library scanner complete the request
 	// later without the provider's help, so it is worth a round trip.
-	artist, title, year, artURL := s.describeRef(r, prov, parsed, body.Ref)
+	artist, title, year, artURL := s.describeRef(ctx, prov, parsed, ref)
 
-	created, err := s.Store.CreateRequest(r.Context(), store.NewRequest{
+	created, err := s.Store.CreateRequest(ctx, store.NewRequest{
 		UserID:          user.ID,
-		Ref:             body.Ref,
+		Ref:             ref,
 		Provider:        prov.Name(),
 		Artist:          artist,
 		Title:           title,
 		Year:            year,
 		RemoteArtURL:    artURL,
-		Note:            body.Note,
+		Note:            note,
 		Status:          model.StatePending,
-		ReplacesTrackID: body.ReplacesTrackID,
+		ReplacesTrackID: replaces,
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrConflict) {
-			return apierr.Conflict("you already have an open request for this")
+			return nil, apierr.Conflict("you already have an open request for this")
 		}
-		return apierr.Internal(err, "creating the request failed")
+		return nil, apierr.Internal(err, "creating the request failed")
 	}
 
 	// Hand it to the provider now. A provider that is down is not an error: the
 	// request stays `pending` and the poller retries, so a request is never
 	// lost to a transient outage.
-	if handle, err := prov.Request(r.Context(), body.Ref); err != nil {
+	if handle, err := prov.Request(ctx, ref); err != nil {
 		switch {
 		case errors.Is(err, provider.ErrUnsupported):
-			s.log.InfoContext(r.Context(), "provider does not submit requests; left pending",
+			s.log.InfoContext(ctx, "provider does not submit requests; left pending",
 				"request_id", created.ID, "provider", prov.Name())
 		default:
-			s.log.WarnContext(r.Context(), "handing request to provider failed; will retry",
+			s.log.WarnContext(ctx, "handing request to provider failed; will retry",
 				"request_id", created.ID, "provider", prov.Name(), "err", err)
 		}
 	} else if handle != "" {
-		if err := s.Store.SetProviderRequestID(r.Context(), created.ID, handle); err != nil {
-			s.log.ErrorContext(r.Context(), "recording provider handle failed",
+		if err := s.Store.SetProviderRequestID(ctx, created.ID, handle); err != nil {
+			s.log.ErrorContext(ctx, "recording provider handle failed",
 				"request_id", created.ID, "err", err)
 		} else {
-			_ = s.Store.UpdateRequestStatus(r.Context(), created.ID, store.StatusUpdate{
+			_ = s.Store.UpdateRequestStatus(ctx, created.ID, store.StatusUpdate{
 				Status: model.StateSearching,
 				Detail: "looking for a release",
 			})
-			if refreshed, err := s.Store.GetRequest(r.Context(), created.ID); err == nil {
+			if refreshed, err := s.Store.GetRequest(ctx, created.ID); err == nil {
 				created = refreshed
 			}
 		}
 	}
 
-	s.log.InfoContext(r.Context(), "request created",
+	s.log.InfoContext(ctx, "request created",
 		"request_id", created.ID, "user_id", user.ID, "provider", prov.Name())
-	return writeJSON(w, http.StatusCreated, s.decorateRequest(*created))
+	return created, nil
 }
 
 // describeRef asks the provider for a human-readable description of a ref. It
 // is best-effort: a provider that cannot search still produces a usable request.
-func (s *Server) describeRef(r *http.Request, prov provider.Provider, parsed provider.Ref, ref string) (artist, title string, year *int, artURL string) {
-	results, err := prov.Search(r.Context(), parsed.ID, parsed.Kind, 10)
+func (s *Server) describeRef(ctx context.Context, prov provider.Provider, parsed provider.Ref, ref string) (artist, title string, year *int, artURL string) {
+	results, err := prov.Search(ctx, parsed.ID, parsed.Kind, 10)
 	if err != nil {
 		return "", "", nil, ""
 	}
@@ -294,14 +316,21 @@ func (s *Server) handleListRequests(w http.ResponseWriter, r *http.Request) erro
 }
 
 func (s *Server) handleCancelRequest(w http.ResponseWriter, r *http.Request) error {
-	user := mustUser(r)
-
 	id, err := pathInt(r, "id")
 	if err != nil {
 		return err
 	}
+	if err := s.cancelRequest(r.Context(), mustUser(r), id); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
 
-	req, err := s.Store.GetRequest(r.Context(), id)
+// cancelRequest is the one implementation of cancelling, shared with MCP.
+// Cancelling something already cancelled succeeds: the intent is satisfied.
+func (s *Server) cancelRequest(ctx context.Context, user model.User, id int64) error {
+	req, err := s.Store.GetRequest(ctx, id)
 	if err != nil {
 		return storeError(err, "request %d", id)
 	}
@@ -310,28 +339,26 @@ func (s *Server) handleCancelRequest(w http.ResponseWriter, r *http.Request) err
 		return apierr.NotFound("request %d does not exist", id)
 	}
 	if req.Status == model.StateCancelled {
-		w.WriteHeader(http.StatusNoContent)
 		return nil
 	}
 
 	// Tell the provider, but do not let its failure block the cancellation:
 	// the user's intent is recorded either way.
 	if prov, err := s.Registry.Get(req.Provider); err == nil && req.ProviderRequestID != "" {
-		if err := prov.Cancel(r.Context(), req.ProviderRequestID); err != nil &&
+		if err := prov.Cancel(ctx, req.ProviderRequestID); err != nil &&
 			!errors.Is(err, provider.ErrUnsupported) && !errors.Is(err, provider.ErrNotFound) {
-			s.log.WarnContext(r.Context(), "provider cancel failed", "request_id", id, "err", err)
+			s.log.WarnContext(ctx, "provider cancel failed", "request_id", id, "err", err)
 		}
 	}
 
-	if err := s.Store.UpdateRequestStatus(r.Context(), id, store.StatusUpdate{
+	if err := s.Store.UpdateRequestStatus(ctx, id, store.StatusUpdate{
 		Status: model.StateCancelled,
 		Detail: "cancelled",
 	}); err != nil {
 		return apierr.Internal(err, "cancelling the request failed")
 	}
 
-	s.log.InfoContext(r.Context(), "request cancelled", "request_id", id, "user_id", user.ID)
-	w.WriteHeader(http.StatusNoContent)
+	s.log.InfoContext(ctx, "request cancelled", "request_id", id, "user_id", user.ID)
 	return nil
 }
 

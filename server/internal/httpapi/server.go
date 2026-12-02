@@ -216,6 +216,30 @@ func (s *Server) Handler() http.Handler {
 	// Accept-Ranges before committing to a download.
 	media("HEAD", "/tracks/{id}/stream", s.handleStream)
 
+	// --- MCP for agents, and the OAuth server that guards it ---
+	//
+	// At the root, not under /api/v1: /mcp is what a person types into their
+	// agent's "add connector" box, and the .well-known paths are fixed by RFC
+	// 8414 and RFC 9728. Registered only with a public URL, because the issuer
+	// and the resource are named by it. See mcp.go and mcpauth.go.
+	if s.mcpEnabled() {
+		mux.Handle("/mcp", withCORS(s.mcpHandler()))
+		prm := withCORS(s.protectedResourceMetadata())
+		mux.Handle("/.well-known/oauth-protected-resource", prm)
+		mux.Handle("/.well-known/oauth-protected-resource/mcp", prm)
+		mux.Handle("/.well-known/oauth-authorization-server",
+			withCORS(onlyMethod(http.MethodGet, s.wrap(s.handleAuthServerMetadata))))
+		mux.Handle("/oauth/register", withCORS(onlyMethod(http.MethodPost, s.wrap(s.handleOAuthRegister))))
+		mux.Handle("/oauth/token", withCORS(onlyMethod(http.MethodPost, s.wrap(s.handleOAuthToken))))
+		mux.Handle("/oauth/revoke", withCORS(onlyMethod(http.MethodPost, s.wrap(s.handleOAuthRevoke))))
+		mux.Handle("GET /oauth/authorize", s.wrap(s.handleOAuthAuthorizeGet))
+		mux.Handle("POST /oauth/authorize", s.wrap(s.handleOAuthAuthorizePost))
+	}
+	// Connected agents, for Settings in the apps. Always registered: an empty
+	// list is the right answer on a server where MCP is off.
+	api("GET", "/me/agents", s.handleListAgents)
+	api("DELETE", "/me/agents/{id}", s.handleRevokeAgent)
+
 	mux.Handle("/", s.wrap(func(w http.ResponseWriter, r *http.Request) error {
 		return apierr.NotFound("no route for %s %s", r.Method, r.URL.Path)
 	}))

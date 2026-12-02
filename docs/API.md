@@ -1346,3 +1346,99 @@ In order, stopping at the first that applies:
 tells the sign-in screen what to draw. `password` is always `true`: a server
 that only allowed OIDC would lock its admin out the first time the provider was
 down.
+
+---
+
+## 16. MCP for agents
+
+`/mcp` lets an AI agent — Claude, an editor, anything that speaks the Model
+Context Protocol — search, request and organise the library on someone's
+behalf. Add `https://<your server>/mcp` as a connector; the agent sends you to
+a myTunes sign-in page, and from then on it acts as you.
+
+### 16.1 What an agent can do
+
+Exactly what the account can do in the app, and nothing more. Every tool
+reloads the account and goes through the same store calls and shared helpers
+as the HTTP API, so the library visibility rule (§14.1) and the role checks
+apply unchanged — there is no agent-specific permission system to get wrong.
+A child's agent sees only what was shared with the child and cannot search
+the catalog, request or delete.
+
+| Tool | |
+| --- | --- |
+| `library_overview` | Who the agent is acting as, what it may do, library size, catalog sources. |
+| `search_library`, `list_albums`, `get_album`, `list_artists` | Browsing. |
+| `list_favorites`, `set_favorite` | This account's favourites. |
+| `list_playlists`, `get_playlist`, `create_playlist`, `add_to_playlist`, `remove_from_playlist`, `rename_playlist`, `reorder_playlist`, `delete_playlist` | This account's playlists; shared ones are read-only. |
+| `search_catalog`, `request_music`, `list_requests`, `cancel_request` | Getting new music. |
+| `find_alternatives` | A better copy of a track, swapped in via `request_music`'s `replaces_track_id`. |
+| `delete_track`, `delete_album` | To the trash, recoverable for 30 days — but gone from the library for everyone. Marked destructive, so clients ask before calling. |
+
+Results are compact on purpose: every byte a tool returns is spent from the
+agent's context, and stream URLs and file sizes are noise to something
+organising playlists. Errors are sentences meant for the agent to act on
+("track_ids must be exactly the playlist's current tracks… call get_playlist
+for the current list").
+
+The transport is stateless streamable HTTP with JSON responses: no session is
+held in the process, so a restart or deploy never drops a connected agent.
+
+### 16.2 Authorization
+
+myTunes is its own OAuth 2.1 authorization server for `/mcp`, which is what
+the MCP authorization spec asks of a remote server. A client finds everything
+by discovery:
+
+1. `POST /mcp` without a token → `401` with
+   `WWW-Authenticate: Bearer resource_metadata=".../.well-known/oauth-protected-resource/mcp"`.
+2. Protected-resource metadata (RFC 9728) names this server as the
+   authorization server.
+3. `/.well-known/oauth-authorization-server` (RFC 8414) lists the endpoints.
+4. `POST /oauth/register` — dynamic client registration (RFC 7591).
+5. The browser goes to `/oauth/authorize`: the **web login page**, which names
+   the agent, says what it will be able to do and where it will return, and
+   asks for the username and password.
+6. `POST /oauth/token` exchanges the code with PKCE for tokens.
+
+Why username and password rather than the OIDC providers: those are optional,
+and a server with none must still be able to connect an agent.
+
+**The login page has no cookie session.** Every authorization asks for the
+password. That costs a few keystrokes on the rare occasion someone connects an
+agent, and buys a page with no ambient authority for a cross-site request to
+borrow. It cannot be framed, runs no scripts, and shares the app sign-in's
+rate limit and constant-time password check.
+
+The rest, briefly:
+
+- **Public clients and PKCE (S256) only.** A secret baked into a desktop app is
+  not a secret; registration answers `token_endpoint_auth_method: none`.
+- **Redirect URIs**: https, loopback http, or an app's own scheme (RFC 8252).
+  Loopback matches any port, as RFC 8252 requires for native apps; everything
+  else matches exactly. A bad client or redirect is shown as a page, never
+  redirected to — that is how an authorization server becomes an open redirect.
+- **Codes** are single use, five minutes, hashed, and bound to the client, the
+  redirect URI and the PKCE challenge. A wrong verifier burns the code.
+- **Tokens are opaque and hashed**, not JWTs, so revoking one is immediate:
+  access tokens last an hour, refresh tokens 30 days and rotate on every use.
+  They are audience-bound to `/mcp` (RFC 8707 `resource` is checked), and an
+  app access token does not open `/mcp`.
+- The authorization response carries `iss` (RFC 9207).
+- Unused registrations are swept after a day, since registration is
+  unauthenticated by design.
+
+### 16.3 Connected agents
+
+Each person sees the agents they connected under Settings › Connected Agents,
+with when each was last used, and can disconnect any of them — its tokens stop
+working on the next call.
+
+- `GET /api/v1/me/agents` → `{"agents": [{id, name, created_at, last_used_at}]}`
+- `DELETE /api/v1/me/agents/{id}` → `204`
+
+Authorizing the same agent again refreshes its entry rather than adding a
+second. Deleting an account disconnects all its agents.
+
+`/mcp` and its OAuth endpoints exist only when `MYTUNES_PUBLIC_URL` is set,
+because the issuer and the resource are named by it.

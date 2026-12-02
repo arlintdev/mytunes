@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
+	"github.com/austinarlint/mytunes/server/internal/model"
 	"net/http"
 	"strings"
 
@@ -32,11 +34,7 @@ const (
 
 // handleTrackAlternatives searches a provider for other copies of a track.
 func (s *Server) handleTrackAlternatives(w http.ResponseWriter, r *http.Request) error {
-	if err := forbidChild(r, "Finding other copies"); err != nil {
-		return err
-	}
 	user := mustUser(r)
-
 	id, err := pathInt(r, "id")
 	if err != nil {
 		return err
@@ -45,6 +43,32 @@ func (s *Server) handleTrackAlternatives(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		return err
 	}
+	alt, err := s.findAlternatives(r.Context(), user, id, limit, strings.TrimSpace(r.URL.Query().Get("provider")))
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, alt)
+}
+
+// alternativesResult is the alternatives response, shared with MCP.
+type alternativesResult struct {
+	// The track being replaced, echoed back so the client can title the
+	// sheet from the response rather than trusting what it had on screen.
+	Track *model.Track `json:"track"`
+	// What was actually searched for. Shown to the user, because a search
+	// that returns nothing useful is much easier to understand when you can
+	// see the words it used.
+	Query    string            `json:"query"`
+	Provider string            `json:"provider,omitempty"`
+	Results  []provider.Result `json:"results"`
+}
+
+// findAlternatives is the one implementation of "other copies of this",
+// shared by the HTTP API and the MCP `find_alternatives` tool.
+func (s *Server) findAlternatives(ctx context.Context, user model.User, id int64, limit int, providerName string) (*alternativesResult, error) {
+	if user.Role == model.RoleChild {
+		return nil, apierr.Forbidden("Finding other copies is not available on a child account")
+	}
 	if limit <= 0 {
 		limit = alternativesDefaultLimit
 	}
@@ -52,17 +76,17 @@ func (s *Server) handleTrackAlternatives(w http.ResponseWriter, r *http.Request)
 		limit = alternativesMaxLimit
 	}
 
-	track, err := s.Store.GetTrack(r.Context(), user.ID, id)
+	track, err := s.Store.GetTrack(ctx, user.ID, id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apierr.NotFound("no such track")
+			return nil, apierr.NotFound("no such track")
 		}
-		return apierr.Internal(err, "loading the track failed")
+		return nil, apierr.Internal(err, "loading the track failed")
 	}
 
-	prov, err := s.searchProvider(r)
+	prov, err := s.providerNamed(providerName)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	query := alternativesQuery(track.Title, track.Artist, track.Album)
@@ -70,9 +94,7 @@ func (s *Server) handleTrackAlternatives(w http.ResponseWriter, r *http.Request)
 		// A track with no title and no artist cannot be searched for. Not an
 		// error: an empty result is the honest answer, and the client shows
 		// "nothing found" rather than a failure.
-		return writeJSON(w, http.StatusOK, map[string]any{
-			"track": track, "query": "", "results": []provider.Result{},
-		})
+		return &alternativesResult{Track: track, Results: []provider.Result{}}, nil
 	}
 
 	// KindAll, not a narrower kind. There is no track kind in the provider
@@ -81,12 +103,12 @@ func (s *Server) handleTrackAlternatives(w http.ResponseWriter, r *http.Request)
 	// as: an album for a release, a video for a YouTube result. Asking for all
 	// of them and letting the client offer what came back is the only answer
 	// that works across providers, which is the point of the contract.
-	results, err := prov.Search(r.Context(), query, provider.KindAll, limit)
+	results, err := prov.Search(ctx, query, provider.KindAll, limit)
 	if err != nil {
 		if errors.Is(err, provider.ErrUnsupported) {
-			return apierr.BadRequest("this provider cannot search")
+			return nil, apierr.BadRequest("this provider cannot search")
 		}
-		return providerError(err, "searching for alternatives")
+		return nil, providerError(err, "searching for alternatives")
 	}
 	if results == nil {
 		results = []provider.Result{}
@@ -99,9 +121,9 @@ func (s *Server) handleTrackAlternatives(w http.ResponseWriter, r *http.Request)
 	for _, res := range results {
 		refs = append(refs, res.Ref)
 	}
-	requested, err := s.Store.FindOpenRequestsByRef(r.Context(), user.ID, refs)
+	requested, err := s.Store.FindOpenRequestsByRef(ctx, user.ID, refs)
 	if err != nil {
-		return apierr.Internal(err, "checking existing requests failed")
+		return nil, apierr.Internal(err, "checking existing requests failed")
 	}
 	for i := range results {
 		if rid, ok := requested[results[i].Ref]; ok {
@@ -109,18 +131,7 @@ func (s *Server) handleTrackAlternatives(w http.ResponseWriter, r *http.Request)
 			results[i].RequestID = &rid
 		}
 	}
-
-	return writeJSON(w, http.StatusOK, map[string]any{
-		// The track being replaced, echoed back so the client can title the
-		// sheet from the response rather than trusting what it had on screen.
-		"track": track,
-		// What was actually searched for. Shown to the user, because a search
-		// that returns nothing useful is much easier to understand when you
-		// can see the words it used.
-		"query":    query,
-		"provider": prov.Name(),
-		"results":  results,
-	})
+	return &alternativesResult{Track: track, Query: query, Provider: prov.Name(), Results: results}, nil
 }
 
 // alternativesQuery builds the search text for a track.
