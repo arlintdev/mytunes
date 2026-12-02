@@ -16,6 +16,9 @@ struct RootView: View {
             switch app.phase {
             case .launching:
                 LaunchView()
+            case .locked:
+                LockView()
+                    .transition(.opacity)
             case .signedOut:
                 LoginView()
                     .transition(.opacity)

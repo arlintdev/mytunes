@@ -20,6 +20,9 @@ final class AppModel {
     enum Phase: Equatable {
         /// Deciding whether a stored session is still good.
         case launching
+        /// There is a stored session, but the Keychain will not hand it over
+        /// until the device owner has been verified.
+        case locked
         /// No server URL, or no valid session.
         case signedOut
         case signedIn(User)
@@ -43,6 +46,18 @@ final class AppModel {
     /// while the app was backgrounded).
     var banner: String?
 
+    /// What the device can verify the owner with, re-read whenever it matters
+    /// because the user can enrol a face while the app is running.
+    private(set) var biometrics: BiometricLock.Availability = .unavailable
+    /// Mirrors the stored preference so SwiftUI can bind to it.
+    private(set) var isBiometricUnlockEnabled = BiometricLock.isEnabled
+    /// Shown on the lock screen when an unlock attempt did not work out.
+    private(set) var unlockMessage: String?
+
+    /// Guards the sign-out that a revoked refresh chain triggers, so N requests
+    /// waiting on one failed refresh produce one sign-out.
+    private var isHandlingExpiry = false
+
     // MARK: Init
 
     init() {
@@ -62,7 +77,12 @@ final class AppModel {
             tabs = TabViewModels(api: mock)
             log.notice("Launched in demo mode (mock API)")
         } else if let stored = ServerSettings.serverURL {
-            let client = APIClient(serverURL: stored)
+            // With biometric unlock on, the client starts with no credentials
+            // at all: the only way to them is through a satisfied LAContext.
+            let client = APIClient(
+                serverURL: stored,
+                loadCredentialsEagerly: !BiometricLock.isEnabled
+            )
             api = client
             isDemoMode = false
             serverURL = stored
@@ -94,11 +114,44 @@ final class AppModel {
 
     /// Called once on appear. Restores a Keychain session if there is one.
     func start() async {
+        biometrics = BiometricLock.availability()
+        isBiometricUnlockEnabled = BiometricLock.isEnabled
+        await installSessionExpiryHandler()
+
         if isDemoMode, serverURL == nil {
             // Demo build or no server configured: show the login screen.
             phase = .signedOut
             return
         }
+        if isBiometricUnlockEnabled, let serverURL, KeychainStore().hasItem(for: serverURL) {
+            // Do not even try `/me`: there is nothing to authenticate with
+            // until the Keychain has been persuaded to part with the tokens.
+            phase = .locked
+            return
+        }
+        await restore()
+    }
+
+    /// One sign-out per revocation, no matter how many requests were in flight
+    /// when the refresh was rejected.
+    private func installSessionExpiryHandler() async {
+        await api.setSessionExpiredHandler { [weak self] in
+            Task { @MainActor in self?.sessionDidExpire() }
+        }
+    }
+
+    private func sessionDidExpire() {
+        guard !isHandlingExpiry else { return }
+        isHandlingExpiry = true
+        log.notice("Session revoked by the server; signing out once")
+        banner = "Your session expired. Please sign in again."
+        Task {
+            await signOut()
+            isHandlingExpiry = false
+        }
+    }
+
+    private func restore() async {
         do {
             if let user = try await api.restoreSession() {
                 phase = .signedIn(user)
@@ -122,6 +175,81 @@ final class AppModel {
         }
     }
 
+    // MARK: - Biometric unlock
+
+    /// Called by the lock screen. Verifies the device owner, reads the
+    /// protected Keychain item with that same evaluation, and restores.
+    func unlock() async {
+        guard let serverURL else {
+            phase = .signedOut
+            return
+        }
+        unlockMessage = nil
+        let outcome = await BiometricLock.unlockCredentials(
+            from: KeychainStore(),
+            serverURL: serverURL
+        )
+        switch outcome {
+        case .unlocked(let credentials):
+            await api.adoptUnlocked(credentials)
+            phase = .launching
+            await restore()
+        case .nothingStored:
+            // Nothing to unlock after all: the password form is the way in.
+            unlockMessage = nil
+            phase = .signedOut
+        case .cancelled:
+            // The user chose the password instead of a fingerprint.
+            phase = .signedOut
+        case .failed(let message):
+            // Biometrics and passcode both unavailable or refused: fall all
+            // the way back to typing the password.
+            unlockMessage = message
+            biometrics = BiometricLock.availability()
+            if biometrics == .unavailable {
+                BiometricLock.isEnabled = false
+                isBiometricUnlockEnabled = false
+                phase = .signedOut
+            }
+        }
+    }
+
+    /// The settings toggle. Turning it on re-writes the existing Keychain item
+    /// behind an access control; turning it off re-writes it without one. No
+    /// new secret is stored either way.
+    func setBiometricUnlock(_ enabled: Bool) async {
+        biometrics = BiometricLock.availability()
+        if enabled, biometrics == .unavailable {
+            banner = "This device has no Face ID, Touch ID or passcode set up."
+            isBiometricUnlockEnabled = false
+            BiometricLock.isEnabled = false
+            return
+        }
+        BiometricLock.isEnabled = enabled
+        isBiometricUnlockEnabled = enabled
+        let rewritten = await api.setBiometricProtection(enabled)
+        if !rewritten, !isDemoMode {
+            // No stored item yet (or the write failed); the preference still
+            // applies to the next save, so this is not an error worth a banner
+            // unless we are signed in and expected an item to be there.
+            log.notice("No credential item to re-protect yet")
+        }
+    }
+
+    /// Re-reads what the device can verify with. Cheap, and worth doing
+    /// whenever the setting is on screen: the user can go and enrol a face in
+    /// iOS Settings and come straight back.
+    func refreshBiometricAvailability() {
+        biometrics = BiometricLock.availability()
+        isBiometricUnlockEnabled = BiometricLock.isEnabled
+    }
+
+    /// Puts the app back behind the lock without signing out.
+    func lockNow() {
+        guard isBiometricUnlockEnabled, !isDemoMode, serverURL != nil else { return }
+        phase = .locked
+    }
+
     /// Points the app at `server` and signs in. Persists the URL only once the
     /// credentials are known good.
     func signIn(server: String, username: String, password: String) async throws {
@@ -137,6 +265,12 @@ final class AppModel {
         api = client
         tabs = TabViewModels(api: client)
         player.replaceAPI(client)
+        isHandlingExpiry = false
+        await installSessionExpiryHandler()
+        // Honour an already-on preference for the item login just wrote.
+        if BiometricLock.isEnabled {
+            await client.setBiometricProtection(true)
+        }
         phase = .signedIn(user)
         await refreshHealth()
     }
@@ -172,13 +306,13 @@ final class AppModel {
         health = try? await api.health()
     }
 
-    /// Centralised handling for an error that means the session is gone.
+    /// Centralised handling for an error that means the session is gone. The
+    /// API client reports a revocation directly through its handler, so this is
+    /// only a safety net for a `sessionExpired` that reaches a view model; it
+    /// goes through the same once-only path.
     func handle(_ error: any Error) {
         guard let apiError = error as? APIError else { return }
-        if case .sessionExpired = apiError {
-            banner = "Your session expired. Please sign in again."
-            Task { await signOut() }
-        }
+        if case .sessionExpired = apiError { sessionDidExpire() }
     }
 
     var currentUser: User? {

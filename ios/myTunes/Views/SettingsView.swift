@@ -36,6 +36,10 @@ struct SettingsView: View {
                     }
                 }
 
+                if !app.isDemoMode {
+                    biometricSection
+                }
+
                 if let health = app.health {
                     Section("Server") {
                         LabeledContent("Status", value: health.status)
@@ -99,7 +103,74 @@ struct SettingsView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             }
-            .task { await app.refreshHealth() }
+            .task {
+                app.refreshBiometricAvailability()
+                await app.refreshHealth()
+            }
+        }
+    }
+
+    // MARK: Biometric unlock
+
+    @ViewBuilder
+    private var biometricSection: some View {
+        Section {
+            switch app.biometrics {
+            case .unavailable:
+                Label(
+                    "This device has no Face ID, Touch ID or passcode set up, so myTunes "
+                        + "will ask for your password when it needs to sign in again.",
+                    systemImage: "lock.slash"
+                )
+                .font(.footnote)
+                .foregroundStyle(Theme.secondaryText)
+            case .passcodeOnly:
+                toggle(
+                    title: "Require Passcode",
+                    symbol: app.biometrics.symbol
+                )
+            case .faceID, .touchID, .opticID:
+                toggle(
+                    title: "Unlock with \(app.biometrics.label)",
+                    symbol: app.biometrics.symbol
+                )
+            }
+
+            if app.isBiometricUnlockEnabled {
+                Button("Lock Now", systemImage: "lock.fill") {
+                    app.lockNow()
+                    dismiss()
+                }
+            }
+        } header: {
+            Text("Security")
+        } footer: {
+            Text(biometricFooter)
+        }
+    }
+
+    private func toggle(title: String, symbol: String) -> some View {
+        Toggle(isOn: Binding(
+            get: { app.isBiometricUnlockEnabled },
+            set: { on in Task { await app.setBiometricUnlock(on) } }
+        )) {
+            Label(title, systemImage: symbol)
+        }
+    }
+
+    private var biometricFooter: String {
+        switch app.biometrics {
+        case .unavailable:
+            "Nothing extra is stored on this device either way."
+        case .passcodeOnly:
+            "Your tokens stay in the Keychain behind an access control, so the Keychain "
+                + "itself will not release them until this device's passcode has been entered. "
+                + "Your password is never stored."
+        case .faceID, .touchID, .opticID:
+            "Your tokens stay in the Keychain behind an access control, so the Keychain itself "
+                + "will not release them without \(app.biometrics.label) — or this device's "
+                + "passcode if \(app.biometrics.label) is unavailable. Your password is never "
+                + "stored, and typing it stays the last resort."
         }
     }
 

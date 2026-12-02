@@ -3,8 +3,9 @@
 //  myTunes
 //
 //  The one place in the app that knows about HTTP, bearer tokens, JSON and the
-//  stream-token query parameter. An actor, so the token-refresh and
-//  stream-token caches need no locks.
+//  stream-token query parameter. An actor, so the stream-token cache needs no
+//  locks; the token pair itself lives in `TokenStore`, which owns the
+//  single-flight refresh.
 //
 //  Implements docs/API.md v1.
 //
@@ -21,12 +22,10 @@ actor APIClient: MyTunesAPI {
     private let serverURL: URL
     private let apiBase: URL
     private let session: URLSession
-    private let keychain: KeychainStore
-
-    private var credentials: StoredCredentials?
-    /// De-duplicates concurrent refreshes: twenty requests that all 401 at once
-    /// must produce one `/auth/refresh` call, not twenty.
-    private var refreshTask: Task<StoredCredentials, Error>?
+    private let credentialStore: any CredentialPersisting
+    /// Holds the token pair and guarantees one refresh at a time. See
+    /// TokenStore.swift for why that guarantee is the whole point.
+    private let tokens: TokenStore
 
     private var streamToken: String?
     private var streamTokenExpiry: Date?
@@ -34,20 +33,36 @@ actor APIClient: MyTunesAPI {
 
     // MARK: Init
 
-    init(serverURL: URL, keychain: KeychainStore = KeychainStore(), session: URLSession? = nil) {
+    init(
+        serverURL: URL,
+        credentialStore: any CredentialPersisting = KeychainStore(),
+        session: URLSession? = nil,
+        loadCredentialsEagerly: Bool = true
+    ) {
         self.serverURL = serverURL
-        self.apiBase = serverURL.apiBase
-        self.keychain = keychain
-        if let session {
-            self.session = session
-        } else {
+        let apiBase = serverURL.apiBase
+        self.apiBase = apiBase
+        self.credentialStore = credentialStore
+        let session: URLSession = {
+            if let session { return session }
             let config = URLSessionConfiguration.default
             config.waitsForConnectivity = true
             config.timeoutIntervalForRequest = 30
             config.httpAdditionalHeaders = ["Accept": "application/json"]
-            self.session = URLSession(configuration: config)
+            return URLSession(configuration: config)
+        }()
+        self.session = session
+        // The exchange closure captures only the session and the base URL, so
+        // `TokenStore` performs the refresh without reaching back into this
+        // actor (which would deadlock nothing but would reintroduce the
+        // reentrancy the single-flight guarantee depends on).
+        self.tokens = TokenStore(
+            serverURL: serverURL,
+            persistence: credentialStore,
+            loadEagerly: loadCredentialsEagerly
+        ) { refreshToken in
+            try await Self.exchange(refreshToken: refreshToken, apiBase: apiBase, session: session)
         }
-        self.credentials = keychain.load(for: serverURL)
     }
 
     // MARK: - Coders
@@ -92,13 +107,19 @@ actor APIClient: MyTunesAPI {
 
     /// Performs the request, refreshing the access token and retrying exactly
     /// once on a 401.
+    ///
+    /// `bearer` is how the retry is handed the *new* token: the waiter cannot
+    /// fall back on re-reading state and picking up the stale one it captured
+    /// before it suspended. `allowRetry` going false on the retry is what keeps
+    /// a persistent 401 from becoming an infinite loop.
     private func perform(
         _ method: Method,
         _ path: String,
         query: [URLQueryItem] = [],
         body: (any Encodable & Sendable)? = nil,
         authorized: Bool = true,
-        allowRetry: Bool = true
+        allowRetry: Bool = true,
+        bearer: TokenStore.Grant? = nil
     ) async throws -> (Data, HTTPURLResponse) {
 
         var request = URLRequest(url: makeURL(path, query: query))
@@ -107,9 +128,16 @@ actor APIClient: MyTunesAPI {
             request.httpBody = try Self.encoder.encode(body)
             request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         }
+        var grant: TokenStore.Grant?
         if authorized {
-            let token = try await validAccessToken()
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            let used: TokenStore.Grant
+            if let bearer {
+                used = bearer
+            } else {
+                used = try await tokens.grant()
+            }
+            grant = used
+            request.setValue("Bearer \(used.accessToken)", forHTTPHeaderField: "Authorization")
         }
 
         let data: Data
@@ -126,12 +154,14 @@ actor APIClient: MyTunesAPI {
             throw APIError.transport("Non-HTTP response")
         }
 
-        if http.statusCode == 401, authorized, allowRetry {
-            log.debug("401 on \(path, privacy: .public); refreshing access token")
-            _ = try await refreshCredentials()
+        if http.statusCode == 401, authorized, allowRetry, let grant {
+            log.debug("401 on \(path, privacy: .public) with generation \(grant.generation)")
+            // Either joins the one refresh in flight, or finds the token has
+            // already moved on and refreshes nothing at all.
+            let fresh = try await tokens.grant(invalidating: grant.generation)
             return try await perform(
                 method, path, query: query, body: body,
-                authorized: authorized, allowRetry: false
+                authorized: authorized, allowRetry: false, bearer: fresh
             )
         }
 
@@ -186,68 +216,75 @@ actor APIClient: MyTunesAPI {
 
     // MARK: - Token lifecycle
 
-    private func validAccessToken() async throws -> String {
-        guard let credentials else { throw APIError.notAuthenticated }
-        if credentials.isAccessTokenFresh { return credentials.accessToken }
-        return try await refreshCredentials().accessToken
-    }
+    /// `POST /auth/refresh`. The only network call in the token path, and the
+    /// one `TokenStore` serialises; it deliberately does not touch this actor's
+    /// state so there is no second route to it.
+    private static func exchange(
+        refreshToken: String,
+        apiBase: URL,
+        session: URLSession
+    ) async throws -> AuthSession {
+        struct Payload: Encodable, Sendable { let refresh_token: String }
+        var request = URLRequest(url: apiBase.appending(path: "auth/refresh"))
+        request.httpMethod = "POST"
+        request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try encoder.encode(Payload(refresh_token: refreshToken))
 
-    private func refreshCredentials() async throws -> StoredCredentials {
-        if let refreshTask { return try await refreshTask.value }
-
-        guard let refreshToken = credentials?.refreshToken else {
-            throw APIError.notAuthenticated
-        }
-
-        let task = Task<StoredCredentials, Error> { [apiBase, session] in
-            struct Payload: Encodable, Sendable { let refresh_token: String }
-            var request = URLRequest(url: apiBase.appending(path: "auth/refresh"))
-            request.httpMethod = "POST"
-            request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try Self.encoder.encode(Payload(refresh_token: refreshToken))
-
-            let data: Data
-            let response: URLResponse
-            do {
-                (data, response) = try await session.data(for: request)
-            } catch {
-                throw APIError.transport(error.localizedDescription)
-            }
-            guard let http = response as? HTTPURLResponse else {
-                throw APIError.transport("Non-HTTP response")
-            }
-            guard (200..<300).contains(http.statusCode) else {
-                // A rejected refresh token is terminal: the user must log in.
-                throw http.statusCode == 401 || http.statusCode == 403
-                    ? APIError.sessionExpired
-                    : Self.error(from: data, status: http.statusCode)
-            }
-            let session = try Self.decoder.decode(AuthSession.self, from: data)
-            return StoredCredentials(session: session)
-        }
-        refreshTask = task
-
-        defer { refreshTask = nil }
+        let data: Data
+        let response: URLResponse
         do {
-            let fresh = try await task.value
-            store(fresh)
-            return fresh
+            (data, response) = try await session.data(for: request)
+        } catch let error as URLError where error.code == .cancelled {
+            throw APIError.cancelled
         } catch {
-            if (error as? APIError)?.isUnauthorized == true { clearCredentials() }
-            throw error
+            throw APIError.transport(error.localizedDescription)
         }
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.transport("Non-HTTP response")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            // A rejected refresh token is terminal: the user must sign in.
+            throw http.statusCode == 401 || http.statusCode == 403
+                ? APIError.sessionExpired
+                : error(from: data, status: http.statusCode)
+        }
+        return try decoder.decode(AuthSession.self, from: data)
     }
 
-    private func store(_ credentials: StoredCredentials) {
-        self.credentials = credentials
-        keychain.save(credentials, for: serverURL)
+    /// Installed by `AppModel` so a revoked chain signs the user out once,
+    /// rather than once per request that was waiting on the refresh.
+    func setSessionExpiredHandler(_ handler: (@Sendable () -> Void)?) async {
+        await tokens.setSessionExpiredHandler(handler)
     }
 
-    private func clearCredentials() {
-        credentials = nil
+    private func clearCredentials() async {
         streamToken = nil
         streamTokenExpiry = nil
-        keychain.delete(for: serverURL)
+        await tokens.clear()
+    }
+
+    // MARK: - Biometric gate
+
+    /// Hands over the token pair that a successful biometric (or passcode)
+    /// evaluation just read out of the protected Keychain item. The client is
+    /// built with eager loading off in that case, so this is the only way in.
+    func adoptUnlocked(_ credentials: StoredCredentials) async {
+        await tokens.adopt(credentials)
+    }
+
+    /// Re-writes the stored item with, or without, the Keychain access control.
+    /// The secret does not change; only what the Keychain demands to hand it
+    /// back. Returns `false` when there is nothing stored to re-protect.
+    @discardableResult
+    func setBiometricProtection(_ enabled: Bool) async -> Bool {
+        guard let credentials = await tokens.snapshot,
+              let keychain = credentialStore as? KeychainStore
+        else { return false }
+        return keychain.reprotect(
+            credentials,
+            for: serverURL,
+            as: enabled ? .userPresence : .afterFirstUnlock
+        )
     }
 
     // MARK: - MyTunesAPI: auth
@@ -263,14 +300,14 @@ actor APIClient: MyTunesAPI {
             authorized: false
         )
         let session = try decode(AuthSession.self, from: data)
-        store(StoredCredentials(session: session))
+        await tokens.adopt(StoredCredentials(session: session))
         // Warm the stream token so the first tap on a track plays immediately.
         Task { [weak self] in _ = try? await self?.currentStreamToken() }
         return session.user
     }
 
     func logout() async {
-        if let refreshToken = credentials?.refreshToken {
+        if let refreshToken = await tokens.refreshToken {
             struct Payload: Encodable, Sendable { let refresh_token: String }
             _ = try? await perform(
                 .post, "auth/logout",
@@ -278,18 +315,15 @@ actor APIClient: MyTunesAPI {
                 authorized: true, allowRetry: false
             )
         }
-        clearCredentials()
+        await clearCredentials()
     }
 
-    func currentUser() async -> User? { credentials?.user }
+    func currentUser() async -> User? { await tokens.user }
 
     func restoreSession() async throws -> User? {
-        guard credentials != nil else { return nil }
+        guard await tokens.hasCredentials else { return nil }
         let user = try await send(.get, "me", as: User.self)
-        if var credentials {
-            credentials.user = user
-            store(credentials)
-        }
+        await tokens.updateUser(user)
         return user
     }
 

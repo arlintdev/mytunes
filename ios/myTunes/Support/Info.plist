@@ -44,6 +44,14 @@
 	<!-- iOS prompts before an app may talk to devices on the local network. -->
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>myTunes connects to your music server on this network.</string>
+	<!--
+	  Required before the first LAContext evaluation that uses Face ID. Without
+	  it the app does not merely get refused: it is terminated the moment it
+	  asks. Touch ID and the passcode fallback need no key, but they go through
+	  the same code path, so this is not optional.
+	-->
+	<key>NSFaceIDUsageDescription</key>
+	<string>myTunes uses Face ID so you can unlock your library without typing your password.</string>
 	<!-- Playback must survive the screen locking. -->
 	<key>UIBackgroundModes</key>
 	<array>

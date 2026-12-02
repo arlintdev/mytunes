@@ -59,6 +59,29 @@ protocol MyTunesAPI: AnyObject, Sendable {
     func artworkURL(path: String?, size: ArtSize) async -> URL?
     /// Called when a media request came back 401 so the cached token is dropped.
     func invalidateStreamToken() async
+
+    // MARK: Session & biometric gate
+    /// Installed once by `AppModel`. Fired when a refresh is terminally
+    /// rejected, exactly once per revocation however many requests were
+    /// waiting on it, so the app signs out cleanly rather than N times.
+    func setSessionExpiredHandler(_ handler: (@Sendable () -> Void)?) async
+    /// Supplies the token pair read out of a biometrically protected Keychain
+    /// item after a successful `LAContext` evaluation.
+    func adoptUnlocked(_ credentials: StoredCredentials) async
+    /// Re-writes the stored credentials with or without the Keychain access
+    /// control that requires user presence.
+    @discardableResult
+    func setBiometricProtection(_ enabled: Bool) async -> Bool
+}
+
+// MARK: - Session defaults
+
+/// Demo mode has no tokens and no Keychain item, so these are no-ops there.
+extension MyTunesAPI {
+    func setSessionExpiredHandler(_ handler: (@Sendable () -> Void)?) async {}
+    func adoptUnlocked(_ credentials: StoredCredentials) async {}
+    @discardableResult
+    func setBiometricProtection(_ enabled: Bool) async -> Bool { false }
 }
 
 // MARK: - Convenience defaults

@@ -10,12 +10,14 @@
 		B08D19957D2DB94B94EA696A /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DF099AF1AE9950917AACD7E /* APIClient.swift */; };
 		4A0DCBA902201F7C37BFBEFA /* APIError.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93862F30FBBDAF5DA736A62D /* APIError.swift */; };
 		CC4A6EE9F8A1BAE8824596F0 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C45DC1D21A7956E6FADCBB50 /* AppModel.swift */; };
+		07045A4DC8DC9AF71683713B /* BiometricLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8C71D8DE5368B85B9BC4DF8 /* BiometricLock.swift */; };
 		7DB43B1192E5DE776B61829F /* DemoAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = F915D350B38FF6D1F8D8475A /* DemoAudio.swift */; };
 		3FCB49C91C57B1B609E9F090 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0D289EA9F40AE7EBA054BDA /* KeychainStore.swift */; };
 		056107DAE42753F59A980EEA /* MockAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 531AB3FAC6261DF479C493B0 /* MockAPIClient.swift */; };
 		AE923B1BF65B1DD92BB41F8F /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = F87A888C2CE74683FBC44F77 /* Models.swift */; };
 		DDDF3CDAB02EBDF8434B018A /* MyTunesAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E8CD1CC9C158B8AD1FD117F /* MyTunesAPI.swift */; };
 		AC9EE51142FD99B6C524607A /* ServerSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60ADAC9136C92D80FF9AA4FC /* ServerSettings.swift */; };
+		A16F07ABE5124CC902192A39 /* TokenStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBDD4347544772A37DBF68E9 /* TokenStore.swift */; };
 		3C9162FC8D66BC3E0D934082 /* PlayerEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 211E92087DC36884FD4C9B67 /* PlayerEngine.swift */; };
 		330ADA0626826D749B0B3C6F /* DetailViewModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 352E3B6E4AA1A48CC132F8DC /* DetailViewModels.swift */; };
 		F8AB55B7520B0D99FB50393E /* LibraryViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F5451DAEF86E138EAFE6BC8 /* LibraryViewModel.swift */; };
@@ -27,6 +29,7 @@
 		9F6909CD20FFBFCE40939FEE /* Artwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = B77955F98F47DC5B74EEDFCF /* Artwork.swift */; };
 		1107F2CCD376FB01DD5C72FA /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = A119F5B2E4E67A1395012BA4 /* Components.swift */; };
 		2833FEEA6169CD56B9D7690C /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02B9EA558B7FB53EEAEA0CCF /* LibraryView.swift */; };
+		565DCF91F63F9835F8EE5C9C /* LockView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04D091874C300BB4B996694F /* LockView.swift */; };
 		613A0DC1AA32365E10089662 /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDC7C7B6B47BA64C532D5E01 /* LoginView.swift */; };
 		ED240D3D5C100BF71C4E6742 /* MiniPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F20D89356224B75CFD9B563 /* MiniPlayerView.swift */; };
 		88960AC1281BCD3EFB4ADFA0 /* NowPlayingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3128E04264C8456150D3FB4 /* NowPlayingView.swift */; };
@@ -38,19 +41,23 @@
 		70CDA6E9220758EE0BF83613 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD9FE8AB8F757D8DD1E91335 /* Theme.swift */; };
 		A105160A4E48BDBF675F75D2 /* myTunesApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AF011695BB5FFDC35C42523 /* myTunesApp.swift */; };
 		9D5A0C7D1811022E459A3572 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 1EF1F83A1F04C58E7EA7E397 /* Assets.xcassets */; };
+		2015598839CBA43A4682398E /* RefreshSingleFlightTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3C3F3897BCD6071A88041B1 /* RefreshSingleFlightTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		066C8C4B1B86BE902DD1B390 /* myTunes.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "myTunes.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		9E8D76215BBDBE93DB78CDD5 /* myTunesTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "myTunesTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 		5DF099AF1AE9950917AACD7E /* APIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "APIClient.swift"; sourceTree = "<group>"; };
 		93862F30FBBDAF5DA736A62D /* APIError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "APIError.swift"; sourceTree = "<group>"; };
 		C45DC1D21A7956E6FADCBB50 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppModel.swift"; sourceTree = "<group>"; };
+		D8C71D8DE5368B85B9BC4DF8 /* BiometricLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BiometricLock.swift"; sourceTree = "<group>"; };
 		F915D350B38FF6D1F8D8475A /* DemoAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DemoAudio.swift"; sourceTree = "<group>"; };
 		C0D289EA9F40AE7EBA054BDA /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeychainStore.swift"; sourceTree = "<group>"; };
 		531AB3FAC6261DF479C493B0 /* MockAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MockAPIClient.swift"; sourceTree = "<group>"; };
 		F87A888C2CE74683FBC44F77 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Models.swift"; sourceTree = "<group>"; };
 		8E8CD1CC9C158B8AD1FD117F /* MyTunesAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MyTunesAPI.swift"; sourceTree = "<group>"; };
 		60ADAC9136C92D80FF9AA4FC /* ServerSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ServerSettings.swift"; sourceTree = "<group>"; };
+		DBDD4347544772A37DBF68E9 /* TokenStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TokenStore.swift"; sourceTree = "<group>"; };
 		211E92087DC36884FD4C9B67 /* PlayerEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlayerEngine.swift"; sourceTree = "<group>"; };
 		352E3B6E4AA1A48CC132F8DC /* DetailViewModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DetailViewModels.swift"; sourceTree = "<group>"; };
 		7F5451DAEF86E138EAFE6BC8 /* LibraryViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LibraryViewModel.swift"; sourceTree = "<group>"; };
@@ -62,6 +69,7 @@
 		B77955F98F47DC5B74EEDFCF /* Artwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Artwork.swift"; sourceTree = "<group>"; };
 		A119F5B2E4E67A1395012BA4 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Components.swift"; sourceTree = "<group>"; };
 		02B9EA558B7FB53EEAEA0CCF /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LibraryView.swift"; sourceTree = "<group>"; };
+		04D091874C300BB4B996694F /* LockView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LockView.swift"; sourceTree = "<group>"; };
 		BDC7C7B6B47BA64C532D5E01 /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LoginView.swift"; sourceTree = "<group>"; };
 		4F20D89356224B75CFD9B563 /* MiniPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MiniPlayerView.swift"; sourceTree = "<group>"; };
 		E3128E04264C8456150D3FB4 /* NowPlayingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NowPlayingView.swift"; sourceTree = "<group>"; };
@@ -74,10 +82,18 @@
 		0AF011695BB5FFDC35C42523 /* myTunesApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "myTunesApp.swift"; sourceTree = "<group>"; };
 		1EF1F83A1F04C58E7EA7E397 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Assets.xcassets"; sourceTree = "<group>"; };
 		EE25CEC503932A7E4387F432 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info.plist"; sourceTree = "<group>"; };
+		B3C3F3897BCD6071A88041B1 /* RefreshSingleFlightTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RefreshSingleFlightTests.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		A8AE17D7754CD02205A5280D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D57A9688EC15C7182A9EEE20 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -91,6 +107,7 @@
 			isa = PBXGroup;
 			children = (
 				A9C2368A78C45830B4C4B707 /* myTunes */,
+				1AED9812908127FFFB4C4578 /* myTunesTests */,
 				1190A5D32F01D0D71382B7C3 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -99,6 +116,7 @@
 			isa = PBXGroup;
 			children = (
 				066C8C4B1B86BE902DD1B390 /* myTunes.app */,
+				9E8D76215BBDBE93DB78CDD5 /* myTunesTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -123,12 +141,14 @@
 				5DF099AF1AE9950917AACD7E /* APIClient.swift */,
 				93862F30FBBDAF5DA736A62D /* APIError.swift */,
 				C45DC1D21A7956E6FADCBB50 /* AppModel.swift */,
+				D8C71D8DE5368B85B9BC4DF8 /* BiometricLock.swift */,
 				F915D350B38FF6D1F8D8475A /* DemoAudio.swift */,
 				C0D289EA9F40AE7EBA054BDA /* KeychainStore.swift */,
 				531AB3FAC6261DF479C493B0 /* MockAPIClient.swift */,
 				F87A888C2CE74683FBC44F77 /* Models.swift */,
 				8E8CD1CC9C158B8AD1FD117F /* MyTunesAPI.swift */,
 				60ADAC9136C92D80FF9AA4FC /* ServerSettings.swift */,
+				DBDD4347544772A37DBF68E9 /* TokenStore.swift */,
 			);
 			path = "Core";
 			sourceTree = "<group>";
@@ -161,6 +181,7 @@
 				B77955F98F47DC5B74EEDFCF /* Artwork.swift */,
 				A119F5B2E4E67A1395012BA4 /* Components.swift */,
 				02B9EA558B7FB53EEAEA0CCF /* LibraryView.swift */,
+				04D091874C300BB4B996694F /* LockView.swift */,
 				BDC7C7B6B47BA64C532D5E01 /* LoginView.swift */,
 				4F20D89356224B75CFD9B563 /* MiniPlayerView.swift */,
 				E3128E04264C8456150D3FB4 /* NowPlayingView.swift */,
@@ -180,6 +201,14 @@
 				EE25CEC503932A7E4387F432 /* Info.plist */,
 			);
 			path = "Support";
+			sourceTree = "<group>";
+		};
+		1AED9812908127FFFB4C4578 /* myTunesTests */ = {
+			isa = PBXGroup;
+			children = (
+				B3C3F3897BCD6071A88041B1 /* RefreshSingleFlightTests.swift */,
+			);
+			path = "myTunesTests";
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -202,7 +231,43 @@
 			productReference = 066C8C4B1B86BE902DD1B390 /* myTunes.app */;
 			productType = "com.apple.product-type.application";
 		};
+		7D9A691727DE3BE112AE8B09 /* myTunesTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A102E51496E9455F73BE1971;
+			buildPhases = (
+				4EAB35FF2CCA1E91D4C6E4F5 /* Sources */,
+				D57A9688EC15C7182A9EEE20 /* Frameworks */,
+				7BC629834F551F74DB2D36D8 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				FA15703415AF10DA3F563C0E /* PBXTargetDependency */,
+			);
+			name = "myTunesTests";
+			productName = "myTunesTests";
+			productReference = 9E8D76215BBDBE93DB78CDD5 /* myTunesTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
+
+/* Begin PBXTargetDependency section */
+		FA15703415AF10DA3F563C0E /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 5102B484CB4B45F3E3949252 /* myTunes */;
+			targetProxy = 54FED1FB154DB77254C32CE3 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin PBXContainerItemProxy section */
+		54FED1FB154DB77254C32CE3 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = D5E150C6CF13042A3F072254 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 5102B484CB4B45F3E3949252;
+			remoteInfo = "myTunes";
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXProject section */
 		D5E150C6CF13042A3F072254 /* Project object */ = {
@@ -232,6 +297,7 @@
 			projectRoot = "";
 			targets = (
 				5102B484CB4B45F3E3949252 /* myTunes */,
+				7D9A691727DE3BE112AE8B09 /* myTunesTests */,
 			);
 		};
 /* End PBXProject section */
@@ -245,6 +311,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7BC629834F551F74DB2D36D8 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -255,12 +328,14 @@
 				B08D19957D2DB94B94EA696A /* APIClient.swift in Sources */,
 				4A0DCBA902201F7C37BFBEFA /* APIError.swift in Sources */,
 				CC4A6EE9F8A1BAE8824596F0 /* AppModel.swift in Sources */,
+				07045A4DC8DC9AF71683713B /* BiometricLock.swift in Sources */,
 				7DB43B1192E5DE776B61829F /* DemoAudio.swift in Sources */,
 				3FCB49C91C57B1B609E9F090 /* KeychainStore.swift in Sources */,
 				056107DAE42753F59A980EEA /* MockAPIClient.swift in Sources */,
 				AE923B1BF65B1DD92BB41F8F /* Models.swift in Sources */,
 				DDDF3CDAB02EBDF8434B018A /* MyTunesAPI.swift in Sources */,
 				AC9EE51142FD99B6C524607A /* ServerSettings.swift in Sources */,
+				A16F07ABE5124CC902192A39 /* TokenStore.swift in Sources */,
 				3C9162FC8D66BC3E0D934082 /* PlayerEngine.swift in Sources */,
 				330ADA0626826D749B0B3C6F /* DetailViewModels.swift in Sources */,
 				F8AB55B7520B0D99FB50393E /* LibraryViewModel.swift in Sources */,
@@ -272,6 +347,7 @@
 				9F6909CD20FFBFCE40939FEE /* Artwork.swift in Sources */,
 				1107F2CCD376FB01DD5C72FA /* Components.swift in Sources */,
 				2833FEEA6169CD56B9D7690C /* LibraryView.swift in Sources */,
+				565DCF91F63F9835F8EE5C9C /* LockView.swift in Sources */,
 				613A0DC1AA32365E10089662 /* LoginView.swift in Sources */,
 				ED240D3D5C100BF71C4E6742 /* MiniPlayerView.swift in Sources */,
 				88960AC1281BCD3EFB4ADFA0 /* NowPlayingView.swift in Sources */,
@@ -282,6 +358,14 @@
 				DB21906BC131F0C2D4BA9C5F /* SettingsView.swift in Sources */,
 				70CDA6E9220758EE0BF83613 /* Theme.swift in Sources */,
 				A105160A4E48BDBF675F75D2 /* myTunesApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4EAB35FF2CCA1E91D4C6E4F5 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2015598839CBA43A4682398E /* RefreshSingleFlightTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -448,6 +532,46 @@
 			};
 			name = Release;
 		};
+		92A3452056116D400AF1B2D9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 2S4A4V6TJD;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@loader_path/Frameworks");
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.notdone.mytunes.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/myTunes.app/myTunes";
+			};
+			name = Debug;
+		};
+		A9104862D3689BA6D4209B9C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 2S4A4V6TJD;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@loader_path/Frameworks");
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.notdone.mytunes.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/myTunes.app/myTunes";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -465,6 +589,15 @@
 			buildConfigurations = (
 				2C3AF94223BC3C2FC5209299 /* Debug */,
 				4D088A737453625B99A9DF9B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A102E51496E9455F73BE1971 /* Build configuration list for PBXNativeTarget "myTunesTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				92A3452056116D400AF1B2D9 /* Debug */,
+				A9104862D3689BA6D4209B9C /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

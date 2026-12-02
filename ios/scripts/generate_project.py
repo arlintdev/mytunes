@@ -13,6 +13,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent  # ios/
 APP = "myTunes"
+TESTS = "myTunesTests"
 BUNDLE_ID = "dev.notdone.mytunes"
 TEAM = "2S4A4V6TJD"
 DEPLOYMENT_TARGET = "26.0"
@@ -52,6 +53,14 @@ def collect():
     return sources, resources
 
 
+def collect_tests():
+    """Every Swift file under ios/myTunesTests, if that directory exists."""
+    base = ROOT / TESTS
+    if not base.is_dir():
+        return []
+    return [p.relative_to(ROOT) for p in sorted(base.rglob("*.swift"))]
+
+
 def build_group_tree(paths):
     """Nested dict of folder -> {files: [...], dirs: {...}}."""
     tree = {"files": [], "dirs": {}}
@@ -76,12 +85,26 @@ FILE_TYPES = {
 
 def main():
     sources, resources = collect()
+    test_sources = collect_tests()
     info_plist = pathlib.Path(APP) / "Support" / "Info.plist"
-    all_files = sources + resources + [info_plist]
+    all_files = sources + resources + [info_plist] + test_sources
 
     file_refs = {p: oid("fileRef", str(p)) for p in all_files}
     source_build_files = {p: oid("buildFile", str(p)) for p in sources}
     resource_build_files = {p: oid("buildFileRes", str(p)) for p in resources}
+    test_build_files = {p: oid("buildFileTest", str(p)) for p in test_sources}
+
+    # Test-bundle objects, only emitted when there are tests on disk.
+    test_product_ref = oid("product", TESTS)
+    test_target_id = oid("target", TESTS)
+    test_sources_phase = oid("phase", "tests.sources")
+    test_frameworks_phase = oid("phase", "tests.frameworks")
+    test_resources_phase = oid("phase", "tests.resources")
+    test_config_list = oid("configlist", "tests")
+    test_debug = oid("config", "tests.debug")
+    test_release = oid("config", "tests.release")
+    test_dependency = oid("dependency", TESTS)
+    test_proxy = oid("proxy", TESTS)
 
     product_ref = oid("product", APP)
     main_group = oid("group", "<root>")
@@ -127,12 +150,19 @@ def main():
     for p in resources:
         w(f"\t\t{resource_build_files[p]} /* {p.name} in Resources */ = {{isa = PBXBuildFile; "
           f"fileRef = {file_refs[p]} /* {p.name} */; }};")
+    for p in test_sources:
+        w(f"\t\t{test_build_files[p]} /* {p.name} in Sources */ = {{isa = PBXBuildFile; "
+          f"fileRef = {file_refs[p]} /* {p.name} */; }};")
     w("/* End PBXBuildFile section */")
 
     # PBXFileReference
     w("\n/* Begin PBXFileReference section */")
     w(f"\t\t{product_ref} /* {APP}.app */ = {{isa = PBXFileReference; explicitFileType = "
       f'wrapper.application; includeInIndex = 0; path = "{APP}.app"; sourceTree = BUILT_PRODUCTS_DIR; }};')
+    if test_sources:
+        w(f"\t\t{test_product_ref} /* {TESTS}.xctest */ = {{isa = PBXFileReference; explicitFileType = "
+          f'wrapper.cfbundle; includeInIndex = 0; path = "{TESTS}.xctest"; '
+          "sourceTree = BUILT_PRODUCTS_DIR; };")
     for p in all_files:
         ftype = FILE_TYPES.get(p.suffix, "text")
         w(f"\t\t{file_refs[p]} /* {p.name} */ = {{isa = PBXFileReference; lastKnownFileType = "
@@ -147,6 +177,13 @@ def main():
     w("\t\t\tfiles = (\n\t\t\t);")
     w("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
     w("\t\t};")
+    if test_sources:
+        w(f"\t\t{test_frameworks_phase} /* Frameworks */ = {{")
+        w("\t\t\tisa = PBXFrameworksBuildPhase;")
+        w("\t\t\tbuildActionMask = 2147483647;")
+        w("\t\t\tfiles = (\n\t\t\t);")
+        w("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
+        w("\t\t};")
     w("/* End PBXFrameworksBuildPhase section */")
 
     # PBXGroup
@@ -155,6 +192,8 @@ def main():
     w("\t\t\tisa = PBXGroup;")
     w("\t\t\tchildren = (")
     w(f"\t\t\t\t{group_ids[APP]} /* {APP} */,")
+    if test_sources:
+        w(f"\t\t\t\t{group_ids[TESTS]} /* {TESTS} */,")
     w(f"\t\t\t\t{products_group} /* Products */,")
     w("\t\t\t);")
     w("\t\t\tsourceTree = \"<group>\";")
@@ -163,6 +202,8 @@ def main():
     w("\t\t\tisa = PBXGroup;")
     w("\t\t\tchildren = (")
     w(f"\t\t\t\t{product_ref} /* {APP}.app */,")
+    if test_sources:
+        w(f"\t\t\t\t{test_product_ref} /* {TESTS}.xctest */,")
     w("\t\t\t);")
     w("\t\t\tname = Products;")
     w("\t\t\tsourceTree = \"<group>\";")
@@ -209,7 +250,44 @@ def main():
     w(f"\t\t\tproductReference = {product_ref} /* {APP}.app */;")
     w("\t\t\tproductType = \"com.apple.product-type.application\";")
     w("\t\t};")
+    if test_sources:
+        w(f"\t\t{test_target_id} /* {TESTS} */ = {{")
+        w("\t\t\tisa = PBXNativeTarget;")
+        w(f"\t\t\tbuildConfigurationList = {test_config_list};")
+        w("\t\t\tbuildPhases = (")
+        w(f"\t\t\t\t{test_sources_phase} /* Sources */,")
+        w(f"\t\t\t\t{test_frameworks_phase} /* Frameworks */,")
+        w(f"\t\t\t\t{test_resources_phase} /* Resources */,")
+        w("\t\t\t);")
+        w("\t\t\tbuildRules = (\n\t\t\t);")
+        w("\t\t\tdependencies = (")
+        w(f"\t\t\t\t{test_dependency} /* PBXTargetDependency */,")
+        w("\t\t\t);")
+        w(f'\t\t\tname = "{TESTS}";')
+        w(f'\t\t\tproductName = "{TESTS}";')
+        w(f"\t\t\tproductReference = {test_product_ref} /* {TESTS}.xctest */;")
+        w("\t\t\tproductType = \"com.apple.product-type.bundle.unit-test\";")
+        w("\t\t};")
     w("/* End PBXNativeTarget section */")
+
+    if test_sources:
+        w("\n/* Begin PBXTargetDependency section */")
+        w(f"\t\t{test_dependency} /* PBXTargetDependency */ = {{")
+        w("\t\t\tisa = PBXTargetDependency;")
+        w(f"\t\t\ttarget = {target_id} /* {APP} */;")
+        w(f"\t\t\ttargetProxy = {test_proxy} /* PBXContainerItemProxy */;")
+        w("\t\t};")
+        w("/* End PBXTargetDependency section */")
+
+        w("\n/* Begin PBXContainerItemProxy section */")
+        w(f"\t\t{test_proxy} /* PBXContainerItemProxy */ = {{")
+        w("\t\t\tisa = PBXContainerItemProxy;")
+        w(f"\t\t\tcontainerPortal = {project_id} /* Project object */;")
+        w("\t\t\tproxyType = 1;")
+        w(f"\t\t\tremoteGlobalIDString = {target_id};")
+        w(f'\t\t\tremoteInfo = "{APP}";')
+        w("\t\t};")
+        w("/* End PBXContainerItemProxy section */")
 
     # PBXProject
     w("\n/* Begin PBXProject section */")
@@ -237,6 +315,8 @@ def main():
     w("\t\t\tprojectRoot = \"\";")
     w("\t\t\ttargets = (")
     w(f"\t\t\t\t{target_id} /* {APP} */,")
+    if test_sources:
+        w(f"\t\t\t\t{test_target_id} /* {TESTS} */,")
     w("\t\t\t);")
     w("\t\t};")
     w("/* End PBXProject section */")
@@ -252,6 +332,13 @@ def main():
     w("\t\t\t);")
     w("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
     w("\t\t};")
+    if test_sources:
+        w(f"\t\t{test_resources_phase} /* Resources */ = {{")
+        w("\t\t\tisa = PBXResourcesBuildPhase;")
+        w("\t\t\tbuildActionMask = 2147483647;")
+        w("\t\t\tfiles = (\n\t\t\t);")
+        w("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
+        w("\t\t};")
     w("/* End PBXResourcesBuildPhase section */")
 
     # PBXSourcesBuildPhase
@@ -265,6 +352,16 @@ def main():
     w("\t\t\t);")
     w("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
     w("\t\t};")
+    if test_sources:
+        w(f"\t\t{test_sources_phase} /* Sources */ = {{")
+        w("\t\t\tisa = PBXSourcesBuildPhase;")
+        w("\t\t\tbuildActionMask = 2147483647;")
+        w("\t\t\tfiles = (")
+        for p in test_sources:
+            w(f"\t\t\t\t{test_build_files[p]} /* {p.name} in Sources */,")
+        w("\t\t\t);")
+        w("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
+        w("\t\t};")
     w("/* End PBXSourcesBuildPhase section */")
 
     # XCBuildConfiguration
@@ -362,18 +459,49 @@ def main():
         w(f"\t\t\tname = {name};")
         w("\t\t};")
 
+    # The unit-test bundle is hosted by the app, so `@testable import myTunes`
+    # sees the app's internal API. ENABLE_TESTABILITY is already YES for Debug
+    # at the project level.
+    shared_test_target = {
+        "BUNDLE_LOADER": '"$(TEST_HOST)"',
+        "CODE_SIGN_STYLE": "Automatic",
+        "CURRENT_PROJECT_VERSION": "1",
+        "DEVELOPMENT_TEAM": TEAM,
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "IPHONEOS_DEPLOYMENT_TARGET": DEPLOYMENT_TARGET,
+        "LD_RUNPATH_SEARCH_PATHS": (
+            '("$(inherited)", "@executable_path/Frameworks", "@loader_path/Frameworks")'
+        ),
+        "MARKETING_VERSION": "1.0",
+        "PRODUCT_BUNDLE_IDENTIFIER": f"{BUNDLE_ID}.tests",
+        "PRODUCT_NAME": '"$(TARGET_NAME)"',
+        "SWIFT_EMIT_LOC_STRINGS": "NO",
+        "SWIFT_VERSION": SWIFT_VERSION,
+        "TARGETED_DEVICE_FAMILY": '"1,2"',
+        "TEST_HOST": f'"$(BUILT_PRODUCTS_DIR)/{APP}.app/{APP}"',
+    }
+
     w("\n/* Begin XCBuildConfiguration section */")
     emit_config(project_debug, "Debug", {**shared_project, **project_debug_only})
     emit_config(project_release, "Release", {**shared_project, **project_release_only})
     emit_config(target_debug, "Debug", shared_target)
     emit_config(target_release, "Release", shared_target)
+    if test_sources:
+        emit_config(test_debug, "Debug", shared_test_target)
+        emit_config(test_release, "Release", shared_test_target)
     w("/* End XCBuildConfiguration section */")
 
-    w("\n/* Begin XCConfigurationList section */")
-    for ident, label, debug, release in [
+    config_lists = [
         (project_config_list, f'PBXProject "{APP}"', project_debug, project_release),
         (target_config_list, f'PBXNativeTarget "{APP}"', target_debug, target_release),
-    ]:
+    ]
+    if test_sources:
+        config_lists.append(
+            (test_config_list, f'PBXNativeTarget "{TESTS}"', test_debug, test_release)
+        )
+
+    w("\n/* Begin XCConfigurationList section */")
+    for ident, label, debug, release in config_lists:
         w(f"\t\t{ident} /* Build configuration list for {label} */ = {{")
         w("\t\t\tisa = XCConfigurationList;")
         w("\t\t\tbuildConfigurations = (")
@@ -396,8 +524,13 @@ def main():
     # Shared scheme, so `xcodebuild -scheme myTunes` works on a clean checkout.
     schemes = proj_dir / "xcshareddata" / "xcschemes"
     schemes.mkdir(parents=True, exist_ok=True)
+    testables = ""
+    if test_sources:
+        testables = TESTABLE.format(
+            tests=TESTS, test_target_id=test_target_id, project_name=f"{APP}.xcodeproj"
+        )
     (schemes / f"{APP}.xcscheme").write_text(SCHEME.format(
-        app=APP, target_id=target_id, project_name=f"{APP}.xcodeproj"
+        app=APP, target_id=target_id, project_name=f"{APP}.xcodeproj", testables=testables
     ))
 
     # Workspace file so Xcode opens the project cleanly.
@@ -412,7 +545,8 @@ def main():
     )
 
     print(f"Wrote {proj_dir}/project.pbxproj")
-    print(f"  {len(sources)} source files, {len(resources)} resources")
+    print(f"  {len(sources)} source files, {len(resources)} resources, "
+          f"{len(test_sources)} test files")
 
 
 SCHEME = '''<?xml version="1.0" encoding="UTF-8"?>
@@ -444,7 +578,7 @@ SCHEME = '''<?xml version="1.0" encoding="UTF-8"?>
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
       shouldUseLaunchSchemeArgsEnv = "YES">
-      <Testables>
+      <Testables>{testables}
       </Testables>
    </TestAction>
    <LaunchAction
@@ -494,6 +628,18 @@ SCHEME = '''<?xml version="1.0" encoding="UTF-8"?>
    </ArchiveAction>
 </Scheme>
 '''
+
+TESTABLE = '''
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "{test_target_id}"
+               BuildableName = "{tests}.xctest"
+               BlueprintName = "{tests}"
+               ReferencedContainer = "container:{project_name}">
+            </BuildableReference>
+         </TestableReference>'''
 
 if __name__ == "__main__":
     sys.exit(main())
