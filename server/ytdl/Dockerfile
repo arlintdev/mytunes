@@ -15,10 +15,16 @@
 # posture for the sake of one provider, so it lives here instead, behind a small
 # HTTP API on an internal network with no Traefik route.
 #
-# Not a distroless or Chainguard base for the same reason the Discord bot is
-# not: the service shells out to ffmpeg and to yt-dlp (Python), so a slim Debian
-# is the honest choice.
+# Not a distroless or Chainguard base: the service shells out to ffmpeg and to
+# yt-dlp (Python), so a slim Debian is the honest choice.
 FROM node:22-bookworm-slim
+
+ARG VERSION=dev
+LABEL org.opencontainers.image.title="mytunes-ytdl" \
+      org.opencontainers.image.description="myTunes acquisition sidecar and loudness analyser (yt-dlp, ffmpeg)" \
+      org.opencontainers.image.source="https://github.com/arlintdev/mytunes" \
+      org.opencontainers.image.licenses="GPL-3.0-only" \
+      org.opencontainers.image.version="${VERSION}"
 
 # yt-dlp[default] pulls in yt-dlp-ejs, which — with Node as the JS runtime —
 # solves YouTube's player challenges. Rebuild this image to update yt-dlp when
@@ -44,8 +50,8 @@ ENV NODE_ENV=production \
 
 EXPOSE 8098
 
-# Runs as uid 1000, which is the uid that owns the music library on the
-# deployment host. The library mount is read-write here — this is the only
+# Runs as uid 1000 by default; compose overrides it with the uid that owns
+# the music library on the host. The library mount is read-write here — this is the only
 # service that writes to it — while myTunes keeps its read-only mount.
 USER node
 

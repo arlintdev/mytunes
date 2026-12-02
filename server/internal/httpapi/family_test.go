@@ -486,3 +486,29 @@ func TestMeReportsRole(t *testing.T) {
 		t.Errorf("admin me = %+v", me)
 	}
 }
+
+// Deleting your own account: a member can, and it takes their sign-in with it;
+// a child cannot; the only admin cannot.
+func TestDeleteOwnAccount(t *testing.T) {
+	e := newEnv(t)
+	admin := e.admin()
+	e.createAccount(admin, map[string]any{"username": "member", "password": kidPassword, "role": "member"})
+	e.createAccount(admin, map[string]any{"username": "kiddo", "password": kidPassword, "role": "child"})
+
+	// The only admin would leave the server unmanageable.
+	e.do("DELETE", "/api/v1/me", admin.AccessToken, nil).expect(http.StatusConflict)
+
+	// A child's account is the admin's to manage.
+	kid := e.login("kiddo", kidPassword)
+	e.do("DELETE", "/api/v1/me", kid.AccessToken, nil).expect(http.StatusForbidden)
+
+	member := e.login("member", kidPassword)
+	e.do("POST", "/api/v1/playlists", member.AccessToken, map[string]any{"name": "Mine"}).
+		expect(http.StatusCreated)
+	e.do("DELETE", "/api/v1/me", member.AccessToken, nil).expect(http.StatusNoContent)
+
+	// Gone: the token no longer works and the password no longer signs in.
+	e.do("GET", "/api/v1/me", member.AccessToken, nil).expect(http.StatusUnauthorized)
+	e.do("POST", "/api/v1/auth/login", "", map[string]any{"username": "member", "password": kidPassword}).
+		expect(http.StatusUnauthorized)
+}

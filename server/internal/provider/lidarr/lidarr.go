@@ -78,7 +78,9 @@ func (p *Provider) Name() string { return Name }
 
 // DisplayName implements provider.DisplayNamer: what a client puts on screen
 // for this source. It is the only provider string a client ever renders.
-func (p *Provider) DisplayName() string { return "Lidarr" }
+// DisplayName says what a search here finds, not where it comes from. Set
+// MYTUNES_PROVIDER_LIDARR_DISPLAY_NAME to call it something else.
+func (p *Provider) DisplayName() string { return "Albums" }
 
 // Healthy implements provider.Provider.
 func (p *Provider) Healthy(ctx context.Context) error {

@@ -1,0 +1,159 @@
+# myTunes — a complete, standalone Docker Compose setup.
+#
+#   cp .env.example .env              # fill in MYTUNES_JWT_SECRET at least
+#   docker compose -f compose.example.yaml up -d
+#
+# Or copy this file to compose.yaml next to your .env and drop the -f.
+#
+# Three services, two of them optional:
+#
+#   mytunes           the server. Always runs.
+#   mytunes-ytdl      an acquisition sidecar for the `youtube` provider.
+#                     Enable with COMPOSE_PROFILES=ytdl (see server/README.md).
+#   mytunes-loudness  the volume equalisation analyser.
+#                     Enable with COMPOSE_PROFILES=loudness.
+#
+# Both profiles at once: COMPOSE_PROFILES=ytdl,loudness
+#
+# Images are published for linux/amd64 and linux/arm64. Pin a version tag
+# (e.g. :1.0.0) instead of :latest if you want upgrades to be deliberate.
+
+services:
+  mytunes:
+    image: ghcr.io/arlintdev/mytunes:${MYTUNES_VERSION:-latest}
+    container_name: mytunes
+    restart: unless-stopped
+
+    # Run as the uid/gid that owns your music directory. myTunes writes there
+    # for one reason only — moving a track you delete into the trash — and that
+    # needs write permission on the album directory. Set both to 65532 (the
+    # image's own user) and mount the music read-only to forbid deleting.
+    user: "${MYTUNES_UID:-1000}:${MYTUNES_GID:-1000}"
+
+    env_file:
+      - path: ./.env
+        required: true
+      # Sign-in providers (OIDC), kept in their own file. Optional.
+      - path: ./mytunes-oidc.env
+        required: false
+
+    environment:
+      MYTUNES_LISTEN_ADDR: ":8080"
+      MYTUNES_MUSIC_ROOT: "/music"
+      MYTUNES_DATA_DIR: "/var/lib/mytunes"
+      MYTUNES_JWT_SECRET: "${MYTUNES_JWT_SECRET:?set MYTUNES_JWT_SECRET in .env}"
+      # `manual` runs with no acquisition backend: requests are recorded and
+      # an admin fulfils them by adding files to the library.
+      MYTUNES_PROVIDER: "${MYTUNES_PROVIDER:-manual}"
+      MYTUNES_YTDL_URL: "${MYTUNES_YTDL_URL:-http://mytunes-ytdl:8098}"
+      TZ: "${TZ:-UTC}"
+
+    volumes:
+      - "${MUSIC_PATH:?set MUSIC_PATH in .env}:/music"
+      # Accounts, playlists, play history and the artwork cache. Back this up.
+      - mytunes-data:/var/lib/mytunes
+
+    ports:
+      - "${MYTUNES_PORT:-8080}:8080"
+
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/mytunes", "-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=64m
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  mytunes-ytdl:
+    image: ghcr.io/arlintdev/mytunes-ytdl:${MYTUNES_VERSION:-latest}
+    container_name: mytunes-ytdl
+    restart: unless-stopped
+    profiles:
+      - ytdl
+
+    # The uid that owns the music library: this service writes new files there.
+    user: "${MYTUNES_UID:-1000}:${MYTUNES_GID:-1000}"
+
+    environment:
+      PORT: "8098"
+      MUSIC_ROOT: "/music"
+      YTDL_TOKEN: "${MYTUNES_YTDL_TOKEN:-}"
+      MAX_CONCURRENT: "${MYTUNES_YTDL_MAX_CONCURRENT:-2}"
+      TZ: "${TZ:-UTC}"
+
+    volumes:
+      - "${MUSIC_PATH:?set MUSIC_PATH in .env}:/music"
+
+    # Internal only. It can write to the music library, so never publish it.
+    expose:
+      - "8098"
+
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=256m
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+
+  mytunes-loudness:
+    image: ghcr.io/arlintdev/mytunes-ytdl:${MYTUNES_VERSION:-latest}
+    container_name: mytunes-loudness
+    restart: unless-stopped
+    command: ["node", "loudness.mjs"]
+    profiles:
+      - loudness
+
+    # It listens on nothing, so the image's HTTP healthcheck does not apply.
+    healthcheck:
+      disable: true
+
+    depends_on:
+      mytunes:
+        condition: service_started
+
+    user: "${MYTUNES_UID:-1000}:${MYTUNES_GID:-1000}"
+
+    environment:
+      MYTUNES_URL: "http://mytunes:8080"
+      # Must match MYTUNES_WORKER_KEY on the server (both read it from .env).
+      WORKER_KEY: "${MYTUNES_WORKER_KEY:-}"
+      MUSIC_ROOT: "/music"
+      SERVER_MUSIC_ROOT: "/music"
+      CONCURRENCY: "${MYTUNES_LOUDNESS_CONCURRENCY:-2}"
+      TZ: "${TZ:-UTC}"
+
+    volumes:
+      # Read-only: the analyser measures files, it never changes them.
+      - "${MUSIC_PATH:?set MUSIC_PATH in .env}:/music:ro"
+
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=64m
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          cpus: "${MYTUNES_LOUDNESS_CPUS:-1.5}"
+
+volumes:
+  mytunes-data:

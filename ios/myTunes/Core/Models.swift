@@ -364,7 +364,7 @@ enum RequestStatus: String, Codable, Sendable, CaseIterable, Hashable {
         switch self {
         case .pending: "Queued"
         case .searching: "Searching"
-        case .downloading: "Downloading"
+        case .downloading: "Fetching"
         case .importing: "Importing"
         case .available: "In library"
         case .failed: "Failed"

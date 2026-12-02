@@ -192,6 +192,12 @@ falls back to the default instead of binding port 80.
 | `MYTUNES_ADMIN_USER` | — | See [bootstrap](#first-run-and-the-admin-bootstrap). |
 | `MYTUNES_ADMIN_PASSWORD` | — | Min 8 chars. |
 | `MYTUNES_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`. |
+| `MYTUNES_PROVIDER_<NAME>_DISPLAY_NAME` | per provider | What the apps call a provider. The built-ins describe what they find, not where it comes from: `youtube` is "Songs", `lidarr` is "Albums". |
+| `MYTUNES_PUBLIC_URL` | — | The server's public HTTPS address. Required for OIDC sign-in and for the MCP endpoint (`/mcp`), whose routes are not registered without it. |
+| `MYTUNES_OIDC_PROVIDERS` | — | Comma-separated sign-in providers, each configured with `MYTUNES_OIDC_<NAME>_*`. See `mytunes-oidc.env.example` and docs/API.md §15. |
+| `MYTUNES_OIDC_APP_REDIRECTS` | `mytunes://auth/callback` | Redirect URIs the apps may finish OIDC sign-in at. |
+| `MYTUNES_WORKER_KEY` | — | Shared key for the loudness analyser. Its endpoints are not registered while this is empty. |
+| `MYTUNES_LOUDNESS_TARGET_LUFS` | `-14` | The loudness tracks are normalised towards. Applied on read, so a change needs no re-analysis. |
 
 Generate the secrets with:
 
@@ -291,19 +297,29 @@ curl -s -D- -o /dev/null -r 0-1023 \
 
 ### In Docker
 
+The quickest route is the published images and the standalone
+[`compose.example.yaml`](compose.example.yaml), walked through step by step in
+[docs/SELF_HOSTING.md](../docs/SELF_HOSTING.md):
+
 ```sh
 cp .env.example .env   # then fill in the secrets
-docker compose up -d --build
-docker compose logs -f mytunes
+docker compose -f compose.example.yaml up -d
+docker compose -f compose.example.yaml logs -f mytunes
 ```
 
-The compose file is a **fragment** meant to be merged into the existing media
-stack, so that myTunes and Lidarr share a bridge network and myTunes can reach
+To build from source instead, use `docker-compose.yaml`:
+
+```sh
+docker compose up -d --build
+```
+
+That compose file is a **fragment** meant to be merged into an existing compose
+stack (one that already runs Lidarr, say), so that myTunes and Lidarr share a bridge network and myTunes can reach
 Lidarr by container name. It joins an `external` network called `media`; drop
 that line to let compose create one.
 
-The compose fragment defines two services: `mytunes` and the `mytunes-ytdl`
-sidecar. Bring one up on its own with
+The compose fragment defines three services: `mytunes`, the `mytunes-ytdl`
+sidecar and the `mytunes-loudness` analyser (behind the `loudness` profile). Bring one up on its own with
 `docker compose up -d --no-deps mytunes`; a bare `up -d` in a merged stack
 would recreate every other service in it.
 
@@ -321,7 +337,7 @@ it and usually mode 755. So myTunes runs as the uid that owns the music tree
 the image. If the data volume was created under another uid, chown it once:
 
 ```sh
-docker run --rm -v usenet_mytunes-data:/d alpine chown -R 1000:1000 /d
+docker run --rm -v <project>_mytunes-data:/d alpine chown -R 1000:1000 /d
 ```
 
 The data volume must persist — losing it loses accounts, playlists and play

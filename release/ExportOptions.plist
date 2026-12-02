@@ -8,15 +8,13 @@
   <!-- Upload straight to App Store Connect instead of writing an .ipa locally. -->
   <key>destination</key><string>upload</string>
 
-  <!-- The team that owns the App Store Connect API key and every registered
-       bundle ID on this account (work.digin.app, dev.notdone.*, dev.arlint.*).
-       NOT MYQV9JBDG2 - that team does not own this key, and signing with it
-       while uploading with this key is rejected as a mismatch. -->
+  <!-- The team that owns the App Store Connect API key and the bundle ID.
+       Signing with one team while uploading with another team's key is
+       rejected as a mismatch. Change this to your own team to build it. -->
   <key>teamID</key><string>2S4A4V6TJD</string>
 
   <!-- Let Xcode create and refresh the distribution certificate and provisioning
-       profile via the API key. The account had no Apple Distribution cert before
-       this app, so the first archive creates one. -->
+       profile via the API key, so no certificate wrangling is needed. -->
   <key>signingStyle</key><string>automatic</string>
 
   <!-- Build numbers are set by release/testflight.sh, not rewritten by Xcode. -->

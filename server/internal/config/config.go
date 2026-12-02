@@ -134,8 +134,10 @@ type Config struct {
 	LogLevel string
 }
 
-// Version is the service version reported by GET /healthz.
-const Version = "0.1.0"
+// Version is the service version reported by GET /healthz. Release builds set
+// it with -ldflags "-X github.com/austinarlint/mytunes/server/internal/config.Version=…";
+// the Docker image passes its tag through the VERSION build argument.
+var Version = "1.0.0-dev"
 
 const envPrefix = "MYTUNES_"
 

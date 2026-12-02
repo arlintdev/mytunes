@@ -567,7 +567,7 @@ the contract. `GET /api/v1/providers` is authenticated like the rest of the
 JSON API and answers with the shape PLUGINS.md gives:
 
 ```json
-{ "providers": [ { "name": "youtube", "display_name": "YouTube",
+{ "providers": [ { "name": "youtube", "display_name": "Songs",
     "healthy": true,
     "capabilities": { "search": true, "kinds": ["video"],
                       "request": true, "cancel": true, "progress": true } } ] }

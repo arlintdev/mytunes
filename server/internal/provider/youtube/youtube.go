@@ -82,7 +82,9 @@ func (p *Provider) Name() string { return Name }
 
 // DisplayName implements provider.DisplayNamer: what a client puts on screen
 // for this source. It is the only provider string a client ever renders.
-func (p *Provider) DisplayName() string { return "YouTube" }
+// DisplayName says what a search here finds, not where it comes from. Set
+// MYTUNES_PROVIDER_YOUTUBE_DISPLAY_NAME to call it something else.
+func (p *Provider) DisplayName() string { return "Songs" }
 
 // Healthy implements provider.Provider: the sidecar is up and has yt-dlp,
 // ffmpeg and a JS runtime.

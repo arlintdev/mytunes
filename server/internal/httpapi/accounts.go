@@ -161,6 +161,26 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) err
 	return nil
 }
 
+// handleDeleteMe deletes the signed-in account and everything that belongs to
+// it: playlists, favourites, requests, devices, sign-in tokens and connected
+// agents all go with the row. The music stays; it belongs to the library.
+//
+// A child cannot: their account is the admin's to manage, and a kid tapping
+// through a confirmation should not be able to lose what was shared with them.
+// The last admin cannot either, for the reason the admin endpoint gives.
+func (s *Server) handleDeleteMe(w http.ResponseWriter, r *http.Request) error {
+	if err := forbidChild(r, "deleting the account"); err != nil {
+		return err
+	}
+	me := mustUser(r)
+	if err := s.Store.DeleteAccount(r.Context(), me.ID); err != nil {
+		return accountError(err, me.ID)
+	}
+	s.log.InfoContext(r.Context(), "account deleted by its owner", "user", me.ID)
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
 func (s *Server) handleUnlinkIdentity(w http.ResponseWriter, r *http.Request) error {
 	id, err := pathInt(r, "id")
 	if err != nil {

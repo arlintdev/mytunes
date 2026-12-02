@@ -194,7 +194,7 @@ struct RequestRow: View {
                     .foregroundStyle(Theme.tertiaryText)
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Downloading")
+                .accessibilityLabel("Fetching")
                 .accessibilityValue("\(Int(progress * 100)) percent. \(request.statusDetail ?? "")")
             } else if let detail = request.statusDetail, request.status != .available {
                 Text(detail)

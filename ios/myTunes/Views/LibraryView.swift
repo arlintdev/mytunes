@@ -87,6 +87,9 @@ struct LibraryView: View {
                     ForEach(LibraryViewModel.Section.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
+                // The Mac draws a segmented picker's label beside it; the
+                // segments say what they are.
+                .labelsHidden()
                 .padding(.horizontal, 16)
 
                 if let error = model.errorMessage {

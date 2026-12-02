@@ -48,7 +48,7 @@ The endpoint that makes the client generic. Authenticated.
   "providers": [
     {
       "name": "youtube",
-      "display_name": "YouTube",
+      "display_name": "Songs",
       "healthy": true,
       "capabilities": {
         "search": true,
@@ -66,6 +66,9 @@ The endpoint that makes the client generic. Authenticated.
   never parses it.
 - `display_name` — the **only** provider string the client ever renders. It
   comes from the server, so the client needs no table of names.
+  The built-in providers describe what they find rather than where it comes
+  from — `youtube` is "Songs" and `lidarr` is "Albums" — and any provider's
+  name can be overridden with `MYTUNES_PROVIDER_<NAME>_DISPLAY_NAME`.
 - `capabilities` — what the UI may offer. A client must treat an absent or
   unknown capability as `false`, and an unknown extra capability as ignorable.
 

@@ -1,8 +1,9 @@
-# myTunes backend — compose fragment.
+# myTunes backend — compose fragment, built from source.
 #
-# Merge this into the existing media stack rather than running it standalone, so
-# that myTunes and Lidarr share a bridge network and myTunes can reach Lidarr by
-# container name.
+# For a standalone setup using the published images, start from
+# compose.example.yaml instead. This file is for merging myTunes into an
+# existing compose stack (for example one that already runs Lidarr), so that
+# they share a bridge network and myTunes can reach Lidarr by container name.
 #
 # Before starting:
 #   1. Put the secrets in a .env file beside this one (see README.md). Never
@@ -43,7 +44,7 @@ services:
     # directories that already exist and for ones a provider creates later.
     #
     # If the data volume was created under a different uid, chown it once:
-    #   docker run --rm -v usenet_mytunes-data:/d alpine chown -R 1000:1000 /d
+    #   docker run --rm -v <project>_mytunes-data:/d alpine chown -R 1000:1000 /d
     #
     # Leave this at 65532 to forbid deleting by permission as well as by mount.
     user: "${MYTUNES_UID:-1000}:${MYTUNES_GID:-1000}"
@@ -286,10 +287,9 @@ services:
       # mounts it elsewhere has a setting rather than a mystery.
       SERVER_MUSIC_ROOT: "/music"
       BATCH: "${MYTUNES_LOUDNESS_BATCH:-25}"
-      # Two at a time. These are sequential reads of whole files and the
-      # library lives on a USB disk; past a couple in flight the disk is the
-      # bottleneck and more parallelism only contends with whatever is
-      # streaming.
+      # Two at a time. These are sequential reads of whole files; on a single
+      # spinning disk, past a couple in flight the disk is the bottleneck and
+      # more parallelism only contends with whatever is streaming.
       CONCURRENCY: "${MYTUNES_LOUDNESS_CONCURRENCY:-2}"
       IDLE_SECONDS: "${MYTUNES_LOUDNESS_IDLE_SECONDS:-60}"
       TZ: "${TZ:-UTC}"
@@ -325,7 +325,8 @@ volumes:
   mytunes-data:
 
 networks:
-  # Already defined by the existing media stack; `external: true` joins it
-  # rather than creating a second one. Drop that line to let compose create it.
+  # Expected to be defined by the stack this is merged into; `external: true`
+  # joins it rather than creating a second one. Drop that line to let compose
+  # create it.
   media:
     external: true

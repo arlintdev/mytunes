@@ -45,11 +45,22 @@ struct SearchView: View {
             // More than one source that can search: offer a choice, built
             // entirely from what the server sent. With exactly one there is no
             // selector — the search field is the whole UI.
-            if model.showsSourceSelector {
+            //
+            // The kinds filter sits beside it, in the list. The system's
+            // `.searchScopes` bar is drawn over the list's first rows once the
+            // search field is active, so it covered this very selector.
+            if model.showsSourceSelector || !model.scopes.isEmpty {
                 Section {
-                    SourceSelector(model: model)
+                    if model.showsSourceSelector {
+                        SourceSelector(model: model)
+                    }
+                    if !model.scopes.isEmpty {
+                        ScopePicker(model: model)
+                            .listRowSeparator(.hidden)
+                    }
                 }
                 .listRowBackground(Theme.background)
+                .listRowSeparator(.hidden)
             }
 
             // A source that is down is a fact about that source. Said plainly,
@@ -63,11 +74,13 @@ struct SearchView: View {
                     )
                 }
                 .listRowBackground(Theme.background)
+                .listRowSeparator(.hidden)
             } else if let error = model.errorMessage {
                 Section {
                     InlineErrorView(message: error) { Task { await model.search() } }
                 }
                 .listRowBackground(Theme.background)
+                .listRowSeparator(.hidden)
             } else if model.providerUnavailable {
                 Section {
                     EmptyStateView(
@@ -79,6 +92,7 @@ struct SearchView: View {
                     )
                 }
                 .listRowBackground(Theme.background)
+                .listRowSeparator(.hidden)
             } else if model.results.isEmpty {
                 Section {
                     if model.isSearching {
@@ -103,6 +117,7 @@ struct SearchView: View {
                     }
                 }
                 .listRowBackground(Theme.background)
+                .listRowSeparator(.hidden)
             } else {
                 Section {
                     ForEach(model.results) { result in
@@ -138,9 +153,6 @@ struct SearchView: View {
                 : "Search",
             alwaysVisible: true
         )
-        // The scope filter is whatever the chosen source said it deals in. A
-        // source with one kind of thing in it gets no filter at all.
-        .modifier(SourceScopes(model: model))
         .onChange(of: model.query) { _, _ in model.queryChanged() }
         .onSubmit(of: .search) { Task { await model.search() } }
         .animation(.easeInOut(duration: 0.2), value: model.results)
@@ -207,24 +219,20 @@ private struct SourceSelector: View {
     }
 }
 
-/// Applies the scope filter only when the chosen source offers more than one
-/// kind. An empty `.searchScopes` still draws its bar, so the modifier itself
-/// has to be conditional.
-private struct SourceScopes: ViewModifier {
+/// The kinds filter: whatever the chosen source said it deals in. A source
+/// with one kind of thing in it gets no filter at all.
+private struct ScopePicker: View {
     let model: SearchViewModel
 
-    func body(content: Content) -> some View {
-        let scopes = model.scopes
-        if scopes.isEmpty {
-            content
-        } else {
-            content.searchScopes(Binding(get: { model.scope }, set: { newValue in
-                model.scope = newValue
-                Task { await model.search() }
-            })) {
-                ForEach(scopes) { Text($0.label).tag($0) }
-            }
+    var body: some View {
+        Picker("Show", selection: Binding(get: { model.scope }, set: { newValue in
+            model.scope = newValue
+            Task { await model.search() }
+        })) {
+            ForEach(model.scopes) { Text($0.label).tag($0) }
         }
+        .pickerStyle(.segmented)
+        .labelsHidden()
     }
 }
 

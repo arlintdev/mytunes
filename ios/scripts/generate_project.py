@@ -25,7 +25,9 @@ SWIFT_VERSION = "6.0"
 # replaces them.
 MAC_TARGET = "myTunes-Mac"
 MAC_DIR = "macOS"
-MAC_BUNDLE_ID = "dev.notdone.mytunes.mac"
+# The same bundle ID as the iPhone app: one App Store listing, bought once
+# and installed on both ("universal purchase").
+MAC_BUNDLE_ID = BUNDLE_ID
 MAC_DEPLOYMENT_TARGET = "26.0"
 
 # What the Mac target does not compile, and what stands in for each.
@@ -79,7 +81,7 @@ def collect():
             sources.append(path.relative_to(ROOT))
         elif path.name == "Info.plist":
             pass  # referenced via INFOPLIST_FILE, never copied as a resource
-        elif path.suffix in {".png", ".jpg", ".json", ".strings", ".xcstrings"}:
+        elif path.suffix in {".png", ".jpg", ".json", ".strings", ".xcstrings", ".xcprivacy"}:
             resources.append(path.relative_to(ROOT))
     return sources, resources
 
@@ -101,7 +103,7 @@ def collect_mac():
             sources.append(path.relative_to(ROOT))
         elif path.name == "Info.plist" or path.suffix == ".entitlements":
             pass  # referenced by build setting, never copied as a resource
-        elif path.suffix in {".png", ".jpg", ".json", ".strings", ".xcstrings"}:
+        elif path.suffix in {".png", ".jpg", ".json", ".strings", ".xcstrings", ".xcprivacy"}:
             resources.append(path.relative_to(ROOT))
     return sources, resources
 
@@ -594,7 +596,9 @@ def main():
         "PRODUCT_NAME": '"$(TARGET_NAME)"',
         "SWIFT_EMIT_LOC_STRINGS": "YES",
         "SWIFT_VERSION": SWIFT_VERSION,
-        "TARGETED_DEVICE_FAMILY": '"1,2"',
+        # iPhone only. iPads run it as an iPhone app; an iPad layout of its own
+        # is not something this app has, so it does not claim one.
+        "TARGETED_DEVICE_FAMILY": '"1"',
     }
 
     def emit_config(ident, name, settings):
@@ -625,7 +629,7 @@ def main():
         "PRODUCT_NAME": '"$(TARGET_NAME)"',
         "SWIFT_EMIT_LOC_STRINGS": "NO",
         "SWIFT_VERSION": SWIFT_VERSION,
-        "TARGETED_DEVICE_FAMILY": '"1,2"',
+        "TARGETED_DEVICE_FAMILY": '"1"',
         "TEST_HOST": f'"$(BUILT_PRODUCTS_DIR)/{APP}.app/{APP}"',
     }
 
@@ -636,12 +640,13 @@ def main():
     shared_mac_target = {
         "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
         "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "AccentColor",
-        # No entitlements file, and so no provisioning profile: a Mac app that
-        # asks for a restricted entitlement needs a profile naming the Mac it
-        # will run on, which is a distribution step and not something a clone
-        # of this repository should need. Nothing the app does requires one —
-        # see BiometricLock.isKeychainTheGate for the one capability this
-        # costs, and which the UI is honest about.
+        # The App Sandbox, which the Mac App Store requires, with outgoing
+        # network access and nothing else. Neither entitlement is restricted,
+        # so a clone of this repository still builds and runs without a
+        # provisioning profile. The hardened runtime is what notarization of
+        # the downloadable .dmg requires; the App Store build carries it too.
+        "CODE_SIGN_ENTITLEMENTS": f'"{MAC_DIR}/Support/myTunes.entitlements"',
+        "ENABLE_HARDENED_RUNTIME": "YES",
         "CODE_SIGN_STYLE": "Automatic",
         "COMBINE_HIDPI_IMAGES": "YES",
         "CURRENT_PROJECT_VERSION": "1",

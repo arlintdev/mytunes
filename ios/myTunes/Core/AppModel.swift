@@ -368,6 +368,14 @@ final class AppModel {
         await refreshServerState()
     }
 
+    /// Deletes the signed-in account on the server, then leaves exactly as
+    /// signing out does. Throws, leaving everything as it was, when the server
+    /// refuses — the message says why (a child account, the only admin).
+    func deleteAccount() async throws {
+        try await api.deleteAccount()
+        await signOut()
+    }
+
     func signOut() async {
         await player.stopAndClear()
         // Both the track ids and the bytes belong to the server being left.

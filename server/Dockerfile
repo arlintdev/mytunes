@@ -6,7 +6,10 @@
 # is static and cross-compiles cleanly.
 
 # --- build ------------------------------------------------------------------
-FROM golang:1.27-alpine AS build
+# Built on the build machine's own platform and cross-compiled to the target
+# (TARGETOS/TARGETARCH below), so a multi-arch build never runs the Go
+# toolchain under emulation.
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 
 WORKDIR /src
 
@@ -24,7 +27,7 @@ ARG TARGETARCH
 # -trimpath keeps build paths out of the binary; -s -w drop the symbol table
 # and DWARF, which is most of the size.
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} \
-    go build -trimpath -ldflags "-s -w" -o /out/mytunes ./cmd/mytunes
+    go build -trimpath -ldflags "-s -w -X github.com/austinarlint/mytunes/server/internal/config.Version=${VERSION}" -o /out/mytunes ./cmd/mytunes
 
 # Verify the binary really is static: a dynamic link here would mean cgo crept
 # back in, and the scratch image below would fail at runtime rather than now.
@@ -40,6 +43,13 @@ RUN apk add --no-cache ca-certificates tzdata && \
 
 # --- final ------------------------------------------------------------------
 FROM scratch
+
+ARG VERSION=dev
+LABEL org.opencontainers.image.title="mytunes" \
+      org.opencontainers.image.description="myTunes: a self-hosted music server for the myTunes iPhone and Mac apps" \
+      org.opencontainers.image.source="https://github.com/arlintdev/mytunes" \
+      org.opencontainers.image.licenses="GPL-3.0-only" \
+      org.opencontainers.image.version="${VERSION}"
 
 COPY --from=prep /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=prep /usr/share/zoneinfo /usr/share/zoneinfo

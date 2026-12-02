@@ -9,6 +9,9 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var confirmingSignOut = false
+    @State private var confirmingDeleteAccount = false
+    @State private var deletingAccount = false
+    @State private var deleteAccountError: String?
 
     var body: some View {
         NavigationStack {
@@ -119,10 +122,40 @@ struct SettingsView: View {
                     }
                 }
 
+                // Not for a child — their account is the admin's to manage,
+                // and the server refuses it anyway — and not in demo mode,
+                // which has no account to delete.
+                if !app.isDemoMode, app.role != .child {
+                    Section {
+                        Button(role: .destructive) {
+                            confirmingDeleteAccount = true
+                        } label: {
+                            HStack {
+                                Label("Delete Account…", systemImage: "person.crop.circle.badge.xmark")
+                                if deletingAccount {
+                                    Spacer()
+                                    ProgressView().controlSize(.small)
+                                }
+                            }
+                        }
+                        .disabled(deletingAccount)
+                    } footer: {
+                        Text("Deletes your account on this server, with your playlists, favourites and requests. The music in the library stays.")
+                    }
+                }
+
                 Section {
                     LabeledContent("myTunes", value: appVersion)
+                    Link(destination: URL(string: "https://github.com/arlintdev/mytunes")!) {
+                        Label("Source Code", systemImage: "chevron.left.forwardslash.chevron.right")
+                    }
+                    Link(destination: URL(string: "https://github.com/arlintdev/mytunes/blob/main/PRIVACY.md")!) {
+                        Label("Privacy Policy", systemImage: "hand.raised")
+                    }
+                } header: {
+                    Text("About")
                 } footer: {
-                    Text("Tokens are stored in the \(Platform.keychainName). Signing out revokes the refresh token on the server and clears them from this \(Platform.deviceName).")
+                    Text("myTunes is free software under the GNU GPL v3. It collects nothing; it talks only to the server you sign in to.")
                 }
             }
             .navigationTitle("Settings")
@@ -143,6 +176,27 @@ struct SettingsView: View {
                     }
                 }
                 Button("Cancel", role: .cancel) {}
+            }
+            // A centred alert, not a sheet from the bottom: this cannot be
+            // undone, and it should not be one stray tap away.
+            .alert("Delete your account?", isPresented: $confirmingDeleteAccount) {
+                Button("Delete Account", role: .destructive) {
+                    Task { await deleteAccount() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Your playlists, favourites and requests on this server are deleted for good, and you are signed out on every device.")
+            }
+            .alert(
+                "Could not delete your account",
+                isPresented: Binding(
+                    get: { deleteAccountError != nil },
+                    set: { if !$0 { deleteAccountError = nil } }
+                )
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(deleteAccountError ?? "")
             }
             .task {
                 app.refreshBiometricAvailability()
@@ -179,10 +233,9 @@ struct SettingsView: View {
             // finds they have not should be able to read why here rather than
             // conclude the feature is broken.
             Text(
-                "Levels tracks so one does not come on at twice the volume of the last. "
-                + "myTunes can only turn loud tracks down, not quiet ones up, so nothing "
-                + "plays louder than the target and the jumps go away. Tracks the server "
-                + "has not analysed yet play at their own level."
+                "Evens out the jumps between tracks by turning loud ones down; quiet ones "
+                + "are never turned up. Tracks the server has not measured yet play at "
+                + "their own level."
             )
         }
     }
@@ -299,6 +352,17 @@ struct SettingsView: View {
             + "entitlement that a locally built \(Platform.deviceName) app does not have, "
             + "so this is a lock on the app rather than on the Keychain. Your password is "
             + "never stored."
+    }
+
+    private func deleteAccount() async {
+        deletingAccount = true
+        defer { deletingAccount = false }
+        do {
+            try await app.deleteAccount()
+            dismiss()
+        } catch {
+            deleteAccountError = error.localizedDescription
+        }
     }
 
     private var appVersion: String {

@@ -179,8 +179,8 @@ xcodebuild -scheme myTunes-Mac -destination 'platform=macOS' build
 | | |
 |---|---|
 | Deployment target | macOS 26.0 |
-| Bundle ID | `dev.notdone.mytunes.mac` (**not** the iOS one) |
-| Signing | Automatic, same team, no entitlements and so no provisioning profile |
+| Bundle ID | `dev.notdone.mytunes` — the same as the iPhone app, so the App Store sells them as one (universal purchase) |
+| Signing | Automatic, same team. App Sandbox with outgoing network access only, and the hardened runtime; neither needs a provisioning profile to build |
 
 ### What the Mac target does not compile
 

@@ -39,6 +39,7 @@ actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
     private var demoShares: [Int: [AccountShare]] = [:]
     private var nextAccountID = 4
     private var catalogue: [SearchResult] = []
+    private var covers: [String: DemoArtworkFactory.Cover] = [:]
     private var nextRequestID = 100
     private var nextPlaylistID = 10
 
@@ -56,6 +57,7 @@ actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
         playlistTrackIDs = seed.playlistTrackIDs
         requestsByID = seed.requests
         catalogue = seed.catalogue
+        covers = seed.covers
         if autoSignIn {
             signedIn = true
             user = Self.demoUser
@@ -73,9 +75,11 @@ actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
         var playlistTrackIDs: [Int: [Int]] = [:]
         var requests: [Int: MusicRequest] = [:]
         var catalogue: [SearchResult] = []
+        /// Generated cover art, by the art path the library hands out.
+        var covers: [String: DemoArtworkFactory.Cover] = [:]
     }
 
-    private static let demoUser = User(id: 1, username: "austin", displayName: "Austin", isAdmin: true)
+    private static let demoUser = User(id: 1, username: "demo", displayName: "Demo", isAdmin: true)
 
     // MARK: - Auth
 
@@ -97,6 +101,10 @@ actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
     func logout() async {
         signedIn = false
         user = nil
+    }
+
+    func deleteAccount() async throws {
+        throw APIError.unsupportedInMockMode("Deleting your account")
     }
 
     func currentUser() async -> User? { signedIn ? user : nil }
@@ -214,7 +222,7 @@ actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
             title: source?.title ?? "Unknown release",
             year: source?.year,
             status: .pending,
-            statusDetail: "Queued for the provider",
+            statusDetail: "Queued",
             createdAt: .now,
             updatedAt: .now
         )
@@ -666,10 +674,17 @@ actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
         try await DemoAudioFactory.shared.url(for: track)
     }
 
-    /// Demo mode ships no artwork bytes, so callers fall back to the generated
-    /// placeholder, which is also what the real app shows on a 404.
-    func artworkURL(albumID: Int, size: ArtSize) async -> URL? { nil }
-    func artworkURL(path: String?, size: ArtSize) async -> URL? { nil }
+    /// Covers drawn on the device by DemoArtworkFactory; there are no artwork
+    /// bytes to ship for an invented library. Anything without a cover falls
+    /// back to the placeholder, as the real app does on a 404.
+    func artworkURL(albumID: Int, size: ArtSize) async -> URL? {
+        await artworkURL(path: "/api/v1/albums/\(albumID)/art", size: size)
+    }
+
+    func artworkURL(path: String?, size: ArtSize) async -> URL? {
+        guard let path, let cover = covers[path] else { return nil }
+        return await DemoArtworkFactory.shared.url(for: cover)
+    }
     func invalidateStreamToken() async {}
 
     // MARK: - Sample data
@@ -684,56 +699,56 @@ actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
             let tracks: [(String, Int)]
         }
 
+        // Every artist, album and song here is invented. Demo mode is what App
+        // Review and first-time visitors see, and it must not show anyone
+        // else's work; DemoArtworkFactory draws the covers.
         let seeds: [Seed] = [
-            Seed(artist: "Khruangbin", album: "Mordechai", year: 2020, tracks: [
-                ("First Class", 232), ("Time (You and I)", 345), ("Connaissais de Face", 258),
-                ("Father Bird, Mother Bird", 269), ("If There Is No Question", 201),
-                ("Pelota", 194), ("One to Remember", 223), ("Dearest Alfred", 248),
+            Seed(artist: "Juniper Atlas", album: "Low Tide Radio", year: 2024, tracks: [
+                ("Low Tide Radio", 232), ("Salt in the Speakers", 245), ("Harbour Lights", 258),
+                ("Driftwood Choir", 269), ("Seventeen Gulls", 201), ("Undertow", 194),
+                ("Long Wave", 223), ("Last Ferry Home", 248),
             ]),
-            Seed(artist: "Khruangbin", album: "Con Todo El Mundo", year: 2018, tracks: [
-                ("Cómo Me Quieres", 228), ("Lady and Man", 215), ("August 10", 203),
-                ("Maria También", 220), ("Rules", 241), ("Evan Finds the Third Room", 266),
-                ("Shades of Man", 189), ("Friday Morning", 254),
+            Seed(artist: "Juniper Atlas", album: "Postcards From the Coast", year: 2021, tracks: [
+                ("Weather Report", 228), ("Paper Boats", 215), ("August Light", 203),
+                ("Lighthouse Keeper", 220), ("Sandcastles", 241), ("Coastline Static", 266),
+                ("Tidepools", 189), ("Wish You Were", 254),
             ]),
-            Seed(artist: "Bonobo", album: "Fragments", year: 2022, tracks: [
-                ("Polyghost", 148), ("Shadows", 282), ("Rosewood", 251),
-                ("Otomo", 259), ("Linked", 324), ("Elysian", 236),
-                ("Age of Phase", 272), ("From You", 245), ("Counterpart", 288),
+            Seed(artist: "The Velvet Cartographers", album: "Maps of Small Hours", year: 2023, tracks: [
+                ("3 A.M. Meridian", 148), ("Contour Lines", 282), ("Neon Atlas", 251),
+                ("Compass Rose", 259), ("Elevation", 324), ("Uncharted", 236),
+                ("Night Survey", 272), ("Legend", 245), ("True North", 288),
             ]),
-            Seed(artist: "Bonobo", album: "Migration", year: 2017, tracks: [
-                ("Migration", 316), ("Break Apart", 258), ("Outlier", 420),
-                ("Grains", 230), ("Second Sun", 212), ("Surface", 284),
-                ("Bambro Koyo Ganda", 273), ("Kerala", 232),
+            Seed(artist: "Mira Solenne", album: "Glasshouse", year: 2022, tracks: [
+                ("Glasshouse", 316), ("Orchid", 258), ("Condensation", 290),
+                ("Fern Light", 230), ("Second Bloom", 212), ("Greenhouse Effect", 284),
+                ("Petals on the Floor", 273), ("Heat Haze", 232),
             ]),
-            Seed(artist: "Little Simz", album: "Sometimes I Might Be Introvert", year: 2021, tracks: [
-                ("Introvert", 283), ("Woman", 219), ("Two Worlds Apart", 192),
-                ("I Love You, I Hate You", 254), ("Little Q, Pt. 2", 266),
-                ("Speed", 141), ("Standing Ovation", 213), ("Point and Kill", 207),
-                ("Rollin Stone", 198), ("Miss Understood", 244),
+            Seed(artist: "Northbound Static", album: "Signal Fires", year: 2020, tracks: [
+                ("Signal Fires", 283), ("Radio Silence", 219), ("Two Towns Apart", 192),
+                ("Copper Wire", 254), ("Interference", 266), ("Morse", 141),
+                ("Standing Wave", 213), ("Frequency", 207), ("Overpass", 198), ("Static Bloom", 244),
             ]),
-            Seed(artist: "Floating Points", album: "Promises", year: 2021, tracks: [
-                ("Movement 1", 332), ("Movement 2", 289), ("Movement 3", 241),
-                ("Movement 4", 377), ("Movement 5", 208), ("Movement 6", 445),
+            Seed(artist: "Ostara Quartet", album: "Movements for a Quiet City", year: 2025, tracks: [
+                ("I. Dawn Over Rooftops", 332), ("II. Tram Lines", 289), ("III. Market Square", 241),
+                ("IV. Rain on Slate", 377), ("V. Lamplighter", 208), ("VI. The City Sleeps", 445),
             ]),
-            Seed(artist: "Big Thief", album: "Dragon New Warm Mountain I Believe in You", year: 2022, tracks: [
-                ("Change", 227), ("Time Escaping", 205), ("Spud Infinity", 239),
-                ("Certainty", 216), ("Little Things", 265), ("Sparrow", 282),
-                ("Flower of Blood", 254), ("Simulation Swarm", 269),
+            Seed(artist: "Lumen & Vale", album: "Afterglow Theory", year: 2022, tracks: [
+                ("Afterglow Theory", 227), ("Golden Hour", 205), ("Parallax", 239),
+                ("Slow Burn", 216), ("Little Suns", 265), ("Prism", 282),
+                ("Halo Effect", 254), ("Fade to Amber", 269),
             ]),
-            Seed(artist: "Kamasi Washington", album: "Heaven and Earth", year: 2018, tracks: [
-                ("Fists of Fury", 579), ("Can You Hear Him", 412), ("Hub-Tones", 437),
-                ("Connections", 361), ("Tiffakonkae", 409), ("Testify", 344),
-                ("One of One", 468),
+            Seed(artist: "Kofi Arden", album: "Night Bus Psalms", year: 2024, tracks: [
+                ("Night Bus Psalms", 279), ("Route 38", 312), ("Last Stop", 337),
+                ("Sodium Lamps", 261), ("Window Seat", 309), ("Conductor", 244),
+                ("Morning Shift", 268),
             ]),
-            Seed(artist: "Sault", album: "Untitled (Rise)", year: 2020, tracks: [
-                ("Strong", 188), ("Fearless", 213), ("Rise", 240),
-                ("I Just Want to Dance", 229), ("Street Fighter", 196),
-                ("The Beginning & the End", 254), ("Son Shine", 177),
+            Seed(artist: "Desert Orchid", album: "Mirage Season", year: 2019, tracks: [
+                ("Mirage Season", 188), ("Dust Devil", 213), ("Oasis", 240),
+                ("Sun Dogs", 229), ("Caravan", 196), ("Salt Flats", 254), ("Cactus Bloom", 177),
             ]),
-            Seed(artist: "Hiatus Kaiyote", album: "Mood Valiant", year: 2021, tracks: [
-                ("Flight of the Rose Vine", 93), ("Sip Into Something Soft", 227),
-                ("Red Room", 245), ("Chivalry Is Not Dead", 216),
-                ("And We Go Gentle", 203), ("Get Sun", 263), ("Stone or Lavender", 231),
+            Seed(artist: "Hollow Pines", album: "Ember Hymnal", year: 2021, tracks: [
+                ("Ember Hymnal", 93), ("Woodsmoke", 227), ("Kindling", 245),
+                ("Firewatch", 216), ("Pine Needles", 203), ("Hearth", 263), ("Ashes, Gently", 231),
             ]),
         ]
 
@@ -757,6 +772,8 @@ actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
                     id: aID, name: seed.artist, albumCount: 0, trackCount: 0,
                     artURL: "/api/v1/artists/\(aID)/art"
                 )
+                library.covers["/api/v1/artists/\(aID)/art"] =
+                    DemoArtworkFactory.Cover(key: "artist-\(aID)", title: seed.artist, subtitle: "")
             }
 
             albumID += 1
@@ -767,6 +784,8 @@ actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
                 artURL: "/api/v1/albums/\(albumID)/art",
                 addedAt: now.addingTimeInterval(TimeInterval(-86_400 * (index + 1)))
             )
+            library.covers["/api/v1/albums/\(albumID)/art"] =
+                DemoArtworkFactory.Cover(key: "album-\(albumID)", title: seed.album, subtitle: seed.artist)
             albumCounts[aID, default: 0] += 1
             trackCounts[aID, default: 0] += seed.tracks.count
 
@@ -805,91 +824,87 @@ actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
             library.playlists[id]?.durationS = ids.compactMap { library.tracks[$0]?.durationS }.reduce(0, +)
         }
 
-        // Provider library.catalogue for search. Deliberately overlaps the library so
-        // `in_library` suppression is visible.
+        // The catalogue search shows. Deliberately overlaps the library so
+        // `in_library` is visible.
+        func result(_ id: String, _ type: String, _ title: String, _ artist: String, _ year: Int? = nil) -> SearchResult {
+            SearchResult(ref: "provider:demo:\(type):\(id)", type: type, title: title,
+                         artist: artist, year: year, artURL: "/demo/catalogue/\(id)/art")
+        }
         library.catalogue = [
-            SearchResult(ref: "provider:demo:album:3f9c21", type: "album", title: "In Rainbows",
-                         artist: "Radiohead", year: 2007, mbid: "4b9b1f22"),
-            SearchResult(ref: "provider:demo:album:7a1e88", type: "album", title: "Kid A",
-                         artist: "Radiohead", year: 2000, mbid: "b1392450"),
-            SearchResult(ref: "provider:demo:album:c0ff33", type: "album", title: "OK Computer",
-                         artist: "Radiohead", year: 1997),
-            SearchResult(ref: "provider:demo:artist:88d2aa", type: "artist", title: "Radiohead",
-                         artist: "Radiohead"),
-            SearchResult(ref: "provider:demo:album:9b4421", type: "album", title: "Mordechai",
-                         artist: "Khruangbin", year: 2020),
-            SearchResult(ref: "provider:demo:album:5512ef", type: "album", title: "A L L A",
-                         artist: "Khruangbin", year: 2024),
-            SearchResult(ref: "provider:demo:artist:2277bc", type: "artist", title: "Khruangbin",
-                         artist: "Khruangbin"),
-            SearchResult(ref: "provider:demo:album:aa71c3", type: "album", title: "Fragments",
-                         artist: "Bonobo", year: 2022),
-            SearchResult(ref: "provider:demo:album:0d19fe", type: "album", title: "Black Sands",
-                         artist: "Bonobo", year: 2010),
-            SearchResult(ref: "provider:demo:album:61ab07", type: "album", title: "Lotus",
-                         artist: "Little Simz", year: 2025),
-            SearchResult(ref: "provider:demo:album:9ce440", type: "album", title: "No Thank You",
-                         artist: "Little Simz", year: 2022),
-            SearchResult(ref: "provider:demo:album:14cc90", type: "album", title: "Cavalcade",
-                         artist: "Black Country, New Road", year: 2021),
-            SearchResult(ref: "provider:demo:album:7f00aa", type: "album", title: "Ants From Up There",
-                         artist: "Black Country, New Road", year: 2022),
-            SearchResult(ref: "provider:demo:album:33ba91", type: "album", title: "The Epic",
-                         artist: "Kamasi Washington", year: 2015),
-            SearchResult(ref: "provider:demo:album:5de122", type: "album", title: "Choose Your Weapon",
-                         artist: "Hiatus Kaiyote", year: 2015),
-            SearchResult(ref: "provider:demo:album:a9e301", type: "album", title: "Promises",
-                         artist: "Floating Points", year: 2021),
-            SearchResult(ref: "provider:demo:album:b7cd12", type: "album", title: "Crush",
-                         artist: "Floating Points", year: 2019),
-            SearchResult(ref: "provider:demo:album:ee4471", type: "album", title: "Untitled (Black Is)",
-                         artist: "Sault", year: 2020),
-            SearchResult(ref: "provider:demo:album:120bcd", type: "album", title: "Air",
-                         artist: "Sault", year: 2022),
-            SearchResult(ref: "provider:demo:album:7781fa", type: "album", title: "U.F.O.F.",
-                         artist: "Big Thief", year: 2019),
+            result("3f9c21", "album", "Low Tide Radio", "Juniper Atlas", 2024),
+            result("7a1e88", "album", "Harbour Sessions", "Juniper Atlas", 2025),
+            result("88d2aa", "artist", "Juniper Atlas", "Juniper Atlas"),
+            result("c0ff33", "album", "Paper Lanterns", "Wren & the Lowlands", 2023),
+            result("9b4421", "album", "Wild Acre", "Wren & the Lowlands", 2020),
+            result("2277bc", "artist", "Wren & the Lowlands", "Wren & the Lowlands"),
+            result("5512ef", "album", "Satellite Hearts", "Northbound Static", 2023),
+            result("aa71c3", "album", "Signal Fires", "Northbound Static", 2020),
+            result("0d19fe", "album", "Brass & Neon", "The Midnight Arcade", 2018),
+            result("61ab07", "album", "Coin-Op Romance", "The Midnight Arcade", 2022),
+            result("9ce440", "album", "Lantern Festival", "Mira Solenne", 2025),
+            result("14cc90", "album", "Cavern Songs", "Echo Fathom", 2021),
+            result("7f00aa", "album", "Deep Water Hymns", "Echo Fathom", 2023),
+            result("33ba91", "album", "Orbit Season", "Kofi Arden", 2021),
+            result("5de122", "album", "Velvet Weather", "Lumen & Vale", 2019),
+            result("a9e301", "album", "Movements for a Quiet City", "Ostara Quartet", 2025),
+            result("b7cd12", "album", "String Theory", "Ostara Quartet", 2022),
+            result("ee4471", "album", "Tumbleweed Waltz", "Desert Orchid", 2023),
+            result("120bcd", "album", "Copper Canyon", "Desert Orchid", 2025),
+            result("7781fa", "album", "Snowline", "Hollow Pines", 2024),
         ]
+        for item in library.catalogue {
+            // Something already in the library wears the cover it has there.
+            let owned = library.albums.values.first { $0.title == item.title && $0.artist == item.artist }
+            library.covers["/demo/catalogue/\(item.ref.split(separator: ":").last ?? "")/art"] =
+                DemoArtworkFactory.Cover(
+                    key: owned.map { "album-\($0.id)" } ?? "catalogue-\(item.ref)",
+                    title: item.title, subtitle: item.artist ?? ""
+                )
+        }
 
         // A spread of request states, including one status this build has never
         // heard of — it must render as "Queued", not crash or error.
         library.requests[41] = MusicRequest(
-            id: 41, ref: "provider:demo:album:7a1e88", artist: "Radiohead", title: "Kid A",
-            year: 2000, artURL: "/api/v1/requests/41/art", status: .downloading, progress: 0.62,
+            id: 41, ref: "provider:demo:album:c0ff33", artist: "Wren & the Lowlands", title: "Paper Lanterns",
+            year: 2023, artURL: "/demo/catalogue/c0ff33/art", status: .downloading, progress: 0.62,
             statusDetail: "6 of 10 tracks",
             createdAt: now.addingTimeInterval(-420), updatedAt: now.addingTimeInterval(-12)
         )
         library.requests[40] = MusicRequest(
-            id: 40, ref: "provider:demo:album:c0ff33", artist: "Radiohead", title: "OK Computer",
-            year: 1997, status: .searching, statusDetail: "Looking for a 24-bit release",
+            id: 40, ref: "provider:demo:album:5512ef", artist: "Northbound Static", title: "Satellite Hearts",
+            year: 2023, artURL: "/demo/catalogue/5512ef/art", status: .searching,
+            statusDetail: "Looking for the album",
             createdAt: now.addingTimeInterval(-900), updatedAt: now.addingTimeInterval(-60)
         )
         library.requests[39] = MusicRequest(
-            id: 39, ref: "provider:demo:album:14cc90", artist: "Black Country, New Road",
-            title: "Cavalcade", year: 2021, status: .importing,
-            statusDetail: "Tagging and moving into the library",
+            id: 39, ref: "provider:demo:album:14cc90", artist: "Echo Fathom",
+            title: "Cavern Songs", year: 2021, artURL: "/demo/catalogue/14cc90/art", status: .importing,
+            statusDetail: "Adding to the library",
             createdAt: now.addingTimeInterval(-1_800), updatedAt: now.addingTimeInterval(-30)
         )
         library.requests[38] = MusicRequest(
-            id: 38, ref: "provider:demo:album:a9e301", artist: "Floating Points", title: "Promises",
-            year: 2021, status: .available, albumID: 6,
+            id: 38, ref: "provider:demo:album:a9e301", artist: "Ostara Quartet",
+            title: "Movements for a Quiet City", year: 2025, artURL: "/api/v1/albums/6/art",
+            status: .available, albumID: 6,
             createdAt: now.addingTimeInterval(-86_400), updatedAt: now.addingTimeInterval(-82_000)
         )
         library.requests[37] = MusicRequest(
-            id: 37, ref: "provider:demo:album:0d19fe", artist: "Bonobo", title: "Black Sands",
-            year: 2010, status: .failed,
-            error: "No release matched the requested quality profile after 6 attempts.",
+            id: 37, ref: "provider:demo:album:0d19fe", artist: "The Midnight Arcade", title: "Brass & Neon",
+            year: 2018, artURL: "/demo/catalogue/0d19fe/art", status: .failed,
+            error: "Nothing matching this album could be found.",
             createdAt: now.addingTimeInterval(-172_800), updatedAt: now.addingTimeInterval(-160_000)
         )
         library.requests[36] = MusicRequest(
-            id: 36, ref: "provider:demo-offline:album:5e1104", artist: "Sault", title: "Air", year: 2022,
+            id: 36, ref: "provider:demo-offline:album:9ce440", artist: "Mira Solenne", title: "Lantern Festival",
+            year: 2025, artURL: "/demo/catalogue/9ce440/art",
             // Decoded from an unrecognised wire value; see RequestStatus.init.
             status: RequestStatus(rawValue: "negotiating") ?? .pending,
-            statusDetail: "Waiting on a peer",
+            statusDetail: "Waiting its turn",
             createdAt: now.addingTimeInterval(-240), updatedAt: now.addingTimeInterval(-20)
         )
         library.requests[35] = MusicRequest(
-            id: 35, ref: "provider:demo:album:7781fa", artist: "Big Thief", title: "U.F.O.F.",
-            year: 2019, status: .cancelled, statusDetail: "Cancelled by you",
+            id: 35, ref: "provider:demo:album:7781fa", artist: "Hollow Pines", title: "Snowline",
+            year: 2024, artURL: "/demo/catalogue/7781fa/art", status: .cancelled, statusDetail: "Cancelled by you",
             createdAt: now.addingTimeInterval(-259_200), updatedAt: now.addingTimeInterval(-250_000)
         )
 

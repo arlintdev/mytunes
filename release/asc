@@ -8,8 +8,6 @@
 #   ./asc GET  /v1/apps
 #   ./asc GET  "/v1/builds?limit=5&sort=-uploadedDate"
 #   ./asc POST /v1/bundleIds '{"data":{...}}'
-#
-# Adapted from ~/.config/digin-apple/asc, which already worked for Digin.
 set -euo pipefail
 
 # Account identifiers live in release/.asc.env, which is gitignored. They are

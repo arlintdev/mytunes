@@ -241,6 +241,9 @@ func (s *Server) Handler() http.Handler {
 	}
 	// Connected agents, for Settings in the apps. Always registered: an empty
 	// list is the right answer on a server where MCP is off.
+	// Deleting your own account, which the App Store requires of any app that
+	// can create one (and the Family screen can).
+	api("DELETE", "/me", s.handleDeleteMe)
 	api("GET", "/me/agents", s.handleListAgents)
 	api("DELETE", "/me/agents/{id}", s.handleRevokeAgent)
 

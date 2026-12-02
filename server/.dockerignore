@@ -24,3 +24,5 @@ README.md
 .git
 .gitignore
 .DS_Store
+
+compose.example.yaml

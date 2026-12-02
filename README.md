@@ -1,0 +1,137 @@
+# myTunes
+
+**Your music, on your server, in native apps.**
+
+myTunes is a self-hosted music server with native iPhone and Mac apps. Point it
+at a folder of music and it becomes a library you can stream anywhere: albums,
+artists, playlists, favourites — and requests for the music you don't have yet,
+which the server fetches through whichever sources its admin has set up.
+
+It runs as a small Docker container on anything from a Raspberry Pi to a NAS,
+keeps everything in one SQLite file, and never phones home.
+
+---
+
+## Features
+
+- **Your whole library** — browse by album and artist, search, and play with a
+  queue, lock-screen controls, AirPlay, and offline favourites on
+  the iPhone.
+- **Playlists and favourites** that follow you between devices.
+- **Requests** — search for music that isn't in the library and request it. The
+  server hands requests to pluggable acquisition providers configured by the
+  admin, and the app shows each one until it lands. Find better copies of a
+  track you already have and replace it in place.
+- **Handoff between devices** — see what's playing on your other device right in
+  the play bar and move playback here (or there) at the exact same spot.
+- **Volume equalisation** — tracks are measured once on the server and played at
+  a consistent loudness, never boosted past clipping.
+- **Family accounts** — the admin creates accounts for the household. Kid
+  accounts see only the albums, tracks and playlists shared with them.
+- **Sign in your way** — username and password by default, plus any OpenID
+  Connect providers the admin adds (Google, Pocket ID, Authentik, …).
+- **An MCP endpoint for AI agents** — connect Claude or any MCP client to
+  `https://<your server>/mcp`, sign in, and ask it to organise playlists, tidy
+  the library or request an album.
+- **Live updates** — lists refresh by themselves when something changes on
+  another device.
+
+## Screenshots
+
+Screenshots live in [`docs/screenshots/`](docs/screenshots/).
+
+<!-- Images are added to docs/screenshots/ and linked here. -->
+
+## Get the apps
+
+| | |
+|---|---|
+| iPhone | App Store — coming soon |
+| Mac | App Store — coming soon, or a notarized `.dmg` from [GitHub Releases](https://github.com/arlintdev/mytunes/releases) |
+
+Both need iOS 26 / macOS 26 or later, and a myTunes server to sign in to. The
+apps have a demo mode, so you can look around before you have one.
+
+## Run the server
+
+You need Docker with Compose, and a folder of music.
+
+```sh
+git clone https://github.com/arlintdev/mytunes.git
+cd mytunes/server
+cp .env.example .env
+```
+
+Edit `.env`:
+
+- `MYTUNES_JWT_SECRET` — generate one with `openssl rand -hex 32`
+- `MUSIC_PATH` — the folder your music lives in
+- `MYTUNES_ADMIN_PASSWORD` — the first admin's password (user `admin`)
+
+Then start it:
+
+```sh
+docker compose -f compose.example.yaml up -d
+```
+
+Open the app, enter `http://<your server's address>:8080`, and sign in as
+`admin`. The server scans your music folder on start.
+
+That's the minimum. [**docs/SELF_HOSTING.md**](docs/SELF_HOSTING.md) covers the
+rest: HTTPS and a reverse proxy (needed to use the apps away from home),
+sign-in providers, request providers, volume equalisation, the MCP endpoint,
+backups and upgrades.
+
+### Images
+
+| Image | |
+|---|---|
+| `ghcr.io/arlintdev/mytunes` | The server: a static Go binary on a `scratch` image, non-root, read-only. |
+| `ghcr.io/arlintdev/mytunes-ytdl` | Optional companion services (an acquisition provider and the loudness analyser). See [server/README.md](server/README.md). |
+
+Both are published for `linux/amd64` and `linux/arm64`. `latest` is the newest
+release, `X.Y.Z` pins one, and `edge` follows `main`.
+
+## Building from source
+
+**Server** — Go 1.27, no cgo:
+
+```sh
+cd server
+go test ./...
+go build ./cmd/mytunes
+```
+
+**Apps** — Xcode 27 or later. Open `ios/myTunes.xcodeproj` and run the
+`myTunes` (iPhone) or `myTunes-Mac` scheme. Change the development team and
+bundle identifier to your own to sign for a device. See
+[ios/README.md](ios/README.md).
+
+## Project layout
+
+```
+server/        the myTunes server (Go), its Dockerfiles and compose files
+ios/           the iPhone and Mac apps (SwiftUI), sharing one core
+docs/
+  API.md         the HTTP API — the contract between server and apps
+  PLUGINS.md     how acquisition providers plug in
+  SELF_HOSTING.md
+release/       scripts for App Store and TestFlight builds
+```
+
+## Contributing and security
+
+Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+Please report security problems privately, as described in
+[SECURITY.md](SECURITY.md). The apps' privacy policy is
+[PRIVACY.md](PRIVACY.md).
+
+## License
+
+Copyright (C) 2026 Austin Arlint
+
+myTunes is free software: you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation, version 3. It is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](LICENSE) for the full text.

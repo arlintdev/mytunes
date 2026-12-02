@@ -12,6 +12,7 @@
 		CC4A6EE9F8A1BAE8824596F0 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C45DC1D21A7956E6FADCBB50 /* AppModel.swift */; };
 		AA92A8172ED21548D3524BE2 /* AppSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B651C61FD4669653806D01B /* AppSection.swift */; };
 		07045A4DC8DC9AF71683713B /* BiometricLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8C71D8DE5368B85B9BC4DF8 /* BiometricLock.swift */; };
+		777E986E98E759D7744C5833 /* DemoArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62F4B3778F472FADC0FA455F /* DemoArtwork.swift */; };
 		7DB43B1192E5DE776B61829F /* DemoAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = F915D350B38FF6D1F8D8475A /* DemoAudio.swift */; };
 		1AB3DFA92A1C72AFA080AFD1 /* Handoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5D5C21B94D0E863363C4F80 /* Handoff.swift */; };
 		3FCB49C91C57B1B609E9F090 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0D289EA9F40AE7EBA054BDA /* KeychainStore.swift */; };
@@ -57,6 +58,7 @@
 		70CDA6E9220758EE0BF83613 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD9FE8AB8F757D8DD1E91335 /* Theme.swift */; };
 		A105160A4E48BDBF675F75D2 /* myTunesApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AF011695BB5FFDC35C42523 /* myTunesApp.swift */; };
 		9D5A0C7D1811022E459A3572 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 1EF1F83A1F04C58E7EA7E397 /* Assets.xcassets */; };
+		F465CF24098E236C59395228 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = FB45BD169B032FDD131113C6 /* PrivacyInfo.xcprivacy */; };
 		1CE72D8D9EE287D307FDCC9C /* AppSectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A2A7DC90A180D0157AFB03C /* AppSectionTests.swift */; };
 		3CF480BD8265827D005C9410 /* ArtworkFactoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD6D4481BE17495A68C8D4BA /* ArtworkFactoryTests.swift */; };
 		A6BF17EA2430FE62504C9A86 /* DeleteTrackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12B880D187F61E6E9C09D8F9 /* DeleteTrackTests.swift */; };
@@ -74,6 +76,7 @@
 		D0A5BBB0CA25F1764B104F92 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C45DC1D21A7956E6FADCBB50 /* AppModel.swift */; };
 		E429163DC6BF01D7D7BE24BD /* AppSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B651C61FD4669653806D01B /* AppSection.swift */; };
 		1892D145EF23D1AD092A3DA5 /* BiometricLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8C71D8DE5368B85B9BC4DF8 /* BiometricLock.swift */; };
+		EECA9C4F176EA230CCDFAE65 /* DemoArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62F4B3778F472FADC0FA455F /* DemoArtwork.swift */; };
 		E1722D350F1AE002A1164252 /* DemoAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = F915D350B38FF6D1F8D8475A /* DemoAudio.swift */; };
 		A901EC9F35ED79206D3A4651 /* Handoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5D5C21B94D0E863363C4F80 /* Handoff.swift */; };
 		C08B3294B268F92DADB7FF60 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0D289EA9F40AE7EBA054BDA /* KeychainStore.swift */; };
@@ -121,6 +124,7 @@
 		9430B6E9C72F5214CA5509EC /* MacWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49831D680FA0CE9253FE630F /* MacWindow.swift */; };
 		78175261C171E5E1CCA94A17 /* myTunesMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72ABCBC0455DE8DDD9A7D044 /* myTunesMacApp.swift */; };
 		2CC221D459724BD704C18711 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 10F6A74E9B2F93EC555B900D /* Assets.xcassets */; };
+		30A63A3653080BCA3F9BA2E8 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 8E474EAF83FBA833C17E5AC2 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -132,6 +136,7 @@
 		C45DC1D21A7956E6FADCBB50 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppModel.swift"; sourceTree = "<group>"; };
 		3B651C61FD4669653806D01B /* AppSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppSection.swift"; sourceTree = "<group>"; };
 		D8C71D8DE5368B85B9BC4DF8 /* BiometricLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BiometricLock.swift"; sourceTree = "<group>"; };
+		62F4B3778F472FADC0FA455F /* DemoArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DemoArtwork.swift"; sourceTree = "<group>"; };
 		F915D350B38FF6D1F8D8475A /* DemoAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DemoAudio.swift"; sourceTree = "<group>"; };
 		F5D5C21B94D0E863363C4F80 /* Handoff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Handoff.swift"; sourceTree = "<group>"; };
 		C0D289EA9F40AE7EBA054BDA /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeychainStore.swift"; sourceTree = "<group>"; };
@@ -177,6 +182,7 @@
 		DD9FE8AB8F757D8DD1E91335 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Theme.swift"; sourceTree = "<group>"; };
 		0AF011695BB5FFDC35C42523 /* myTunesApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "myTunesApp.swift"; sourceTree = "<group>"; };
 		1EF1F83A1F04C58E7EA7E397 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Assets.xcassets"; sourceTree = "<group>"; };
+		FB45BD169B032FDD131113C6 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text; path = "PrivacyInfo.xcprivacy"; sourceTree = "<group>"; };
 		EE25CEC503932A7E4387F432 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info.plist"; sourceTree = "<group>"; };
 		5A2A7DC90A180D0157AFB03C /* AppSectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppSectionTests.swift"; sourceTree = "<group>"; };
 		CD6D4481BE17495A68C8D4BA /* ArtworkFactoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ArtworkFactoryTests.swift"; sourceTree = "<group>"; };
@@ -198,6 +204,7 @@
 		49831D680FA0CE9253FE630F /* MacWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MacWindow.swift"; sourceTree = "<group>"; };
 		72ABCBC0455DE8DDD9A7D044 /* myTunesMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "myTunesMacApp.swift"; sourceTree = "<group>"; };
 		10F6A74E9B2F93EC555B900D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Assets.xcassets"; sourceTree = "<group>"; };
+		8E474EAF83FBA833C17E5AC2 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text; path = "PrivacyInfo.xcprivacy"; sourceTree = "<group>"; };
 		3A102E8BAA8CD6C99AE628B4 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info.plist"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -268,6 +275,7 @@
 				C45DC1D21A7956E6FADCBB50 /* AppModel.swift */,
 				3B651C61FD4669653806D01B /* AppSection.swift */,
 				D8C71D8DE5368B85B9BC4DF8 /* BiometricLock.swift */,
+				62F4B3778F472FADC0FA455F /* DemoArtwork.swift */,
 				F915D350B38FF6D1F8D8475A /* DemoAudio.swift */,
 				F5D5C21B94D0E863363C4F80 /* Handoff.swift */,
 				C0D289EA9F40AE7EBA054BDA /* KeychainStore.swift */,
@@ -340,6 +348,7 @@
 			isa = PBXGroup;
 			children = (
 				EE25CEC503932A7E4387F432 /* Info.plist */,
+				FB45BD169B032FDD131113C6 /* PrivacyInfo.xcprivacy */,
 			);
 			path = "Support";
 			sourceTree = "<group>";
@@ -383,6 +392,7 @@
 			isa = PBXGroup;
 			children = (
 				3A102E8BAA8CD6C99AE628B4 /* Info.plist */,
+				8E474EAF83FBA833C17E5AC2 /* PrivacyInfo.xcprivacy */,
 			);
 			path = "Support";
 			sourceTree = "<group>";
@@ -505,6 +515,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				9D5A0C7D1811022E459A3572 /* Assets.xcassets in Resources */,
+				F465CF24098E236C59395228 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -513,6 +524,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				2CC221D459724BD704C18711 /* Assets.xcassets in Resources */,
+				30A63A3653080BCA3F9BA2E8 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -535,6 +547,7 @@
 				CC4A6EE9F8A1BAE8824596F0 /* AppModel.swift in Sources */,
 				AA92A8172ED21548D3524BE2 /* AppSection.swift in Sources */,
 				07045A4DC8DC9AF71683713B /* BiometricLock.swift in Sources */,
+				777E986E98E759D7744C5833 /* DemoArtwork.swift in Sources */,
 				7DB43B1192E5DE776B61829F /* DemoAudio.swift in Sources */,
 				1AB3DFA92A1C72AFA080AFD1 /* Handoff.swift in Sources */,
 				3FCB49C91C57B1B609E9F090 /* KeychainStore.swift in Sources */,
@@ -591,6 +604,7 @@
 				D0A5BBB0CA25F1764B104F92 /* AppModel.swift in Sources */,
 				E429163DC6BF01D7D7BE24BD /* AppSection.swift in Sources */,
 				1892D145EF23D1AD092A3DA5 /* BiometricLock.swift in Sources */,
+				EECA9C4F176EA230CCDFAE65 /* DemoArtwork.swift in Sources */,
 				E1722D350F1AE002A1164252 /* DemoAudio.swift in Sources */,
 				A901EC9F35ED79206D3A4651 /* Handoff.swift in Sources */,
 				C08B3294B268F92DADB7FF60 /* KeychainStore.swift in Sources */,
@@ -796,7 +810,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 6.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1";
 			};
 			name = Debug;
 		};
@@ -818,7 +832,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 6.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1";
 			};
 			name = Release;
 		};
@@ -827,18 +841,20 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "macOS/Support/myTunes.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "";
 				DEVELOPMENT_TEAM = 2S4A4V6TJD;
+				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "macOS/Support/Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../Frameworks");
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.notdone.mytunes.mac;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.notdone.mytunes;
 				PRODUCT_NAME = "myTunes";
 				SDKROOT = macosx;
 				SUPPORTED_PLATFORMS = "macosx";
@@ -853,18 +869,20 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "macOS/Support/myTunes.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "";
 				DEVELOPMENT_TEAM = 2S4A4V6TJD;
+				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "macOS/Support/Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../Frameworks");
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.notdone.mytunes.mac;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.notdone.mytunes;
 				PRODUCT_NAME = "myTunes";
 				SDKROOT = macosx;
 				SUPPORTED_PLATFORMS = "macosx";
@@ -889,7 +907,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 6.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/myTunes.app/myTunes";
 			};
 			name = Debug;
@@ -909,7 +927,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 6.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = "1";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/myTunes.app/myTunes";
 			};
 			name = Release;

@@ -6,6 +6,7 @@
 //
 
 import AVKit
+import MediaPlayer
 import SwiftUI
 
 struct NowPlayingView: View {
@@ -31,6 +32,9 @@ struct NowPlayingView: View {
                         .padding(.top, 18)
                     transport
                         .padding(.top, 14)
+                    volume
+                        .padding(.horizontal, 32)
+                        .padding(.top, 18)
                     secondaryControls
                         .padding(.top, 20)
                         .padding(.horizontal, 36)
@@ -61,6 +65,21 @@ struct NowPlayingView: View {
     }
 
     // MARK: Pieces
+
+    /// The device's own volume, as the hardware buttons set it. iOS gives an
+    /// app no other volume worth offering: a second, app-level slider would
+    /// only fight these buttons.
+    private var volume: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "speaker.fill")
+            SystemVolumeSlider()
+                .frame(height: 34)
+            Image(systemName: "speaker.wave.3.fill")
+        }
+        .font(.caption)
+        .foregroundStyle(Theme.tertiaryText)
+        .accessibilityElement(children: .contain)
+    }
 
     private var background: some View {
         ZStack {
@@ -326,6 +345,19 @@ struct QueueView: View {
                 }
         }
     }
+}
+
+// MARK: - Volume
+
+/// `MPVolumeView`: the one control allowed to set the system volume.
+struct SystemVolumeSlider: UIViewRepresentable {
+    func makeUIView(context: Context) -> MPVolumeView {
+        let view = MPVolumeView(frame: .zero)
+        view.tintColor = UIColor(Theme.secondaryText)
+        return view
+    }
+
+    func updateUIView(_ uiView: MPVolumeView, context: Context) {}
 }
 
 // MARK: - AirPlay

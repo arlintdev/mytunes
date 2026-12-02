@@ -350,6 +350,12 @@ actor APIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
         await clearCredentials()
     }
 
+    func deleteAccount() async throws {
+        try await sendNoContent(.delete, "me")
+        // The tokens died with the account; there is nothing to revoke.
+        await clearCredentials()
+    }
+
     func currentUser() async -> User? { await tokens.user }
 
     func restoreSession() async throws -> User? {

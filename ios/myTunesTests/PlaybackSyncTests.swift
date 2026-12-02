@@ -49,6 +49,7 @@ private final class SpyAPI: MyTunesAPI, @unchecked Sendable {
     struct Unimplemented: Error {}
     func login(username: String, password: String) async throws -> User { throw Unimplemented() }
     func logout() async {}
+    func deleteAccount() async throws {}
     func currentUser() async -> User? { nil }
     func restoreSession() async throws -> User? { nil }
     func health() async throws -> Health { throw Unimplemented() }

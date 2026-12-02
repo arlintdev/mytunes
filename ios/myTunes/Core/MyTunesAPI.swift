@@ -24,6 +24,10 @@ protocol MyTunesAPI: AnyObject, Sendable, OfflineSource {
     /// A fingerprint per area, for noticing changes made elsewhere (§17).
     func syncState() async throws -> SyncState
     func logout() async
+    /// `DELETE /me`: deletes the signed-in account and everything it owns on
+    /// the server, then forgets the credentials here. Children and the only
+    /// admin are refused (403, 409) with a sentence that says why.
+    func deleteAccount() async throws
     func currentUser() async -> User?
     func restoreSession() async throws -> User?
     func health() async throws -> Health

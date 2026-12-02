@@ -191,10 +191,10 @@ async function runBatch() {
   const results = []
   const queue = [...pending]
 
-  // A fixed pool rather than one task per file. The library lives on a
-  // spinning USB disk on the deployment host and these are sequential reads of
-  // whole files; past a couple in flight the disk is the bottleneck and the
-  // only thing more parallelism adds is contention with whatever is streaming.
+  // A fixed pool rather than one task per file. A home library often lives on
+  // a single spinning disk and these are sequential reads of whole files; past
+  // a couple in flight the disk is the bottleneck and the only thing more
+  // parallelism adds is contention with whatever is streaming.
   const workers = Array.from({ length: Math.min(CONCURRENCY, queue.length) }, async () => {
     for (;;) {
       const job = queue.shift()
