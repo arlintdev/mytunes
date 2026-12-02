@@ -126,6 +126,10 @@ var addedColumns = []struct{ table, column, decl string }{
 	{"users", "is_child", "INTEGER NOT NULL DEFAULT 0"},
 	// What an OIDC sign-in is matched against when no identity is linked yet.
 	{"users", "email", "TEXT NOT NULL DEFAULT ''"},
+	// Who is handing this request to its provider, and since when. See
+	// ClaimSubmission: without it, the request handler and the poller could
+	// both submit a brand-new request and the library got the song twice.
+	{"requests", "submit_claimed_at", "TEXT"},
 }
 
 // postColumnSQL runs after addedColumns, for indexes over columns that an older

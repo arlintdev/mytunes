@@ -72,6 +72,20 @@ func (h *harness) newRequest(providerName string, state model.RequestState) *mod
 	return req
 }
 
+// newRequestRef creates a pending request for a different catalogue id, for
+// tests that need two distinct requests.
+func (h *harness) newRequestRef(id string, state model.RequestState) *model.Request {
+	h.t.Helper()
+	req, err := h.store.CreateRequest(context.Background(), store.NewRequest{
+		UserID: h.userID, Ref: provider.MakeRef(fake.Name, provider.KindAlbum, id),
+		Provider: fake.Name, Artist: "Radiohead", Title: "Other " + id, Status: state,
+	})
+	if err != nil {
+		h.t.Fatalf("CreateRequest: %v", err)
+	}
+	return req
+}
+
 func (h *harness) reload(id int64) *model.Request {
 	h.t.Helper()
 	req, err := h.store.GetRequest(context.Background(), id)
@@ -515,5 +529,96 @@ func TestPollerWorksWithoutARescanner(t *testing.T) {
 	h.fake.SetStatus(handle, provider.Status{State: model.StateAvailable, Path: "a/b.flac"})
 	if err := h.poller.Once(ctx); err != nil {
 		t.Fatalf("Once with no rescanner: %v", err)
+	}
+}
+
+// The duplicate-songs race, reproduced deterministically.
+//
+// A new request is pending with no provider handle for the seconds the
+// request handler spends submitting it — exactly the state the poller treats
+// as "never submitted". When a poll tick landed in that window, both sent the
+// request, both downloads finished, and the library got the song twice. The
+// handler now claims the request before submitting; this puts the request in
+// that mid-submission state and checks the poller keeps its hands off.
+func TestPollerDoesNotResubmitARequestBeingSubmitted(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	req := h.newRequest(fake.Name, model.StatePending)
+
+	// The request handler has claimed it and is talking to the provider.
+	claimed, err := h.store.ClaimSubmission(ctx, req.ID)
+	if err != nil || !claimed {
+		t.Fatalf("the handler's claim: claimed=%v err=%v", claimed, err)
+	}
+
+	if err := h.poller.Once(ctx); err != nil {
+		t.Fatalf("Once: %v", err)
+	}
+	if h.fake.RequestCalls != 0 {
+		t.Fatalf("the poller submitted a request already being submitted (%d calls) — this is the duplicate", h.fake.RequestCalls)
+	}
+
+	// The handler finishes. The poller now polls status, and still never
+	// submits a second time.
+	if err := h.store.SetProviderRequestID(ctx, req.ID, "h-from-handler"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.poller.Once(ctx); err != nil {
+		t.Fatalf("Once: %v", err)
+	}
+	if h.fake.RequestCalls != 0 {
+		t.Errorf("submitted after the handle was set: %d calls", h.fake.RequestCalls)
+	}
+}
+
+// A submission that failed gives its claim back, so the poller retries on its
+// next pass — the reason pending requests survive a provider outage at all.
+func TestPollerRetriesAfterAReleasedClaim(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	req := h.newRequest(fake.Name, model.StatePending)
+
+	if ok, _ := h.store.ClaimSubmission(ctx, req.ID); !ok {
+		t.Fatal("could not claim")
+	}
+	if err := h.store.ReleaseSubmission(ctx, req.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.poller.Once(ctx); err != nil {
+		t.Fatalf("Once: %v", err)
+	}
+	if h.fake.RequestCalls != 1 {
+		t.Errorf("RequestCalls = %d, want the poller to submit once after the claim was released", h.fake.RequestCalls)
+	}
+	if got := h.reload(req.ID); got.ProviderRequestID == "" {
+		t.Error("the poller's submission did not record a handle")
+	}
+}
+
+// Exactly one claimant wins, however many ask.
+func TestClaimSubmissionIsExclusive(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	req := h.newRequest(fake.Name, model.StatePending)
+
+	wins := 0
+	for i := 0; i < 5; i++ {
+		ok, err := h.store.ClaimSubmission(ctx, req.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok {
+			wins++
+		}
+	}
+	if wins != 1 {
+		t.Errorf("%d claims succeeded, want exactly 1", wins)
+	}
+
+	// A request that already has a handle cannot be claimed at all.
+	other := h.newRequestRef("a2", model.StatePending)
+	_ = h.store.SetProviderRequestID(ctx, other.ID, "h-done")
+	if ok, _ := h.store.ClaimSubmission(ctx, other.ID); ok {
+		t.Error("claimed a request that was already submitted")
 	}
 }

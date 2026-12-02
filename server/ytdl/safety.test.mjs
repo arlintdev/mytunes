@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { badComponent, firstError, isVideoID, resolveTarget, BadRequest } from './safety.mjs'
+import { BadRequest, badComponent, firstError, inFlight, isVideoID, resolveTarget } from './safety.mjs'
 
 const ROOT = '/music'
 
@@ -113,4 +113,22 @@ test("firstError picks yt-dlp's own message", () => {
   assert.equal(firstError('something went sideways\n'), 'something went sideways')
   assert.equal(firstError(''), '')
   assert.equal(firstError(undefined), '')
+})
+
+test('inFlight reuses a job for the same video and destination', () => {
+  const spec = { video_id: 'QyapQFCHUlg', dir: 'Bailey Zimmerman/Rock and A Hard Place', filename: 'Rock and A Hard Place' }
+  const running = { cancelled: false, state: 'downloading', spec: { ...spec } }
+  const jobs = new Map([['a', running]])
+  assert.equal(inFlight(jobs, spec), running, 'a repeat while downloading gets the same job')
+
+  // Finished, failed or cancelled jobs are not reused: asking again after a
+  // failure must be able to try again.
+  for (const state of ['done', 'failed', 'cancelled']) {
+    assert.equal(inFlight(new Map([['a', { ...running, state }]]), spec), null, state)
+  }
+  assert.equal(inFlight(new Map([['a', { ...running, cancelled: true }]]), spec), null, 'cancelled flag')
+
+  // A different video, or the same video somewhere else, is its own job.
+  assert.equal(inFlight(jobs, { ...spec, video_id: 'otherVideo0' }), null)
+  assert.equal(inFlight(jobs, { ...spec, filename: 'Rock and A Hard Place (Live)' }), null)
 })

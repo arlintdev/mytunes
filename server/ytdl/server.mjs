@@ -47,7 +47,7 @@ import { once } from 'node:events'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
-import { BadRequest, firstError, isVideoID, resolveTarget, videoURL } from './safety.mjs'
+import { BadRequest, firstError, inFlight, isVideoID, resolveTarget, videoURL } from './safety.mjs'
 
 const PORT = Number(process.env.PORT ?? 8098)
 const MUSIC_ROOT = path.resolve(process.env.MUSIC_ROOT ?? '/music')
@@ -317,11 +317,13 @@ class Job {
 }
 
 function enqueue(spec) {
+  const existing = inFlight(jobs, spec)
+  if (existing) return { job: existing, reused: true }
   const job = new Job(spec)
   jobs.set(job.id, job)
   queue.push(job)
   pump()
-  return job
+  return { job, reused: false }
 }
 
 function pump() {
@@ -568,6 +570,16 @@ async function place(job, absDir, filename, taggedPath) {
 
   let target = path.join(absDir, filename + ext)
   if (await exists(target)) {
+    // The same video already filed here — requested again after it arrived.
+    // Every file this sidecar writes carries its YouTube link in the comment
+    // tag, so that is checked rather than guessed from the name: a different
+    // video with the same title (a live version, a replacement) is a
+    // different song and still gets its own [id] file.
+    if (await sameVideo(target, job.spec.video_id)) {
+      await fs.rm(taggedPath, { force: true })
+      log(`[job ${job.id}] already in the library as ${path.relative(MUSIC_ROOT, target)}; not filed twice`)
+      return target
+    }
     target = path.join(absDir, `${filename} [${job.spec.video_id}]${ext}`)
   }
   if (await exists(target)) {
@@ -601,6 +613,22 @@ async function thumbnail(job, absDir) {
   if (await exists(dest)) return
   await fs.rename(path.join(job.workDir, found), dest).catch(() => {})
   await fs.chmod(dest, 0o644).catch(() => {})
+}
+
+// sameVideo reports whether an existing file is this video, by the YouTube
+// link tag() wrote into its comment. Anything it cannot read is "not the
+// same", which errs towards keeping both — a duplicate is visible and
+// removable, a lost song is not.
+async function sameVideo(file, videoID) {
+  try {
+    const out = await run('ffprobe', [
+      '-v', 'error', '-show_entries', 'format_tags=comment',
+      '-of', 'default=noprint_wrappers=1:nokey=1', file,
+    ], { timeoutMs: 15_000 })
+    return out.trim() === `https://youtu.be/${videoID}`
+  } catch {
+    return false
+  }
 }
 
 async function exists(p) {
@@ -723,12 +751,17 @@ async function route(req, res, url) {
     // Throws BadRequest for anything that would land outside the music root.
     resolveTarget(MUSIC_ROOT, body.dir, body.filename)
 
-    const job = enqueue({
+    const { job, reused } = enqueue({
       video_id: body.video_id,
       dir: body.dir,
       filename: body.filename,
       tags: { artist: tags.artist, album: tags.album, title: tags.title },
     })
+    if (reused) {
+      // 200, not 201: nothing was created. The caller polls the same job.
+      log(`[job ${job.id}] reused for a repeat of ${body.video_id} -> ${body.dir}/${body.filename}`)
+      return send(res, 200, { id: job.id, state: job.state })
+    }
     log(`[job ${job.id}] queued ${body.video_id} -> ${body.dir}/${body.filename}`)
     return send(res, 201, { id: job.id, state: job.state })
   }

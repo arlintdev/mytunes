@@ -75,3 +75,24 @@ export function firstError(stderr) {
   const line = text.split('\n').find((l) => l.trim().startsWith('ERROR')) ?? text.trim().split('\n').pop()
   return (line ?? '').replace(/^ERROR:\s*/, '').trim()
 }
+
+// inFlight finds a job already downloading this video to this place.
+//
+// A second request for the same video and destination while the first is
+// still running gets the first job back rather than a second download. Two
+// downloads of one video into one folder is how the library ended up with
+// "Song.m4a" and "Song [id].m4a" side by side: both finished, and place() —
+// correctly refusing to overwrite — filed the second under its id. myTunes no
+// longer submits a request twice, but this is the layer that makes the next
+// such bug, in whatever client, cost nothing.
+export function inFlight(jobsMap, spec) {
+  for (const job of jobsMap.values()) {
+    if (job.cancelled) continue
+    if (job.state === 'done' || job.state === 'failed' || job.state === 'cancelled') continue
+    if (job.spec.video_id === spec.video_id && job.spec.dir === spec.dir &&
+        job.spec.filename === spec.filename) {
+      return job
+    }
+  }
+  return null
+}

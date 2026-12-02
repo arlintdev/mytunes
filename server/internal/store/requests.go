@@ -190,8 +190,46 @@ func (s *Store) FindOpenRequestsByRef(ctx context.Context, userID int64, refs []
 // SetProviderRequestID records the opaque handle returned by a provider.
 func (s *Store) SetProviderRequestID(ctx context.Context, id int64, handle string) error {
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE requests SET provider_request_id = ?, updated_at = ? WHERE id = ?`,
+		`UPDATE requests SET provider_request_id = ?, submit_claimed_at = NULL, updated_at = ? WHERE id = ?`,
 		handle, formatTime(time.Now()), id)
+	return err
+}
+
+// submitClaimTTL is how long a claim to submit a request holds. Far longer
+// than any provider takes to accept one; it exists so a claim left by a
+// process that died mid-submission does not strand the request for ever.
+const submitClaimTTL = 5 * time.Minute
+
+// ClaimSubmission reserves the right to hand a request to its provider.
+//
+// Exactly one caller wins, decided by a single compare-and-set in the
+// database. This is the fix for duplicate songs: a new request sat `pending`
+// with no provider handle for the seconds it took to submit, which is exactly
+// what the poller treats as "never submitted, try again" — so when its tick
+// landed in that window, both sent the request, both downloads finished, and
+// the library got "Song.m4a" and "Song [id].m4a". Checking the request's state
+// first and submitting after would not help: the poller's copy of the request
+// was read before the handler set the handle. The claim is checked and taken
+// in the same statement, against the row as it is now.
+func (s *Store) ClaimSubmission(ctx context.Context, id int64) (bool, error) {
+	now := time.Now()
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE requests SET submit_claimed_at = ?
+		 WHERE id = ? AND provider_request_id = '' AND status = ?
+		   AND (submit_claimed_at IS NULL OR submit_claimed_at < ?)`,
+		formatTime(now), id, string(model.StatePending), formatTime(now.Add(-submitClaimTTL)))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// ReleaseSubmission gives a claim back after a submission failed, so the
+// poller can try again on its next tick rather than in five minutes.
+func (s *Store) ReleaseSubmission(ctx context.Context, id int64) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE requests SET submit_claimed_at = NULL WHERE id = ? AND provider_request_id = ''`, id)
 	return err
 }
 

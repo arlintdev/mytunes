@@ -217,7 +217,20 @@ func (s *Server) createRequest(ctx context.Context, user model.User, ref, note s
 	// Hand it to the provider now. A provider that is down is not an error: the
 	// request stays `pending` and the poller retries, so a request is never
 	// lost to a transient outage.
+	//
+	// Claimed first, so the poller — which submits any pending request without
+	// a handle — cannot submit this one too while it is in flight. See
+	// store.ClaimSubmission; this was the source of duplicate songs.
+	claimed, err := s.Store.ClaimSubmission(ctx, created.ID)
+	if err != nil {
+		s.log.ErrorContext(ctx, "claiming the request for submission failed", "request_id", created.ID, "err", err)
+	}
+	if !claimed {
+		s.log.InfoContext(ctx, "request created; the poller will submit it", "request_id", created.ID)
+		return created, nil
+	}
 	if handle, err := prov.Request(ctx, ref); err != nil {
+		_ = s.Store.ReleaseSubmission(ctx, created.ID)
 		switch {
 		case errors.Is(err, provider.ErrUnsupported):
 			s.log.InfoContext(ctx, "provider does not submit requests; left pending",
@@ -226,7 +239,11 @@ func (s *Server) createRequest(ctx context.Context, user model.User, ref, note s
 			s.log.WarnContext(ctx, "handing request to provider failed; will retry",
 				"request_id", created.ID, "provider", prov.Name(), "err", err)
 		}
-	} else if handle != "" {
+	} else if handle == "" {
+		// Nothing to poll (the manual provider); the claim has served its
+		// purpose and is released so the row reads as it always did.
+		_ = s.Store.ReleaseSubmission(ctx, created.ID)
+	} else {
 		if err := s.Store.SetProviderRequestID(ctx, created.ID, handle); err != nil {
 			s.log.ErrorContext(ctx, "recording provider handle failed",
 				"request_id", created.ID, "err", err)

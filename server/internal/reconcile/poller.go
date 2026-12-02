@@ -134,17 +134,35 @@ func (p *Poller) pollOne(ctx context.Context, req model.Request) {
 	// A request that was never handed to the provider goes out now. This is how
 	// a request survives the provider being down at the moment it was created.
 	if req.ProviderRequestID == "" && req.Status == model.StatePending {
+		// `req` was read at the start of this pass and may already be stale:
+		// the request handler could be submitting it right now, and would set
+		// the handle a moment from now. The claim is taken against the row as
+		// it is at this instant, so only one of the two ever submits. Without
+		// it, a tick landing in the seconds a new request spends being
+		// submitted sent it twice — and the library got the song twice.
+		claimed, err := p.store.ClaimSubmission(ctx, req.ID)
+		if err != nil {
+			log.WarnContext(ctx, "claiming the request for submission failed", "err", err)
+			return
+		}
+		if !claimed {
+			log.DebugContext(ctx, "request is being submitted elsewhere; leaving it")
+			return
+		}
 		handle, err := prov.Request(ctx, req.Ref)
 		switch {
 		case errors.Is(err, provider.ErrUnsupported):
+			_ = p.store.ReleaseSubmission(ctx, req.ID)
 			log.DebugContext(ctx, "provider cannot submit requests; leaving at pending")
 			return
 		case err != nil:
+			_ = p.store.ReleaseSubmission(ctx, req.ID)
 			log.WarnContext(ctx, "submitting request to provider failed", "err", err)
 			return
 		}
 		if handle == "" {
 			// Nothing to poll (the manual provider, for instance).
+			_ = p.store.ReleaseSubmission(ctx, req.ID)
 			return
 		}
 		if err := p.store.SetProviderRequestID(ctx, req.ID, handle); err != nil {
