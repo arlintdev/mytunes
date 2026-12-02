@@ -105,6 +105,8 @@ final class PlayerEngine {
     private var statusObservation: NSKeyValueObservation?
     private var timeControlObservation: NSKeyValueObservation?
     private var notificationTokens: [any NSObjectProtocol] = []
+    /// Observers tied to the current `AVPlayerItem`, replaced on every load.
+    private var itemTokens: [any NSObjectProtocol] = []
 
     /// Order before shuffle, so toggling shuffle off restores it.
     private var unshuffledQueue: [Track] = []
@@ -126,9 +128,9 @@ final class PlayerEngine {
         configureRemoteCommands()
     }
 
-    deinit {
+    isolated deinit {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
-        for token in notificationTokens { NotificationCenter.default.removeObserver(token) }
+        for token in notificationTokens + itemTokens { NotificationCenter.default.removeObserver(token) }
     }
 
     /// Swapped when the app signs in, signs out, or enters demo mode.
@@ -152,21 +154,30 @@ final class PlayerEngine {
     }
 
     /// Activated lazily so launching the app does not duck whatever else is
-    /// playing.
+    /// playing. `setActive` can block for tens of milliseconds, and iOS raises
+    /// a hang-risk runtime issue if it is called on the main thread, so it runs
+    /// off the main actor.
     private func activateAudioSession() {
         guard !audioSessionActive else { return }
-        do {
-            try AVAudioSession.sharedInstance().setActive(true)
-            audioSessionActive = true
-        } catch {
-            log.error("Could not activate the audio session: \(error.localizedDescription)")
+        audioSessionActive = true
+        Task.detached(priority: .userInitiated) {
+            do {
+                try AVAudioSession.sharedInstance().setActive(true)
+            } catch {
+                log.error("Could not activate the audio session: \(error.localizedDescription)")
+                await MainActor.run { [weak self] in self?.audioSessionActive = false }
+            }
         }
     }
 
     private func deactivateAudioSession() {
         guard audioSessionActive else { return }
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         audioSessionActive = false
+        Task.detached(priority: .utility) {
+            try? AVAudioSession.sharedInstance().setActive(
+                false, options: .notifyOthersOnDeactivation
+            )
+        }
     }
 
     // MARK: - Transport
@@ -392,6 +403,7 @@ final class PlayerEngine {
         let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = 10
         observeStatus(of: item)
+        observeLifecycle(of: item)
         player.replaceCurrentItem(with: item)
         if autoPlay {
             activateAudioSession()
@@ -405,16 +417,26 @@ final class PlayerEngine {
     /// and retry exactly once.
     private func handleItemFailure(_ error: (any Error)?) {
         let nsError = error as NSError?
-        log.error("Player item failed: \(nsError?.description ?? "unknown")")
+        handleItemFailure(
+            code: nsError?.code,
+            underlyingCode: (nsError?.userInfo[NSUnderlyingErrorKey] as? NSError)?.code,
+            description: nsError?.localizedDescription
+        )
+    }
 
-        let looksLikeAuth = nsError.map { err in
-            err.code == NSURLErrorUserAuthenticationRequired
-                || err.code == NSURLErrorNoPermissionsToReadFile
-                || (err.userInfo[NSUnderlyingErrorKey] as? NSError)?.code
-                    == NSURLErrorUserAuthenticationRequired
-                || err.code == -12_660  // AVFoundation's HTTP 4xx bucket
-                || err.code == -1_102
-        } ?? true
+    private func handleItemFailure(code: Int?, underlyingCode: Int?, description: String?) {
+        log.error("Player item failed: \(description ?? "unknown", privacy: .public)")
+
+        // AVFoundation does not hand back the HTTP status, so we go by the
+        // error codes that an expired stream token produces.
+        let authCodes: Set<Int> = [
+            NSURLErrorUserAuthenticationRequired,
+            NSURLErrorNoPermissionsToReadFile,
+            -12_660,  // AVFoundation's HTTP 4xx bucket
+            -1_102,
+        ]
+        let looksLikeAuth = code.map { authCodes.contains($0) } ?? true
+            || underlyingCode.map { authCodes.contains($0) } ?? false
 
         guard looksLikeAuth, !retriedCurrentItemAfterAuthFailure, let track = currentTrack else {
             isBuffering = false
@@ -524,38 +546,46 @@ final class PlayerEngine {
         }
     }
 
+    /// Observers scoped to one player item, so the handlers never need to
+    /// re-check which item fired and no non-`Sendable` notification has to
+    /// cross an isolation boundary.
+    private func observeLifecycle(of item: AVPlayerItem) {
+        let center = NotificationCenter.default
+        for token in itemTokens { center.removeObserver(token) }
+        itemTokens.removeAll()
+
+        itemTokens.append(center.addObserver(
+            forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.advance(userInitiated: false)
+            }
+        })
+
+        itemTokens.append(center.addObserver(
+            forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main
+        ) { [weak self] notification in
+            let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
+            let code = error?.code
+            let underlying = (error?.userInfo[NSUnderlyingErrorKey] as? NSError)?.code
+            let description = error?.localizedDescription
+            MainActor.assumeIsolated {
+                self?.handleItemFailure(code: code, underlyingCode: underlying, description: description)
+            }
+        }) 
+    }
+
     private func observeNotifications() {
         let center = NotificationCenter.default
-
-        notificationTokens.append(center.addObserver(
-            forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main
-        ) { [weak self] notification in
-            MainActor.assumeIsolated {
-                guard let self,
-                      let item = notification.object as? AVPlayerItem,
-                      item === self.player.currentItem
-                else { return }
-                self.advance(userInitiated: false)
-            }
-        })
-
-        notificationTokens.append(center.addObserver(
-            forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: nil, queue: .main
-        ) { [weak self] notification in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
-                self.handleItemFailure(error)
-            }
-        })
 
         // Phone calls, Siri, other apps taking the session.
         notificationTokens.append(center.addObserver(
             forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
         ) { [weak self] notification in
+            let typeRaw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let optionsRaw = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
             MainActor.assumeIsolated {
-                guard let self else { return }
-                self.handleInterruption(notification)
+                self?.handleInterruption(typeRaw: typeRaw, optionsRaw: optionsRaw ?? 0)
             }
         })
 
@@ -563,9 +593,9 @@ final class PlayerEngine {
         notificationTokens.append(center.addObserver(
             forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
         ) { [weak self] notification in
+            let reasonRaw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
             MainActor.assumeIsolated {
-                guard let self else { return }
-                self.handleRouteChange(notification)
+                self?.handleRouteChange(reasonRaw: reasonRaw)
             }
         })
 
@@ -582,10 +612,8 @@ final class PlayerEngine {
         })
     }
 
-    private func handleInterruption(_ notification: Notification) {
-        guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-              let type = AVAudioSession.InterruptionType(rawValue: raw)
-        else { return }
+    private func handleInterruption(typeRaw: UInt?, optionsRaw: UInt) {
+        guard let typeRaw, let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
 
         switch type {
         case .began:
@@ -594,7 +622,6 @@ final class PlayerEngine {
             isPlaying = false
             updateNowPlayingPlaybackState()
         case .ended:
-            let optionsRaw = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             let options = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
             if options.contains(.shouldResume) {
                 activateAudioSession()
@@ -606,10 +633,8 @@ final class PlayerEngine {
         }
     }
 
-    private func handleRouteChange(_ notification: Notification) {
-        guard let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
-              let reason = AVAudioSession.RouteChangeReason(rawValue: raw)
-        else { return }
+    private func handleRouteChange(reasonRaw: UInt?) {
+        guard let reasonRaw, let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRaw) else { return }
 
         switch reason {
         case .oldDeviceUnavailable:
@@ -769,9 +794,12 @@ final class PlayerEngine {
             guard let self, self.currentTrack?.id == track.id else { return }
             self.nowPlayingArtworkKey = albumID
             var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+            // The handler must be `@Sendable`: MediaPlayer calls it on its own
+            // queue, and an actor-inherited closure would trip the Swift 6
+            // isolation check and trap.
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(
                 boundsSize: artwork.size
-            ) { _ in artwork }
+            ) { @Sendable _ in artwork }
             MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         }
     }
