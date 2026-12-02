@@ -55,13 +55,15 @@ actor APIClient: MyTunesAPI {
     private static let decoder: JSONDecoder = {
         let d = JSONDecoder()
         d.dateDecodingStrategy = .custom { decoder in
-            let raw = try decoder.singleValueContainer().decode(String.self)
-            if let date = ISO8601DateFormatter.withFractionalSeconds.date(from: raw) { return date }
-            if let date = ISO8601DateFormatter.plain.date(from: raw) { return date }
-            throw DecodingError.dataCorruptedError(
-                in: try decoder.singleValueContainer(),
-                debugDescription: "Not an RFC 3339 timestamp: \(raw)"
-            )
+            let container = try decoder.singleValueContainer()
+            let raw = try container.decode(String.self)
+            guard let date = RFC3339.date(from: raw) else {
+                throw DecodingError.dataCorruptedError(
+                    in: container,
+                    debugDescription: "Not an RFC 3339 timestamp: \(raw)"
+                )
+            }
+            return date
         }
         return d
     }()
@@ -70,7 +72,7 @@ actor APIClient: MyTunesAPI {
         let e = JSONEncoder()
         e.dateEncodingStrategy = .custom { date, encoder in
             var c = encoder.singleValueContainer()
-            try c.encode(ISO8601DateFormatter.withFractionalSeconds.string(from: date))
+            try c.encode(RFC3339.string(from: date))
         }
         return e
     }()
@@ -507,18 +509,20 @@ actor APIClient: MyTunesAPI {
     }
 }
 
-// MARK: - Date formatters
+// MARK: - Date handling
 
-extension ISO8601DateFormatter {
-    static let withFractionalSeconds: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
+/// RFC 3339 timestamps, with and without fractional seconds. `ISO8601DateFormatter`
+/// is not `Sendable`, so we use the value-type format styles instead.
+enum RFC3339 {
+    private static let withFraction = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let plain = Date.ISO8601FormatStyle()
 
-    static let plain: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        return f
-    }()
+    static func date(from string: String) -> Date? {
+        if let date = try? withFraction.parse(string) { return date }
+        return try? plain.parse(string)
+    }
+
+    static func string(from date: Date) -> String {
+        withFraction.format(date)
+    }
 }

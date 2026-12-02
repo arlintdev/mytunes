@@ -34,6 +34,10 @@ final class AppModel {
     private(set) var health: Health?
 
     let player: PlayerEngine
+    /// Session-scoped view models. Held here rather than in each tab so the
+    /// library is fetched once per session, and so nothing is re-fetched when
+    /// SwiftUI rebuilds the tab tree.
+    private(set) var tabs: TabViewModels
 
     /// Last error worth showing at the app level (e.g. a session that expired
     /// while the app was backgrounded).
@@ -55,6 +59,7 @@ final class AppModel {
             isDemoMode = true
             serverURL = nil
             player = PlayerEngine(api: mock)
+            tabs = TabViewModels(api: mock)
             log.notice("Launched in demo mode (mock API)")
         } else if let stored = ServerSettings.serverURL {
             let client = APIClient(serverURL: stored)
@@ -62,6 +67,7 @@ final class AppModel {
             isDemoMode = false
             serverURL = stored
             player = PlayerEngine(api: client)
+            tabs = TabViewModels(api: client)
         } else {
             // No server yet: park a mock behind the protocol so nothing is
             // optional downstream. The login screen is what the user sees.
@@ -70,6 +76,7 @@ final class AppModel {
             isDemoMode = true
             serverURL = nil
             player = PlayerEngine(api: mock)
+            tabs = TabViewModels(api: mock)
         }
     }
 
@@ -128,6 +135,7 @@ final class AppModel {
         serverURL = url
         isDemoMode = false
         api = client
+        tabs = TabViewModels(api: client)
         player.replaceAPI(client)
         phase = .signedIn(user)
         await refreshHealth()
@@ -140,6 +148,7 @@ final class AppModel {
         api = mock
         isDemoMode = true
         serverURL = nil
+        tabs = TabViewModels(api: mock)
         player.replaceAPI(mock)
         phase = .signedIn(User(id: 1, username: "demo", displayName: "Demo", isAdmin: true))
         await refreshHealth()
@@ -154,6 +163,7 @@ final class AppModel {
         let mock = MockAPIClient(autoSignIn: false)
         api = mock
         isDemoMode = true
+        tabs = TabViewModels(api: mock)
         player.replaceAPI(mock)
         phase = .signedOut
     }
@@ -174,5 +184,23 @@ final class AppModel {
     var currentUser: User? {
         if case .signedIn(let user) = phase { return user }
         return nil
+    }
+}
+
+
+/// The four tab view models, created together so they share one API client.
+@MainActor
+@Observable
+final class TabViewModels {
+    let library: LibraryViewModel
+    let search: SearchViewModel
+    let requests: RequestsViewModel
+    let playlists: PlaylistsViewModel
+
+    init(api: any MyTunesAPI) {
+        library = LibraryViewModel(api: api)
+        search = SearchViewModel(api: api)
+        requests = RequestsViewModel(api: api)
+        playlists = PlaylistsViewModel(api: api)
     }
 }

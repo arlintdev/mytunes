@@ -36,11 +36,32 @@ actor MockAPIClient: MyTunesAPI {
     private var signedIn = false
 
     init(autoSignIn: Bool = false) {
-        seed()
+        let seed = Self.makeSampleLibrary()
+        artistsByID = seed.artists
+        albumsByID = seed.albums
+        tracksByID = seed.tracks
+        trackIDsByAlbum = seed.trackIDsByAlbum
+        playlistsByID = seed.playlists
+        playlistTrackIDs = seed.playlistTrackIDs
+        requestsByID = seed.requests
+        catalogue = seed.catalogue
         if autoSignIn {
             signedIn = true
             user = Self.demoUser
         }
+    }
+
+    /// The sample library, built without touching actor state so `init` can
+    /// stay synchronous.
+    private struct SampleLibrary {
+        var artists: [Int: Artist] = [:]
+        var albums: [Int: Album] = [:]
+        var tracks: [Int: Track] = [:]
+        var trackIDsByAlbum: [Int: [Int]] = [:]
+        var playlists: [Int: Playlist] = [:]
+        var playlistTrackIDs: [Int: [Int]] = [:]
+        var requests: [Int: MusicRequest] = [:]
+        var catalogue: [SearchResult] = []
     }
 
     private static let demoUser = User(id: 1, username: "austin", displayName: "Austin", isAdmin: true)
@@ -366,7 +387,9 @@ actor MockAPIClient: MyTunesAPI {
 
     // MARK: - Sample data
 
-    private func seed() {
+    private static func makeSampleLibrary() -> SampleLibrary {
+        var library = SampleLibrary()
+
         struct Seed {
             let artist: String
             let album: String
@@ -443,7 +466,7 @@ actor MockAPIClient: MyTunesAPI {
                 artistID += 1
                 aID = artistID
                 artistIDsByName[seed.artist] = aID
-                artistsByID[aID] = Artist(
+                library.artists[aID] = Artist(
                     id: aID, name: seed.artist, albumCount: 0, trackCount: 0,
                     artURL: "/api/v1/artists/\(aID)/art"
                 )
@@ -451,7 +474,7 @@ actor MockAPIClient: MyTunesAPI {
 
             albumID += 1
             let duration = seed.tracks.reduce(0) { $0 + $1.1 }
-            albumsByID[albumID] = Album(
+            library.albums[albumID] = Album(
                 id: albumID, artistID: aID, artist: seed.artist, title: seed.album,
                 year: seed.year, trackCount: seed.tracks.count, durationS: duration,
                 artURL: "/api/v1/albums/\(albumID)/art",
@@ -463,7 +486,7 @@ actor MockAPIClient: MyTunesAPI {
             var ids: [Int] = []
             for (number, track) in seed.tracks.enumerated() {
                 trackID += 1
-                tracksByID[trackID] = Track(
+                library.tracks[trackID] = Track(
                     id: trackID, albumID: albumID, artist: seed.artist, album: seed.album,
                     title: track.0, disc: 1, number: number + 1, durationS: track.1,
                     format: number.isMultiple(of: 3) ? "flac" : "m4a",
@@ -473,27 +496,31 @@ actor MockAPIClient: MyTunesAPI {
                 )
                 ids.append(trackID)
             }
-            trackIDsByAlbum[albumID] = ids
+            library.trackIDsByAlbum[albumID] = ids
         }
 
         for (id, count) in albumCounts {
-            artistsByID[id]?.albumCount = count
-            artistsByID[id]?.trackCount = trackCounts[id] ?? 0
+            library.artists[id]?.albumCount = count
+            library.artists[id]?.trackCount = trackCounts[id] ?? 0
         }
 
         // Playlists
-        let allIDs = tracksByID.keys.sorted()
-        playlistsByID[1] = Playlist(id: 1, name: "Late Night Drive", createdAt: now, updatedAt: now)
-        playlistTrackIDs[1] = Array(allIDs.prefix(9))
-        playlistsByID[2] = Playlist(id: 2, name: "Deep Focus", createdAt: now, updatedAt: now)
-        playlistTrackIDs[2] = Array(allIDs.dropFirst(20).prefix(12))
-        playlistsByID[3] = Playlist(id: 3, name: "Sunday Morning", createdAt: now, updatedAt: now)
-        playlistTrackIDs[3] = Array(allIDs.dropFirst(45).prefix(7))
-        for id in playlistsByID.keys { refreshPlaylistTotals(id) }
+        let allIDs = library.tracks.keys.sorted()
+        library.playlists[1] = Playlist(id: 1, name: "Late Night Drive", createdAt: now, updatedAt: now)
+        library.playlistTrackIDs[1] = Array(allIDs.prefix(9))
+        library.playlists[2] = Playlist(id: 2, name: "Deep Focus", createdAt: now, updatedAt: now)
+        library.playlistTrackIDs[2] = Array(allIDs.dropFirst(20).prefix(12))
+        library.playlists[3] = Playlist(id: 3, name: "Sunday Morning", createdAt: now, updatedAt: now)
+        library.playlistTrackIDs[3] = Array(allIDs.dropFirst(45).prefix(7))
+        for id in library.playlists.keys {
+            let ids = library.playlistTrackIDs[id] ?? []
+            library.playlists[id]?.trackCount = ids.count
+            library.playlists[id]?.durationS = ids.compactMap { library.tracks[$0]?.durationS }.reduce(0, +)
+        }
 
-        // Provider catalogue for search. Deliberately overlaps the library so
+        // Provider library.catalogue for search. Deliberately overlaps the library so
         // `in_library` suppression is visible.
-        catalogue = [
+        library.catalogue = [
             SearchResult(ref: "provider:lidarr:album:3f9c21", type: "album", title: "In Rainbows",
                          artist: "Radiohead", year: 2007, mbid: "4b9b1f22"),
             SearchResult(ref: "provider:lidarr:album:7a1e88", type: "album", title: "Kid A",
@@ -538,45 +565,47 @@ actor MockAPIClient: MyTunesAPI {
 
         // A spread of request states, including one status this build has never
         // heard of — it must render as "Queued", not crash or error.
-        requestsByID[41] = MusicRequest(
+        library.requests[41] = MusicRequest(
             id: 41, ref: "provider:lidarr:album:7a1e88", artist: "Radiohead", title: "Kid A",
             year: 2000, artURL: "/api/v1/requests/41/art", status: .downloading, progress: 0.62,
             statusDetail: "6 of 10 tracks",
             createdAt: now.addingTimeInterval(-420), updatedAt: now.addingTimeInterval(-12)
         )
-        requestsByID[40] = MusicRequest(
+        library.requests[40] = MusicRequest(
             id: 40, ref: "provider:lidarr:album:c0ff33", artist: "Radiohead", title: "OK Computer",
             year: 1997, status: .searching, statusDetail: "Looking for a 24-bit release",
             createdAt: now.addingTimeInterval(-900), updatedAt: now.addingTimeInterval(-60)
         )
-        requestsByID[39] = MusicRequest(
+        library.requests[39] = MusicRequest(
             id: 39, ref: "provider:lidarr:album:14cc90", artist: "Black Country, New Road",
             title: "Cavalcade", year: 2021, status: .importing,
             statusDetail: "Tagging and moving into the library",
             createdAt: now.addingTimeInterval(-1_800), updatedAt: now.addingTimeInterval(-30)
         )
-        requestsByID[38] = MusicRequest(
+        library.requests[38] = MusicRequest(
             id: 38, ref: "provider:lidarr:album:a9e301", artist: "Floating Points", title: "Promises",
             year: 2021, status: .available, albumID: 6,
             createdAt: now.addingTimeInterval(-86_400), updatedAt: now.addingTimeInterval(-82_000)
         )
-        requestsByID[37] = MusicRequest(
+        library.requests[37] = MusicRequest(
             id: 37, ref: "provider:lidarr:album:0d19fe", artist: "Bonobo", title: "Black Sands",
             year: 2010, status: .failed,
             error: "No release matched the requested quality profile after 6 attempts.",
             createdAt: now.addingTimeInterval(-172_800), updatedAt: now.addingTimeInterval(-160_000)
         )
-        requestsByID[36] = MusicRequest(
+        library.requests[36] = MusicRequest(
             id: 36, ref: "provider:soulseek:album:5e1104", artist: "Sault", title: "Air", year: 2022,
             // Decoded from an unrecognised wire value; see RequestStatus.init.
             status: RequestStatus(rawValue: "negotiating") ?? .pending,
             statusDetail: "Waiting on a peer",
             createdAt: now.addingTimeInterval(-240), updatedAt: now.addingTimeInterval(-20)
         )
-        requestsByID[35] = MusicRequest(
+        library.requests[35] = MusicRequest(
             id: 35, ref: "provider:lidarr:album:7781fa", artist: "Big Thief", title: "U.F.O.F.",
             year: 2019, status: .cancelled, statusDetail: "Cancelled by you",
             createdAt: now.addingTimeInterval(-259_200), updatedAt: now.addingTimeInterval(-250_000)
         )
+
+        return library
     }
 }

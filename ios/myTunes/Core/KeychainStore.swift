@@ -32,13 +32,6 @@ struct StoredCredentials: Codable, Sendable, Equatable {
     }
 }
 
-extension User: @retroactive Equatable {
-    static func == (lhs: User, rhs: User) -> Bool {
-        lhs.id == rhs.id && lhs.username == rhs.username
-            && lhs.displayName == rhs.displayName && lhs.isAdmin == rhs.isAdmin
-    }
-}
-
 /// Thin, synchronous wrapper over the Keychain. Scoped per server URL so
 /// switching servers does not resurrect the previous server's tokens.
 struct KeychainStore: Sendable {
