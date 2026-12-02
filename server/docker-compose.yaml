@@ -242,6 +242,14 @@ services:
     restart: unless-stopped
     command: ["node", "loudness.mjs"]
 
+    # The image HEALTHCHECK probes port 8098, which is the downloader's HTTP
+    # API. The analyser listens on nothing at all — it only makes outbound
+    # calls — so the inherited check can never pass, and a container parked at
+    # "unhealthy" forever is worse than one with no opinion: it trains you to
+    # ignore the column that is supposed to mean something.
+    healthcheck:
+      disable: true
+
     # Opt-in, so a deployment that does not want volume equalisation is not
     # carrying a worker key it has no use for. Enable with
     # `COMPOSE_PROFILES=loudness` in .env, or `--profile loudness` on the
