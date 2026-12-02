@@ -33,14 +33,21 @@ services:
       MYTUNES_JWT_SECRET: "${MYTUNES_JWT_SECRET:?set MYTUNES_JWT_SECRET in .env}"
       MYTUNES_STREAM_SECRET: "${MYTUNES_STREAM_SECRET:-}"
 
-      # Acquisition provider. "lidarr" needs the two settings below;
-      # "manual" runs with no acquisition backend at all.
+      # Acquisition providers, comma-separated; the first is the one new
+      # searches and requests go to, and every one listed is registered so
+      # older refs keep routing and /healthz reports each backend.
+      # "lidarr" needs the two settings below, "youtube" needs the sidecar,
+      # and "manual" runs with no acquisition backend at all.
       MYTUNES_PROVIDER: "${MYTUNES_PROVIDER:-lidarr}"
       MYTUNES_LIDARR_URL: "${MYTUNES_LIDARR_URL:-http://lidarr:8686}"
       MYTUNES_LIDARR_API_KEY: "${MYTUNES_LIDARR_API_KEY:-}"
       # Where Lidarr should file new artists. Leave unset to use Lidarr's own
       # first configured root folder.
       MYTUNES_LIDARR_ROOT_FOLDER: "${MYTUNES_LIDARR_ROOT_FOLDER:-}"
+
+      # The yt-dlp sidecar below. myTunes never runs yt-dlp itself.
+      MYTUNES_YTDL_URL: "${MYTUNES_YTDL_URL:-http://mytunes-ytdl:8098}"
+      MYTUNES_YTDL_TOKEN: "${MYTUNES_YTDL_TOKEN:-}"
 
       MYTUNES_SCAN_INTERVAL: "${MYTUNES_SCAN_INTERVAL:-1h}"
       MYTUNES_POLL_INTERVAL: "${MYTUNES_POLL_INTERVAL:-30s}"
@@ -90,6 +97,84 @@ services:
       resources:
         limits:
           memory: 512M
+
+  # mytunes-ytdl: the YouTube download sidecar.
+  #
+  # Its own image on purpose. yt-dlp needs Python, ffmpeg and a JS runtime; the
+  # myTunes image above is FROM scratch with a read-only rootfs and no
+  # capabilities, and adding that toolchain to it would trade the whole
+  # hardening posture for one provider. See ytdl/README.md.
+  #
+  # Two deliberate differences from every other service here: it has NO
+  # published port and NO Traefik route (it must never be internet-reachable),
+  # and it mounts the music library READ-WRITE — it is the only thing that
+  # writes there, while myTunes keeps its read-only mount.
+  mytunes-ytdl:
+    build:
+      context: ./ytdl
+      dockerfile: Dockerfile
+    image: mytunes-ytdl:latest
+    container_name: mytunes-ytdl
+    restart: unless-stopped
+
+    # The uid that owns the music library, so the files it writes are the
+    # user's own and are readable by myTunes (which runs as a different uid).
+    user: "${MYTUNES_YTDL_UID:-1000}:${MYTUNES_YTDL_GID:-1000}"
+
+    environment:
+      PORT: "8098"
+      MUSIC_ROOT: "/music"
+      # Shared with myTunes. The sidecar can write to the music library, so on
+      # a shared bridge network it is worth requiring a token.
+      YTDL_TOKEN: "${MYTUNES_YTDL_TOKEN:-}"
+      MAX_CONCURRENT: "${MYTUNES_YTDL_MAX_CONCURRENT:-2}"
+      # How many search hits may be resolved individually when YouTube's flat
+      # search omits the channel, and how many at a time. See ytdl/README.md.
+      MAX_SEARCH_RESOLVE: "${MYTUNES_YTDL_MAX_SEARCH_RESOLVE:-10}"
+      SEARCH_RESOLVE_CONCURRENCY: "${MYTUNES_YTDL_SEARCH_CONCURRENCY:-4}"
+      TZ: "${TZ:-UTC}"
+
+    volumes:
+      # Read-WRITE, unlike the myTunes mount above: this is where downloads
+      # land. Partial files live in .mytunes-ytdl/ inside it, which the
+      # scanner skips.
+      - "${MUSIC_PATH:-/mnt/media/music}:/music"
+
+    # Reachable by container name on the internal bridge only. No `ports:`.
+    expose:
+      - "8098"
+
+    networks:
+      - media
+
+    labels:
+      # Never routed from the internet. It can write to the music library.
+      - "traefik.enable=false"
+
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8098/healthz').then(r=>r.json()).then(b=>process.exit(b.status==='ok'?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
+
+    # It writes to /music and to /tmp (yt-dlp's cache, with HOME=/tmp) and
+    # nowhere else.
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=256m
+
+    # ffmpeg remuxing is cheap and so is a download, but a search that has to
+    # resolve its hits spawns several yt-dlp processes at once, each its own
+    # Python interpreter. A stuck job should never take the box down either.
+    deploy:
+      resources:
+        limits:
+          memory: 1g
 
 volumes:
   mytunes-data:

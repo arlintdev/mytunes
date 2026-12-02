@@ -1,0 +1,6 @@
+# The image needs three files; keep everything else out of the build context.
+*.test.mjs
+README.md
+Dockerfile
+.dockerignore
+node_modules

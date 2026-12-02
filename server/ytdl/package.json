@@ -1,0 +1,15 @@
+{
+  "name": "mytunes-ytdl",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "YouTube download sidecar for myTunes: a small HTTP API over yt-dlp and ffmpeg.",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

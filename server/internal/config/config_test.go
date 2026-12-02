@@ -258,3 +258,130 @@ func TestExplicitStreamSecretIsUsedVerbatim(t *testing.T) {
 		t.Errorf("StreamSecret = %q", cfg.StreamSecret)
 	}
 }
+
+// --- provider lists ---------------------------------------------------------
+
+// MYTUNES_PROVIDER grew into a list when a second real provider arrived:
+// Lidarr covers what usenet and Soulseek can find, YouTube covers the rest, and
+// both have to be registered at once so refs minted by either keep routing.
+func TestProviderListIsParsed(t *testing.T) {
+	tests := []struct {
+		name       string
+		value      string
+		extra      map[string]string
+		want       []string
+		wantActive string
+		wantErr    string
+	}{
+		{
+			name: "a single name still works", value: "manual",
+			want: []string{"manual"}, wantActive: "manual",
+		},
+		{
+			name:  "two providers",
+			value: "youtube,lidarr",
+			extra: map[string]string{
+				"MYTUNES_YTDL_URL":       "http://mytunes-ytdl:8098",
+				"MYTUNES_LIDARR_URL":     "http://lidarr:8686",
+				"MYTUNES_LIDARR_API_KEY": "abc123",
+			},
+			want: []string{"youtube", "lidarr"}, wantActive: "youtube",
+		},
+		{
+			name:  "whitespace and case are tolerated",
+			value: " YouTube , Manual ",
+			extra: map[string]string{"MYTUNES_YTDL_URL": "http://mytunes-ytdl:8098"},
+			want:  []string{"youtube", "manual"}, wantActive: "youtube",
+		},
+		{
+			name:  "duplicates collapse",
+			value: "manual,manual",
+			want:  []string{"manual"}, wantActive: "manual",
+		},
+		{
+			name:  "empty entries are dropped",
+			value: "manual,,",
+			want:  []string{"manual"}, wantActive: "manual",
+		},
+		{
+			name:    "an unknown name in the list is named in the error",
+			value:   "manual,soulseek",
+			wantErr: "soulseek",
+		},
+		{
+			name:    "youtube without a sidecar url is refused",
+			value:   "youtube",
+			wantErr: "YTDL_URL",
+		},
+		{
+			name:    "lidarr in a list still needs its credentials",
+			value:   "manual,lidarr",
+			wantErr: "LIDARR_URL",
+		},
+		{
+			name:    "an empty list is refused",
+			value:   " , ",
+			wantErr: "PROVIDER",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env := minimalEnv(t)
+			env["MYTUNES_PROVIDER"] = tc.value
+			env["MYTUNES_YTDL_URL"] = ""
+			env["MYTUNES_YTDL_TOKEN"] = ""
+			for k, v := range tc.extra {
+				env[k] = v
+			}
+			setEnv(t, env)
+
+			cfg, err := config.Load()
+			if tc.wantErr != "" {
+				if err == nil {
+					t.Fatalf("Load accepted MYTUNES_PROVIDER=%q", tc.value)
+				}
+				if !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("error = %q, want it to mention %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if len(cfg.ProviderNames) != len(tc.want) {
+				t.Fatalf("ProviderNames = %v, want %v", cfg.ProviderNames, tc.want)
+			}
+			for i := range tc.want {
+				if cfg.ProviderNames[i] != tc.want[i] {
+					t.Fatalf("ProviderNames = %v, want %v", cfg.ProviderNames, tc.want)
+				}
+			}
+			// The first name is the active provider: the one new searches and
+			// requests go to.
+			if cfg.ProviderName != tc.wantActive {
+				t.Errorf("ProviderName = %q, want %q", cfg.ProviderName, tc.wantActive)
+			}
+		})
+	}
+}
+
+func TestYTDLSettings(t *testing.T) {
+	env := minimalEnv(t)
+	env["MYTUNES_PROVIDER"] = "youtube"
+	env["MYTUNES_YTDL_URL"] = "http://mytunes-ytdl:8098/"
+	env["MYTUNES_YTDL_TOKEN"] = "a-shared-secret"
+	setEnv(t, env)
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	// A trailing slash would double up in every sidecar request path.
+	if cfg.YTDLURL != "http://mytunes-ytdl:8098" {
+		t.Errorf("YTDLURL = %q, want the trailing slash removed", cfg.YTDLURL)
+	}
+	if cfg.YTDLToken != "a-shared-secret" {
+		t.Errorf("YTDLToken = %q", cfg.YTDLToken)
+	}
+}

@@ -14,6 +14,9 @@ mytunes
 bin/
 
 # Not needed to build the server
+# The yt-dlp sidecar is its own image (ytdl/Dockerfile) and must not be part of
+# the Go build context.
+ytdl/
 Dockerfile
 .dockerignore
 docker-compose.yaml

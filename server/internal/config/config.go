@@ -44,7 +44,14 @@ type Config struct {
 	// Provider reconciliation
 	PollInterval time.Duration
 
-	// Active acquisition provider ("lidarr" or "manual").
+	// ProviderNames are the acquisition providers to register, in the order
+	// MYTUNES_PROVIDER listed them. More than one is normal: Lidarr covers
+	// releases it can find on usenet and Soulseek, YouTube covers everything
+	// else, and refs route themselves to whichever minted them.
+	ProviderNames []string
+
+	// ProviderName is the active provider — the one new searches and requests
+	// go to. It is the first entry in ProviderNames.
 	ProviderName string
 
 	// Lidarr provider
@@ -53,6 +60,11 @@ type Config struct {
 	LidarrRootFolder string
 	LidarrQualityID  int
 	LidarrMetadataID int
+
+	// YouTube provider. The Go process never runs yt-dlp itself; it talks to
+	// the mytunes-ytdl sidecar over HTTP on an internal network.
+	YTDLURL   string
+	YTDLToken string
 
 	// Admin bootstrap (optional; only used when the users table is empty).
 	AdminUser     string
@@ -81,8 +93,10 @@ func Load() (*Config, error) {
 		AccessTokenTTL:   15 * time.Minute,
 		RefreshTokenTTL:  30 * 24 * time.Hour,
 		StreamTokenTTL:   time.Hour,
-		ProviderName:     envStr("PROVIDER", "lidarr"),
+		ProviderNames:    splitProviders(envStr("PROVIDER", "lidarr")),
 		LidarrRootFolder: envStr("LIDARR_ROOT_FOLDER", ""),
+		YTDLURL:          strings.TrimRight(envStr("YTDL_URL", ""), "/"),
+		YTDLToken:        envStr("YTDL_TOKEN", ""),
 		AdminUser:        envStr("ADMIN_USER", ""),
 		AdminPassword:    envStr("ADMIN_PASSWORD", ""),
 		LogLevel:         envStr("LOG_LEVEL", "info"),
@@ -134,15 +148,29 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("missing required configuration: %s", strings.Join(missing, ", "))
 	}
 
-	switch c.ProviderName {
-	case "lidarr":
-		if c.LidarrURL == "" || c.LidarrAPIKey == "" {
-			return nil, errors.New("provider \"lidarr\" requires " + envPrefix + "LIDARR_URL and " + envPrefix + "LIDARR_API_KEY (set " + envPrefix + "PROVIDER=manual to run without it)")
-		}
-	case "manual", "fake":
-	default:
-		return nil, fmt.Errorf("unknown %sPROVIDER %q (known: lidarr, manual, fake)", envPrefix, c.ProviderName)
+	// MYTUNES_PROVIDER is a comma-separated list; the first entry is the one
+	// new searches and requests go to, and every entry is registered so that
+	// refs minted earlier keep routing and /healthz reports each backend.
+	if len(c.ProviderNames) == 0 {
+		return nil, fmt.Errorf("%sPROVIDER is empty (known: lidarr, youtube, manual, fake)", envPrefix)
 	}
+	for _, name := range c.ProviderNames {
+		switch name {
+		case "lidarr":
+			if c.LidarrURL == "" || c.LidarrAPIKey == "" {
+				return nil, errors.New("provider \"lidarr\" requires " + envPrefix + "LIDARR_URL and " + envPrefix + "LIDARR_API_KEY (set " + envPrefix + "PROVIDER=manual to run without it)")
+			}
+		case "youtube":
+			if c.YTDLURL == "" {
+				return nil, errors.New("provider \"youtube\" requires " + envPrefix +
+					"YTDL_URL, the mytunes-ytdl sidecar (for example http://mytunes-ytdl:8098)")
+			}
+		case "manual", "fake":
+		default:
+			return nil, fmt.Errorf("unknown %sPROVIDER %q (known: lidarr, youtube, manual, fake)", envPrefix, name)
+		}
+	}
+	c.ProviderName = c.ProviderNames[0]
 
 	if c.MusicRoot, err = filepath.Abs(c.MusicRoot); err != nil {
 		return nil, fmt.Errorf("resolving music root: %w", err)
@@ -224,6 +252,23 @@ func envDur(key string, def time.Duration) (time.Duration, error) {
 		return 0, fmt.Errorf("%s%s must be positive", envPrefix, key)
 	}
 	return d, nil
+}
+
+// splitProviders parses MYTUNES_PROVIDER, which is one name or a
+// comma-separated list ("youtube,lidarr"). Blank entries are dropped and
+// duplicates collapse, so a list a human edited by hand still works.
+func splitProviders(s string) []string {
+	var out []string
+	seen := make(map[string]bool)
+	for _, part := range strings.Split(s, ",") {
+		name := strings.ToLower(strings.TrimSpace(part))
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	return out
 }
 
 func firstNonEmpty(vals ...string) string {

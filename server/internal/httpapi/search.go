@@ -75,8 +75,11 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) error {
 		}
 		// §4: album_id is non-null only when in_library is true, so the app
 		// can open the record it already owns rather than showing a dead end.
-		// Artist-type results have no single album and stay null.
-		if results[i].Type == provider.KindAlbum && results[i].Title != "" && results[i].Artist != "" {
+		// Artist-type results have no single album and stay null. A video
+		// result is checked the same way as an album: it lands in the library
+		// as its own single-track album, so (artist, title) identifies it.
+		if (results[i].Type == provider.KindAlbum || results[i].Type == provider.KindVideo) &&
+			results[i].Title != "" && results[i].Artist != "" {
 			if album, err := s.Store.FindAlbum(r.Context(), results[i].Artist, results[i].Title); err == nil {
 				results[i].InLibrary = true
 				id := album.ID

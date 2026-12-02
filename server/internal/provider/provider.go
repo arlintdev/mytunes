@@ -27,12 +27,20 @@ import (
 )
 
 // Kind is the sort of thing being searched for or requested.
+//
+// KindVideo exists because not every catalogue is organised as artists and
+// albums. A YouTube upload is one piece of audio with a title and a channel and
+// no release it belongs to; forcing it to call itself an album would be a lie
+// told to every client. It is a requestable kind: a video lands in the library
+// as a single-track album, so the library stays artists-and-albums even though
+// the catalogue was not.
 type Kind string
 
 const (
 	KindAll    Kind = "all"
 	KindArtist Kind = "artist"
 	KindAlbum  Kind = "album"
+	KindVideo  Kind = "video"
 )
 
 // ParseKind validates a `type` query parameter. An empty value means KindAll.
@@ -44,8 +52,10 @@ func ParseKind(s string) (Kind, error) {
 		return KindArtist, nil
 	case KindAlbum:
 		return KindAlbum, nil
+	case KindVideo:
+		return KindVideo, nil
 	}
-	return "", fmt.Errorf("unknown type %q (want artist, album or all)", s)
+	return "", fmt.Errorf("unknown type %q (want artist, album, video or all)", s)
 }
 
 // Errors returned by implementations. Callers must test these with errors.Is.
@@ -150,7 +160,7 @@ func ParseRef(ref string) (Ref, error) {
 		return Ref{}, fmt.Errorf("malformed ref %q: %w", ref, err)
 	}
 	if kind == KindAll {
-		return Ref{}, fmt.Errorf("malformed ref %q: kind must be artist or album", ref)
+		return Ref{}, fmt.Errorf("malformed ref %q: kind must be artist, album or video", ref)
 	}
 	return Ref{Provider: parts[1], Kind: kind, ID: parts[3]}, nil
 }

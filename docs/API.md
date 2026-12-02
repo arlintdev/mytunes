@@ -100,8 +100,13 @@ fetches one on login, caches it, and refreshes it when a media request returns
 
 ## 4. Search and requests
 
-### `GET /search?q=<query>&type=<artist|album|all>&limit=<n>`
+### `GET /search?q=<query>&type=<artist|album|video|all>&limit=<n>`
 Proxies to the active provider. `limit` defaults to 25, max 100.
+
+`type` filters what the provider looks for. `video` was added in v1 for
+providers whose catalogue is single pieces of audio rather than releases — see
+§10.10. A provider that has nothing of the requested type returns no results,
+which is not an error.
 
 → `200`
 ```json
@@ -132,7 +137,13 @@ duplicates.
 only when `in_library` is true. Without it a result marked "in library" is a
 dead end in the UI — the app knows the user already has the record but has no
 way to open it. It is nullable for artist-type results and for any backend that
-cannot cheaply resolve it.
+cannot cheaply resolve it. A `video` result resolves it the same way an album
+result does, because a video lands in the library as a single-track album.
+
+`type` is one of `album`, `artist` or `video`, and **the app must treat an
+unrecognised value as `album`** rather than failing to decode — the same
+forward-compatibility rule the status values get below, for the same reason:
+new providers must not break shipped apps.
 
 ### `POST /requests`
 ```json
@@ -319,13 +330,23 @@ type Provider interface {
 ```
 
 `ref` strings are namespaced `provider:<name>:<kind>:<id>` so the registry can
-route them. A provider that cannot search still satisfies the interface by
-returning `ErrUnsupported`, which the API surfaces as `provider_unavailable`.
+route them. `<kind>` is `artist`, `album` or `video`. A provider that cannot
+search still satisfies the interface by returning `ErrUnsupported`, which the
+API surfaces as `provider_unavailable`.
 
-Lidarr is the only implementation in v1. A poller reconciles open requests
-against provider status on an interval, and the library scanner marks a request
-`available` once matching audio appears on disk — so a request still completes
-even if the provider loses track of it.
+A poller reconciles open requests against provider status on an interval, and
+the library scanner marks a request `available` once matching audio appears on
+disk — so a request still completes even if the provider loses track of it. A
+provider never reports `available` itself; only the library decides what is
+playable.
+
+**Implementations.** `lidarr` (Lidarr v1 API), `youtube` (YouTube, through the
+`mytunes-ytdl` sidecar), `manual` (acquires nothing; a request waits for the
+scanner) and `fake` (in-memory, development only). More than one can be
+registered at once: `MYTUNES_PROVIDER` is a comma-separated list whose first
+entry serves new searches and requests, while every entry stays registered so
+refs minted by any of them keep routing and `/healthz` reports each separately.
+All of them pass one shared conformance suite.
 
 ---
 
@@ -429,3 +450,29 @@ the endpoint answers `302` redirecting to it rather than proxying a third-party
 URL through the server. Clients must follow redirects on artwork requests —
 `URLSession` and `AVPlayer` both do by default. `404` when there is no artwork
 at all, per §5.
+
+### 10.10 The `video` result type and kind — added
+
+Added with the YouTube provider. YouTube's catalogue is not artists and albums:
+an upload is one piece of audio with a title and a channel and no release it
+belongs to. Calling that an `album` would be a lie told to every client, so
+`video` is a third value for a search result's `type` and a third `<kind>` in a
+`ref` (`provider:youtube:video:<id>`).
+
+For clients this changes nothing that was not already required:
+
+- `type` is an opaque label for display. An unrecognised value renders as an
+  album, it never fails to decode.
+- `GET /search?type=video` is accepted; `type=album` is unchanged.
+- A video is **requested** exactly like an album — `POST /requests` with the
+  `ref` — and goes through the same status lifecycle.
+- In the library a video becomes a single-track album, so `album_id`,
+  `/library/albums/{id}` and streaming are all unchanged. There is no "video"
+  anywhere in the library model, and no video is ever played: only the audio is
+  downloaded.
+
+Why a single-track album rather than an album named after the channel or a
+bucket called "YouTube": the library is keyed on *(artist, album)* and an open
+request records *(artist, title)*, which is what lets the scanner complete a
+request without the provider's help (§9). A shared bucket album would never
+match, and the request could never reconcile.

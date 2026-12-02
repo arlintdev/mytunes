@@ -50,11 +50,17 @@ internal/
   model/                  domain types; the JSON tags here are the wire format
   provider/               the Provider interface and the ref-routing registry
     lidarr/               Lidarr v1 implementation
+    youtube/              YouTube implementation: an HTTP client to the
+                          mytunes-ytdl sidecar, with the title-cleaning and
+                          path-sanitising rules
+      ytdltest/           a fake sidecar, so provider tests need no network
     manual/               no-op implementation (see below)
     fake/                 scriptable in-memory implementation, for tests
   reconcile/              poller reconciling open requests against providers
   store/                  SQLite persistence (pure Go, no cgo)
   testaudio/              builds real container bytes for tests
+ytdl/                     the mytunes-ytdl sidecar: a small Node service over
+                          yt-dlp and ffmpeg, its own container, not Go
 ```
 
 ### Why there is a `manual` provider
@@ -66,6 +72,75 @@ implementation. One implementation behind an interface proves nothing; the
 interface is just a Lidarr-shaped hole. `manual` is about eighty lines, mentions
 no HTTP, and passes the same conformance suite as the others. If it could not be
 written cleanly, the abstraction would be wrong.
+
+### The YouTube provider, and why it has a sidecar
+
+`youtube` is the second real provider, and it exists because the first one's
+coverage ran out: usenet indexers advertise music categories and return almost
+nothing for it, Soulseek needs you to share before anyone will send you
+anything, and between them a lot of perfectly ordinary music was unobtainable.
+YouTube has essentially all of it.
+
+yt-dlp needs Python, ffmpeg and a JavaScript runtime — YouTube gates playback
+behind a player challenge that has to be *executed*. The myTunes image is `FROM
+scratch`: a 20 MB static binary, non-root, read-only rootfs, `cap_drop: ALL`.
+Adding that toolchain to it would trade the whole hardening posture for one
+provider.
+
+So the tools live in a sidecar, `mytunes-ytdl` ([`ytdl/`](ytdl/)), and
+`internal/provider/youtube` is a plain HTTP client of it — **no `exec`, no
+binary dependencies**, which is what keeps "a provider is one new package plus
+one registry line" true. The split also means:
+
+- myTunes keeps its **read-only** music mount. The sidecar holds the only
+  read-write one, so the thing that can write to your music is a 400-line
+  service with no API surface of its own, not the server the internet talks to.
+- The sidecar has no Traefik route and no published port. It is reachable by
+  container name on the internal bridge only.
+- yt-dlp can be updated on its own cadence (YouTube breaks it every few
+  months) without rebuilding the API server.
+
+Three things about the provider are worth knowing:
+
+**A video is filed as a single-track album.** `Artist/Title/Title.opus`, tagged
+`artist`/`album`/`title`, with the thumbnail as `cover.jpg`. Not a bucket album
+called "YouTube", and not the real album name even when YouTube Music supplies
+one — the library is keyed on *(artist, album)* and an open request records
+*(artist, title)*, so anything else would stop the scanner ever reconciling the
+request. That reconcile path is the one the `manual` provider already relies on;
+nothing new was added for YouTube.
+
+**The audio is not transcoded.** YouTube serves Opus; `yt-dlp -x --audio-format
+best` remuxes it into an `.opus` container with `ffmpeg -c copy`, which the
+scanner already reads. The only case that re-encodes is a container myTunes
+cannot scan at all, and the sidecar logs when that happens.
+
+**Titles are cleaned and paths are sanitised.** "RADIOHEAD - Nude (Official
+Music Video) [HD]" becomes `Radiohead/Nude/Nude.opus`; "(feat. …)", "(Live
+…)" and "(Remix)" are kept, because they say which recording it is. A video
+title can also contain `/`, `..`, newlines, control characters and 400
+characters of unicode, and it ends up as a path on the filesystem that holds
+your actual music — so sanitising is table-driven tested against all of that,
+in `internal/provider/youtube/names_test.go`, and checked again inside the
+sidecar.
+
+To turn it on:
+
+```sh
+# .env
+MYTUNES_PROVIDER=youtube,lidarr
+MYTUNES_YTDL_URL=http://mytunes-ytdl:8098
+MYTUNES_YTDL_TOKEN=$(openssl rand -hex 32)   # also the sidecar's YTDL_TOKEN
+```
+
+```sh
+docker build -t mytunes-ytdl:latest ./ytdl
+docker compose up -d --no-deps mytunes-ytdl mytunes
+curl -s localhost:8080/healthz | jq .providers
+```
+
+The sidecar's API, its configuration and what a download actually does are in
+[`ytdl/README.md`](ytdl/README.md).
 
 ### No cgo
 
@@ -95,12 +170,14 @@ falls back to the default instead of binding port 80.
 | `MYTUNES_LISTEN_ADDR` | `:8080` | |
 | `MYTUNES_MUSIC_ROOT` | `/mnt/media/music` | Read-only. Must exist at startup. |
 | `MYTUNES_DATA_DIR` | `/var/lib/mytunes` | Database and artwork cache. Must persist. |
-| `MYTUNES_PROVIDER` | `lidarr` | `lidarr`, `manual`, or `fake` (development only — see below). |
+| `MYTUNES_PROVIDER` | `lidarr` | Comma-separated list of `lidarr`, `youtube`, `manual` and `fake` (development only — see below). The **first** is active: it serves new searches and requests. Every one listed is registered, so refs minted by any of them keep routing and `/healthz` reports each separately. `youtube,lidarr` is a sensible pair. |
 | `MYTUNES_LIDARR_URL` | — | Required when provider is `lidarr`. Also accepts the unprefixed `LIDARR_URL`. |
 | `MYTUNES_LIDARR_API_KEY` | — | Likewise; also `LIDARR_API_KEY`. |
 | `MYTUNES_LIDARR_ROOT_FOLDER` | Lidarr's first | Where Lidarr files new artists. |
 | `MYTUNES_LIDARR_QUALITY_PROFILE_ID` | `1` | Used when adding an artist. |
 | `MYTUNES_LIDARR_METADATA_PROFILE_ID` | `1` | Likewise. |
+| `MYTUNES_YTDL_URL` | — | Required when `youtube` is in the list: the `mytunes-ytdl` sidecar, e.g. `http://mytunes-ytdl:8098`. |
+| `MYTUNES_YTDL_TOKEN` | — | Bearer token for the sidecar. Must match the sidecar's own `YTDL_TOKEN`. Optional, but the sidecar can write to the music library, so set it. |
 | `MYTUNES_SCAN_INTERVAL` | `1h` | Go duration. Must be positive. |
 | `MYTUNES_SCAN_ON_START` | `true` | Scan once at startup. |
 | `MYTUNES_POLL_INTERVAL` | `30s` | How often open requests are reconciled. |
@@ -114,14 +191,36 @@ Generate the secrets with:
 openssl rand -hex 32
 ```
 
-### First run and the admin bootstrap
+### The admin account and the environment
 
-If the users table is empty at startup and `MYTUNES_ADMIN_USER` and
-`MYTUNES_ADMIN_PASSWORD` are both set, that account is created as an
-administrator and the fact is logged at `warn`. Once you have logged in, remove
-both variables — leaving a password in the environment serves no further
-purpose. If no users exist and the variables are absent, the server starts and
-logs a warning that nobody can log in.
+`MYTUNES_ADMIN_USER` and `MYTUNES_ADMIN_PASSWORD` are **declarative, not
+create-once**. Every boot reconciles the account against them:
+
+| State at startup | What happens |
+| --- | --- |
+| The account does not exist | It is created as an administrator, logged at `warn`. |
+| It exists, password matches | Nothing. No write, no log, existing sessions keep working. |
+| It exists, password differs | The password is reset and **every refresh token for that account is revoked**, logged at `warn`. |
+| The variables are unset | The account is left completely alone. With no users at all, a warning says nobody can log in. |
+
+This is how you recover or rotate the password: edit the variable, restart the
+container. There is no need to delete the database, and nothing else in it is
+touched — playlists, favourites and play history all survive.
+
+```sh
+# Change the password and restart. The new one takes effect immediately.
+sed -i 's/^MYTUNES_ADMIN_PASSWORD=.*/MYTUNES_ADMIN_PASSWORD=new-password-here/' .env
+docker compose up -d --no-deps --force-recreate mytunes
+```
+
+Because a reset revokes refresh tokens, every signed-in client has to log in
+again — which is the point when the reason for the change is a leaked password.
+
+**The trade-off:** while `MYTUNES_ADMIN_PASSWORD` is set it is authoritative, so
+a password changed by any other means is reverted on the next restart. Unset
+the variable to hand control back to the application. The minimum length is 8
+characters; a shorter one fails the boot loudly rather than silently leaving
+the old password in place.
 
 ---
 
@@ -195,7 +294,14 @@ stack, so that myTunes and Lidarr share a bridge network and myTunes can reach
 Lidarr by container name. It joins an `external` network called `media`; drop
 that line to let compose create one.
 
-The music volume is mounted read-only: myTunes only ever reads audio. The data
+The compose fragment defines two services: `mytunes` and the `mytunes-ytdl`
+sidecar. Bring one up on its own with
+`docker compose up -d --no-deps mytunes`; a bare `up -d` in a merged stack
+would recreate every other service in it.
+
+The myTunes music volume is mounted **read-only**: myTunes only ever reads
+audio. The sidecar's mount of the same directory is read-write, because that is
+where downloads land, and it is the only service with write access. The data
 volume must persist — losing it loses accounts, playlists and play history. The
 library itself is disposable, since the next scan rebuilds it from disk.
 
@@ -233,7 +339,15 @@ The areas worth knowing about:
   multi-range and past-EOF ranges, asserting the exact `Content-Range` and the
   returned bytes. This is where streaming bugs hide.
 - **The provider interface**: one conformance suite run against every
-  implementation, plus the Lidarr adapter against a stub Lidarr API.
+  implementation, plus the Lidarr adapter against a stub Lidarr API and the
+  YouTube provider against a stub sidecar (`provider/youtube/ytdltest`). No
+  provider test touches the network: a test that depends on a YouTube video
+  still existing is not a test.
+- **Title cleaning and path sanitising**: table-driven over hostile input —
+  `../`, absolute paths, embedded newlines and NULs, zero-width and bidi
+  runes, 500-character names, CJK — asserting the invariants (never empty,
+  never a separator, never a leading dot, never over the byte cap) for every
+  case, not just the ones with an expected value.
 - **Reconciliation**: that a request completes when the audio appears even
   though the provider has forgotten it, and that a provider cannot drag an
   already-available request backwards.
@@ -278,7 +392,9 @@ The rules:
   The API layer fills those in — a provider has no idea what is in the library.
 
 **2. Register it.** One line in `buildRegistry` in `cmd/mytunes/main.go`, and
-one case in the `switch` in `config.Load` that validates `MYTUNES_PROVIDER`.
+one case in the `switch` in `config.Load` that validates `MYTUNES_PROVIDER`
+(which is a list, so a new provider can be added alongside the existing ones
+rather than replacing one).
 
 **3. Add it to the conformance suite.** In
 `internal/provider/provider_test.go`, add an entry to the `impls` table in

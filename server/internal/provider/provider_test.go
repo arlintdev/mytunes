@@ -8,7 +8,13 @@ import (
 	"github.com/austinarlint/mytunes/server/internal/provider"
 	"github.com/austinarlint/mytunes/server/internal/provider/fake"
 	"github.com/austinarlint/mytunes/server/internal/provider/manual"
+	"github.com/austinarlint/mytunes/server/internal/provider/youtube"
+	"github.com/austinarlint/mytunes/server/internal/provider/youtube/ytdltest"
 )
+
+// youtubeVideoID is a well-formed YouTube id (11 characters of base64url) for
+// the stub sidecar's single catalogue entry.
+const youtubeVideoID = "dQw4w9WgXcQ"
 
 func TestParseRef(t *testing.T) {
 	tests := []struct {
@@ -213,7 +219,9 @@ func TestRegistryHealthReportsEachProvider(t *testing.T) {
 func TestProviderConformance(t *testing.T) {
 	impls := []struct {
 		name string
-		make func() provider.Provider
+		// make builds the implementation. It takes *testing.T so an
+		// implementation that needs a stub backend can register its cleanup.
+		make func(*testing.T) provider.Provider
 		// canSearch is false for providers that legitimately return
 		// ErrUnsupported from Search.
 		canSearch bool
@@ -222,7 +230,7 @@ func TestProviderConformance(t *testing.T) {
 	}{
 		{
 			name: "fake",
-			make: func() provider.Provider {
+			make: func(*testing.T) provider.Provider {
 				return fake.New().Seed(fake.Album{ID: "a1", Title: "In Rainbows", Artist: "Radiohead", Year: 2007})
 			},
 			canSearch: true,
@@ -232,10 +240,33 @@ func TestProviderConformance(t *testing.T) {
 		},
 		{
 			name:      "manual",
-			make:      func() provider.Provider { return manual.New() },
+			make:      func(*testing.T) provider.Provider { return manual.New() },
 			canSearch: false,
 			requestRef: func(p provider.Provider) string {
 				return provider.MakeRef(p.Name(), provider.KindAlbum, "Radiohead - In Rainbows")
+			},
+		},
+		{
+			// The YouTube provider runs against a fake sidecar on localhost,
+			// never the real YouTube: a conformance run must not depend on a
+			// video still existing, or on there being a network at all.
+			name: "youtube",
+			make: func(t *testing.T) provider.Provider {
+				sidecar := ytdltest.New(ytdltest.Video{
+					ID:      youtubeVideoID,
+					Title:   "Radiohead - In Rainbows (Official Audio)",
+					Channel: "Radiohead - Topic",
+				})
+				t.Cleanup(sidecar.Close)
+				p, err := youtube.New(youtube.Options{BaseURL: sidecar.URL})
+				if err != nil {
+					t.Fatalf("youtube.New: %v", err)
+				}
+				return p
+			},
+			canSearch: true,
+			requestRef: func(p provider.Provider) string {
+				return provider.MakeRef(p.Name(), provider.KindVideo, youtubeVideoID)
 			},
 		},
 	}
@@ -243,7 +274,7 @@ func TestProviderConformance(t *testing.T) {
 	for _, impl := range impls {
 		t.Run(impl.name, func(t *testing.T) {
 			ctx := context.Background()
-			p := impl.make()
+			p := impl.make(t)
 
 			if p.Name() == "" {
 				t.Fatal("Name() is empty; refs would be unroutable")
