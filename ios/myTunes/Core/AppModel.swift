@@ -293,6 +293,7 @@ final class AppModel {
         tabs = TabViewModels(api: client, offline: offline)
         player.replaceAPI(client)
         offline.replaceAPI(client)
+        handoff.replaceAPI(client)
         isHandlingExpiry = false
         await installSessionExpiryHandler()
         // Honour an already-on preference for the item login just wrote.
@@ -313,6 +314,7 @@ final class AppModel {
         tabs = TabViewModels(api: mock, offline: offline)
         player.replaceAPI(mock)
         offline.replaceAPI(mock)
+        handoff.replaceAPI(mock)
         phase = .signedIn(User(id: 1, username: "demo", displayName: "Demo", isAdmin: true))
         await refreshServerState()
     }
@@ -335,6 +337,7 @@ final class AppModel {
         tabs = TabViewModels(api: mock, offline: offline)
         player.replaceAPI(mock)
         offline.replaceAPI(mock)
+        handoff.replaceAPI(mock)
         phase = .signedOut
     }
 

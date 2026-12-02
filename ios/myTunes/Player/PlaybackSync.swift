@@ -75,9 +75,26 @@ final class PlaybackSync {
         self.player = player
     }
 
-    func update(api: any MyTunesAPI, player: PlayerEngine?) {
+    /// Points the heartbeat at a new client, as `PlayerEngine.replaceAPI` does.
+    ///
+    /// Signing in builds a fresh `APIClient` for the server that was entered,
+    /// and anything still holding the launch-time one is talking to the wrong
+    /// place — or to nowhere, on a first run. Named to match the two siblings
+    /// so the next thing added beside them is harder to forget.
+    ///
+    /// The loop is restarted rather than left running: it is mid-`sleep` with
+    /// the old client captured, and the first report after a sign-in is the
+    /// one that puts this device in the list.
+    func replaceAPI(_ api: any MyTunesAPI) {
         self.api = api
-        self.player = player
+        devices = []
+        elsewhere = nil
+        isActive = true
+        lastError = nil
+        if loop != nil {
+            stop()
+            start()
+        }
     }
 
     // MARK: Lifecycle
@@ -154,6 +171,13 @@ final class PlaybackSync {
             log.debug("Heartbeat failed: \(self.lastError ?? "", privacy: .public)")
         }
     }
+
+    #if DEBUG
+    /// One heartbeat, awaited. The loop's sleeps make the real thing
+    /// untestable without either a clock abstraction or a test that waits
+    /// seconds, and what is worth asserting here is what a beat *does*.
+    func beatForTesting() async { await beat() }
+    #endif
 
     // MARK: Transfers
 

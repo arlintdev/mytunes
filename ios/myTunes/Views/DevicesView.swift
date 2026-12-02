@@ -124,11 +124,25 @@ struct DevicesSheet: View {
             }
             .overlay {
                 if sync.devices.isEmpty {
-                    EmptyStateView(
-                        icon: "waveform",
-                        title: "No other devices",
-                        message: "Sign in to myTunes somewhere else and it will appear here."
-                    )
+                    // The distinction this draws is the one that matters here.
+                    // A heartbeat that cannot reach the server leaves exactly
+                    // the same empty list as a household with one device, and
+                    // the first version of this screen showed the same
+                    // reassuring sentence for both — so a completely broken
+                    // feature looked like a working one with nothing to say.
+                    if let error = sync.lastError {
+                        EmptyStateView(
+                            icon: "exclamationmark.triangle",
+                            title: "Cannot reach the server",
+                            message: "Devices cannot be listed: \(error)"
+                        )
+                    } else {
+                        EmptyStateView(
+                            icon: "waveform",
+                            title: "No other devices",
+                            message: "Sign in to myTunes somewhere else and it will appear here."
+                        )
+                    }
                 }
             }
         }
