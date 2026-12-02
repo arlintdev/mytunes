@@ -92,9 +92,12 @@ So the tools live in a sidecar, `mytunes-ytdl` ([`ytdl/`](ytdl/)), and
 binary dependencies**, which is what keeps "a provider is one new package plus
 one registry line" true. The split also means:
 
-- myTunes keeps its **read-only** music mount. The sidecar holds the only
-  read-write one, so the thing that can write to your music is a 400-line
-  service with no API surface of its own, not the server the internet talks to.
+- The sidecar holds the only mount that *writes media*, so the thing that can
+  add to your music is a 400-line service with no API surface of its own, not
+  the server the internet talks to. myTunes creates nothing in the music tree
+  and modifies nothing in it; the one write it makes is moving a file a user
+  explicitly deleted out of the library (see
+  [Deleting](#deleting-from-the-library)).
 - The sidecar has no Traefik route and no published port. It is reachable by
   container name on the internal bridge only.
 - yt-dlp can be updated on its own cadence (YouTube breaks it every few
@@ -180,10 +183,12 @@ falls back to the default instead of binding port 80.
 | `MYTUNES_YTDL_TOKEN` | — | Bearer token for the sidecar. Must match the sidecar's own `YTDL_TOKEN`. Optional, but the sidecar can write to the music library, so set it. |
 | `MYTUNES_ACCESS_TOKEN_TTL` | `1h` | Access token lifetime, reported as `expires_in`. Shorter means more refreshes; see docs/API.md 10.11. |
 | `MYTUNES_REFRESH_GRACE` | `10s` | How long after rotation a refresh token's immediate predecessor may still be presented without being treated as a replay. `0` disables it. Protects a client whose concurrent refreshes race; genuine reuse still revokes every session. |
-| `MYTUNES_SCAN_INTERVAL` | `1h` | Go duration. Must be positive. |
+| `MYTUNES_SCAN_INTERVAL` | `1h` | Go duration. Must be positive. Also the tick that sweeps expired deletions. |
 | `MYTUNES_SCAN_ON_START` | `true` | Scan once at startup. |
 | `MYTUNES_SCAN_DEBOUNCE` | `2s` | How long a scan triggered by a finished download waits for further completions, so a batch costs one scan. |
 | `MYTUNES_POLL_INTERVAL` | `30s` | How often open requests are reconciled, and so how quickly a finished download is noticed. |
+| `MYTUNES_TRASH_DIR` | `<data dir>/trash` | Where a deleted track's audio is moved. **Must be outside `MYTUNES_MUSIC_ROOT`** — the server refuses to boot otherwise, because the scanner would re-index deleted files. |
+| `MYTUNES_TRASH_RETENTION` | `720h` | How long a deleted file is kept before the scan tick removes it. Must be positive: a zero retention is unlink wearing a disguise. |
 | `MYTUNES_ADMIN_USER` | — | See [bootstrap](#first-run-and-the-admin-bootstrap). |
 | `MYTUNES_ADMIN_PASSWORD` | — | Min 8 chars. |
 | `MYTUNES_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`. |
@@ -302,11 +307,65 @@ sidecar. Bring one up on its own with
 `docker compose up -d --no-deps mytunes`; a bare `up -d` in a merged stack
 would recreate every other service in it.
 
-The myTunes music volume is mounted **read-only**: myTunes only ever reads
-audio. The sidecar's mount of the same directory is read-write, because that is
-where downloads land, and it is the only service with write access. The data
-volume must persist — losing it loses accounts, playlists and play history. The
-library itself is disposable, since the next scan rebuilds it from disk.
+The sidecar's mount of the music directory is read-write because that is where
+downloads land, and it remains the only service that *writes media*. myTunes'
+own mount is read-write for exactly one operation — moving a deleted file out
+of the library — and nothing else; make it `:ro` to forbid deleting, and
+everything but the two delete endpoints works unchanged.
+
+`user:` matters for the same reason. Deleting unlinks a file from the album
+directory holding it, which needs write permission on that directory, and
+album directories are created by whichever provider wrote the audio, owned by
+it and usually mode 755. So myTunes runs as the uid that owns the music tree
+(`MYTUNES_UID`/`MYTUNES_GID`, default `1000`) rather than the 65532 baked into
+the image. If the data volume was created under another uid, chown it once:
+
+```sh
+docker run --rm -v usenet_mytunes-data:/d alpine chown -R 1000:1000 /d
+```
+
+The data volume must persist — losing it loses accounts, playlists and play
+history. The library itself is disposable, since the next scan rebuilds it from
+disk. The trash directory lives on the data volume by default; if that volume
+is small, point `MYTUNES_TRASH_DIR` at a directory beside the music tree —
+never inside it.
+
+---
+
+## Deleting from the library
+
+`DELETE /api/v1/library/tracks/{id}` and `DELETE /api/v1/library/albums/{id}`,
+both `204`. The contract is `docs/API.md` §10.14; the short version:
+
+**Delete moves audio out of the music root, it does not unlink it.** The
+gesture that triggers it is a swipe on a phone, so it has to be recoverable.
+Each delete writes one batch under `MYTUNES_TRASH_DIR`:
+
+```
+<trash dir>/20261202T174500Z-3f9c1a/
+    manifest.json          when, by whom, which rows, every original path
+    files/<path relative to the music root>
+```
+
+Restore one by copying it back; the next scan re-indexes it:
+
+```sh
+cp -a "<trash dir>/20261202T174500Z-3f9c1a/files/." /mnt/media/music/
+curl -fsS -XPOST -H "Authorization: Bearer $TOKEN"   http://localhost:8097/api/v1/admin/scan?wait=true
+```
+
+Batches past `MYTUNES_TRASH_RETENTION` are removed at the end of a full library
+scan, so the retention needs no timer of its own.
+
+Removing a track also removes its playlist entries, favourites and history
+across every user, then the album if it has no tracks left, then the artist if
+they have no albums left, and resolves any request that pointed at the album to
+`cancelled`. A path that does not resolve to a regular file inside the music
+root is refused and logged, and nothing is touched.
+
+A deleted track stays deleted because its file is no longer in the music root
+at all — there is nothing for a scan to find. Nothing is marked as deleted and
+nothing needs to be.
 
 ---
 

@@ -28,6 +28,23 @@ type Config struct {
 	DBPath       string
 	ArtworkCache string
 
+	// TrashDir is where a deleted track's audio is moved to. It defaults to a
+	// directory under DataDir and is deliberately *outside* MusicRoot: the
+	// scanner indexes everything it finds in the music tree, so a trash
+	// directory inside it would be re-indexed and the delete would undo itself
+	// on the next sweep.
+	//
+	// It is overridable (MYTUNES_TRASH_DIR) because the data directory is
+	// usually a small volume holding a database, while the music tree is on
+	// bulk storage. A deployment that deletes a lot wants the trash on the big
+	// disk, in a sibling of the music root rather than inside it.
+	TrashDir string
+
+	// TrashRetention is how long a deleted file is kept before the scan tick
+	// sweeps it. Zero is not accepted: "delete" in this product means "move to
+	// trash", and a zero retention would quietly turn it back into unlink.
+	TrashRetention time.Duration
+
 	// Secrets
 	JWTSecret    []byte
 	StreamSecret []byte
@@ -180,6 +197,13 @@ func Load() (*Config, error) {
 	if c.PollInterval, err = envDur("POLL_INTERVAL", 30*time.Second); err != nil {
 		return nil, err
 	}
+	// Thirty days. Long enough that a mistap discovered a fortnight later is
+	// still recoverable, short enough that the space comes back without anyone
+	// having to think about it. envDur rejects zero and negatives, which is
+	// what keeps "delete" from degrading into unlink by misconfiguration.
+	if c.TrashRetention, err = envDur("TRASH_RETENTION", 30*24*time.Hour); err != nil {
+		return nil, err
+	}
 	if c.LidarrQualityID, err = envInt("LIDARR_QUALITY_PROFILE_ID", 1); err != nil {
 		return nil, err
 	}
@@ -230,13 +254,34 @@ func Load() (*Config, error) {
 	c.DBPath = filepath.Join(c.DataDir, "mytunes.db")
 	c.ArtworkCache = filepath.Join(c.DataDir, "artwork")
 
+	if c.TrashDir = envStr("TRASH_DIR", ""); c.TrashDir == "" {
+		c.TrashDir = filepath.Join(c.DataDir, "trash")
+	}
+	if c.TrashDir, err = filepath.Abs(c.TrashDir); err != nil {
+		return nil, fmt.Errorf("resolving trash dir: %w", err)
+	}
+	// The one thing a trash directory must not be is inside the library: the
+	// scanner would index it and the next sweep would resurrect everything
+	// deleted. Refuse at startup rather than discover it a month later.
+	if rel, relErr := filepath.Rel(c.MusicRoot, c.TrashDir); relErr == nil &&
+		rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil, fmt.Errorf("%sTRASH_DIR (%s) must not be inside %sMUSIC_ROOT (%s): the library scanner would re-index deleted files",
+			envPrefix, c.TrashDir, envPrefix, c.MusicRoot)
+	}
+
 	return c, nil
 }
 
 // EnsureDirs creates the data directory tree and verifies the music root is
-// readable. The music root is only required to be readable, never writable.
+// readable.
+//
+// The music root is only required to be *readable* here, and still is: a
+// server whose library mount is read-only boots, scans and serves exactly as
+// before. Deleting is the one operation that needs to write there, and it is
+// the delete path — not startup — that discovers it cannot, so a deployment
+// that never deletes never has to grant it.
 func (c *Config) EnsureDirs() error {
-	for _, d := range []string{c.DataDir, c.ArtworkCache} {
+	for _, d := range []string{c.DataDir, c.ArtworkCache, c.TrashDir} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return fmt.Errorf("creating %s: %w", d, err)
 		}

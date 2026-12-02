@@ -148,9 +148,22 @@ still exists, or was ever installed.
 ## Writing into the library
 
 Providers that write audio need the music root mounted **read-write**. myTunes
-keeps its own mount **read-only** — it reads and indexes, it never writes
-media. That asymmetry is intentional: a compromised or buggy provider cannot
+**creates nothing in the music tree and modifies nothing in it** — it reads and
+indexes. That asymmetry is intentional: a compromised or buggy provider cannot
 corrupt the library through the server.
+
+There is exactly one exception, added with the delete endpoints, and it is
+worth stating precisely because this paragraph used to say the mount was
+read-only: **myTunes moves a file out of the music tree when a user explicitly
+deletes it** (`DELETE /api/v1/library/tracks/{id}`, `docs/API.md` §10.14). It
+moves it to a trash directory outside the music root and sweeps it after a
+retention period; it never writes *into* the library, never overwrites and
+never unlinks directly.
+
+So the mount can no longer be `:ro` on a deployment that wants delete to work.
+A deployment that does not keeps the read-only mount and loses nothing but
+those two endpoints, which fail loudly rather than appearing to succeed.
+Providers are still the only thing that writes media.
 
 Providers must:
 

@@ -29,6 +29,7 @@ import (
 	"github.com/austinarlint/mytunes/server/internal/provider/manual"
 	"github.com/austinarlint/mytunes/server/internal/store"
 	"github.com/austinarlint/mytunes/server/internal/testaudio"
+	"github.com/austinarlint/mytunes/server/internal/trash"
 )
 
 const (
@@ -46,7 +47,9 @@ type env struct {
 	scanner  *library.Scanner
 	fake     *fake.Provider
 	limiter  *auth.LoginLimiter
+	remover  *library.Remover
 	musicDir string
+	trashDir string
 	cfg      *config.Config
 
 	// Track ids from the fixture library, in album order.
@@ -86,6 +89,8 @@ func newEnv(t *testing.T) *env {
 		StreamTokenTTL:  time.Hour,
 		RefreshGrace:    10 * time.Second,
 		ProviderName:    fake.Name,
+		TrashDir:        filepath.Join(dataDir, "trash"),
+		TrashRetention:  30 * 24 * time.Hour,
 	}
 
 	signer, err := auth.NewSigner([]byte("a-sufficiently-long-test-jwt-secret"), cfg.AccessTokenTTL)
@@ -119,7 +124,13 @@ func newEnv(t *testing.T) *env {
 	}
 
 	quiet := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelError}))
-	scanner := library.NewScanner(st, musicDir, quiet)
+
+	// Deleting moves audio out of the music root and into this bin, which the
+	// scan tick sweeps once the retention is up.
+	bin := trash.New(cfg.TrashDir, musicDir, cfg.TrashRetention, quiet)
+	remover := library.NewRemover(st, bin, musicDir, quiet)
+
+	scanner := library.NewScanner(st, musicDir, quiet).WithSweeper(remover)
 	if _, err := scanner.Scan(ctx); err != nil {
 		t.Fatalf("initial scan: %v", err)
 	}
@@ -132,6 +143,7 @@ func newEnv(t *testing.T) *env {
 		Limiter:      limiter,
 		Registry:     registry,
 		Scanner:      scanner,
+		Remover:      remover,
 		Artwork:      artCache,
 		Config:       cfg,
 		Logger:       quiet,
@@ -145,7 +157,8 @@ func newEnv(t *testing.T) *env {
 
 	e := &env{
 		t: t, srv: srv, store: st, scanner: scanner, fake: fakeProv,
-		limiter: limiter, musicDir: musicDir, cfg: cfg,
+		limiter: limiter, remover: remover,
+		musicDir: musicDir, trashDir: cfg.TrashDir, cfg: cfg,
 	}
 
 	album, err := st.FindAlbum(ctx, "Radiohead", "In Rainbows")

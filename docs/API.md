@@ -605,3 +605,144 @@ back verbatim. Omitting it keeps the previous behaviour exactly — the active
 provider answers. A name that is not registered is `400 bad_request` (a stale
 client list is a parameter error, not an outage); a provider that cannot search
 is `503 provider_unavailable` as before.
+
+### 10.14 Deleting from the library — added
+
+`DELETE /library/tracks/{id}` and `DELETE /library/albums/{id}`. Both authenticated
+like the rest of the JSON API, both `204 No Content` on success.
+
+```
+DELETE /api/v1/library/tracks/101   → 204
+DELETE /api/v1/library/albums/7     → 204
+```
+
+| status | when |
+|---|---|
+| `204` | deleted |
+| `404 not_found` | no such track or album — including a second delete of the same id, which is how a client learns its list is stale |
+| `400 bad_request` | the id is not a positive integer |
+| `500 internal` | the row's recorded path does not resolve to a regular file inside the music root (see "refusal" below) |
+
+No response body. `DELETE /playlists/{id}` and `DELETE /requests/{id}` have the
+same shape, and a body describing what cascaded would be a body no client
+reads — the app updates its list from what it already knows.
+
+#### Delete is a move to the trash, not an unlink
+
+**This is the one thing a client may rely on and a deployment must understand.**
+A deleted track's audio is *moved out of the music root* into a trash directory
+under the data directory, and swept after a retention period. The gesture that
+triggers a delete is a swipe on a phone; a mistap must not be able to destroy
+music the user may have no other copy of.
+
+- `MYTUNES_TRASH_DIR` — default `<MYTUNES_DATA_DIR>/trash`.
+- `MYTUNES_TRASH_RETENTION` — default `720h` (30 days). Zero and negative are
+  refused: a zero retention is unlink wearing a disguise.
+
+The trash directory **must not be inside the music root**, and the server
+refuses to boot if it is. The scanner indexes whatever audio it finds in the
+music tree, so a bin inside it would be re-indexed on the next sweep and every
+delete would silently undo itself a scan interval later.
+
+One batch directory per delete, holding a `manifest.json` and the files under
+their path relative to the music root:
+
+```
+<trash dir>/20261202T174500Z-3f9c1a/
+    manifest.json
+    files/Evan Honer/Foolin' Ourselves/Foolin' Ourselves.m4a
+```
+
+The manifest records when, by whom, which rows, and every file's original
+absolute path, so restoring a batch is `cp -a files/. "$MYTUNES_MUSIC_ROOT"/`
+and the next scan re-indexes it. The retention is enforced at the end of a full
+library scan rather than on a timer of its own — one scheduled job, and a
+server that is not scanning is not deleting either. `POST /admin/scan`'s
+`result` gains a `trash_swept` count.
+
+#### What a delete cascades into
+
+A track row on its own is not the whole of a track. Everything that pointed at
+it goes too, or the library grows entries that can never be cleared:
+
+1. **The audio**, and the album's `cover.jpg` **when the album is left with no
+   tracks**. A cover is kept while any track remains, and art embedded in a
+   track file is not a separate file to move.
+2. **The track row**, then **the album when it has no tracks left**, then **the
+   artist when they have no albums left**.
+3. **Every playlist entry**, across all users, with the playlist's positions
+   renumbered so no gap is left in the ordering.
+4. **Every favourite row**, across all users, and the play history.
+5. **Any request pointing at a deleted album** becomes `cancelled` with
+   `album_id` cleared. Not `failed` — nothing failed, a user withdrew the
+   result — and `cancelled` is also the state that lets the same `ref` be
+   requested again, which is what someone who deleted by accident does next.
+6. **Empty directories** the audio left behind are removed, album then artist.
+   Only genuinely empty ones: a folder still holding a log or another album is
+   left exactly as it is.
+
+#### A deleted track stays deleted
+
+The scanner adds whatever audio it finds in the music root, so the only thing
+that keeps a delete from being undone is that the file is *no longer in the
+music root at all*. Nothing is marked as deleted and nothing needs to be:
+absence is the mechanism. A full scan, a directory scan and `POST /admin/scan`
+all leave a deleted track deleted.
+
+The ordering is what makes that true under failure. Files move **before** rows
+are removed. If the row removal then fails, the library has rows pointing at
+files that are gone and the next scan prunes them — it heals. Rows first would
+leave audio in the music tree that nothing refers to, and the next scan would
+index it straight back in.
+
+#### Refusal
+
+Before anything is touched, each path is resolved and checked:
+
+- it must be absolute and lexically inside the music root;
+- it must be a **regular file**, never a symlink — moving the link would leave
+  the audio in place for the next scan to re-index, and following it could move
+  a file from anywhere on the filesystem;
+- its **parent directory is resolved for real** (`EvalSymlinks`) and re-checked,
+  because a path that is lexically inside the root can still resolve elsewhere
+  through a symlinked directory.
+
+Any of these fails the whole delete — a half-done delete is worse than a
+refused one — and is logged with the offending path. The client sees
+`500 internal`: a library row pointing outside the library is not the client's
+fault and is not retryable.
+
+A row whose file is **already missing** is not an error. The row is removed and
+the delete succeeds: the point of the gesture is to make the entry go away, and
+refusing because the audio had already gone would leave the user with a row
+they cannot remove.
+
+#### Who may delete
+
+Any authenticated user, like the rest of the library API — not admin-only.
+Playlists and favourites are the per-user layer and the library deliberately is
+not; a household server whose second account cannot tidy up is a worse product.
+What makes that safe is not a role check: it is the trash with its retention,
+the confirmation in the client that names the track, and the manifest recording
+who asked. A role check would only move the mistake, and would not make it
+recoverable.
+
+#### The write the server now needs
+
+`docs/PLUGINS.md` says myTunes "keeps its own mount read-only — it reads and
+indexes, it never writes media". That is amended, narrowly and deliberately:
+**the only write myTunes makes to the music tree is moving a file a user
+explicitly deleted out of it.** It still creates nothing there and modifies
+nothing there; providers remain the only thing that writes *media*.
+
+The practical consequence for a deployment is that the library mount can no
+longer be `:ro` if delete is to work, and the server's uid needs write
+permission on the directories it deletes from. A server that cannot write there
+keeps working exactly as before — it scans, serves and streams; only the two
+delete endpoints fail, and they fail loudly rather than silently doing nothing.
+
+#### No bulk delete
+
+There is deliberately no "delete everything", no multi-select and no
+delete-by-artist. One track or one album at a time. The album endpoint exists
+because an album is a thing a user points at and means; a sweep is not.

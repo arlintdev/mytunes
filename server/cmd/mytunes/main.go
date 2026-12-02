@@ -34,6 +34,7 @@ import (
 	"github.com/austinarlint/mytunes/server/internal/provider/youtube"
 	"github.com/austinarlint/mytunes/server/internal/reconcile"
 	"github.com/austinarlint/mytunes/server/internal/store"
+	"github.com/austinarlint/mytunes/server/internal/trash"
 )
 
 func main() {
@@ -112,7 +113,14 @@ func run() error {
 		return err
 	}
 
-	scanner := library.NewScanner(st, cfg.MusicRoot, log)
+	// Deleting a track moves its audio here rather than unlinking it. The bin
+	// is outside the music root (config.Load refuses otherwise) so the scanner
+	// cannot re-index what was deleted, and the scan tick below sweeps
+	// anything past its retention.
+	bin := trash.New(cfg.TrashDir, cfg.MusicRoot, cfg.TrashRetention, log)
+	remover := library.NewRemover(st, bin, cfg.MusicRoot, log)
+
+	scanner := library.NewScanner(st, cfg.MusicRoot, log).WithSweeper(remover)
 
 	// A provider finishing a download is the earliest the audio can be
 	// indexed; without this the request waits out MYTUNES_SCAN_INTERVAL (an
@@ -132,6 +140,7 @@ func run() error {
 		Limiter:      limiter,
 		Registry:     registry,
 		Scanner:      scanner,
+		Remover:      remover,
 		Artwork:      artCache,
 		Config:       cfg,
 		Logger:       log,
@@ -172,6 +181,8 @@ func run() error {
 		"listen", cfg.ListenAddr,
 		"music_root", cfg.MusicRoot,
 		"data_dir", cfg.DataDir,
+		"trash_dir", cfg.TrashDir,
+		"trash_retention", cfg.TrashRetention.String(),
 		"active_provider", cfg.ProviderName,
 		"providers", strings.Join(registry.Names(), ","),
 		"scan_interval", cfg.ScanInterval.String(),

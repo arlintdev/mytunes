@@ -32,10 +32,23 @@ type Scanner struct {
 	musicRoot string
 	log       *slog.Logger
 
+	// sweeper enforces the trash retention at the end of a full scan. Optional
+	// so a server built without a trash bin — and every existing test — still
+	// scans.
+	sweeper Sweeper
+
 	// mu makes Scan single-flight: a scheduled scan and an admin-triggered one
 	// must not interleave, or they would fight over the same rows.
 	mu       sync.Mutex
 	scanning bool
+}
+
+// Sweeper removes trash whose retention has run out.
+//
+// An interface rather than a *trash.Bin so the scanner keeps knowing nothing
+// about where deleted files go: it owns the tick, not the policy.
+type Sweeper interface {
+	Sweep(ctx context.Context) (int, error)
 }
 
 // NewScanner builds a Scanner.
@@ -46,18 +59,31 @@ func NewScanner(st *store.Store, musicRoot string, log *slog.Logger) *Scanner {
 	return &Scanner{store: st, musicRoot: musicRoot, log: log}
 }
 
+// WithSweeper attaches the trash sweeper, so expired deletions are cleared by
+// the same tick that keeps the library in step with the disk.
+//
+// One scheduled job rather than two: the retention does not need its own timer,
+// and a server that is not scanning is not deleting either.
+func (s *Scanner) WithSweeper(sw Sweeper) *Scanner {
+	s.sweeper = sw
+	return s
+}
+
 // Result summarises one scan.
 type Result struct {
-	Scanned   int           `json:"scanned"`
-	Added     int           `json:"added"`
-	Updated   int           `json:"updated"`
-	Removed   int           `json:"removed"`
-	Unchanged int           `json:"unchanged"`
-	Errors    int           `json:"errors"`
-	Completed int           `json:"requests_completed"`
-	Duration  time.Duration `json:"-"`
-	DurationS float64       `json:"duration_s"`
-	StartedAt time.Time     `json:"started_at"`
+	Scanned   int `json:"scanned"`
+	Added     int `json:"added"`
+	Updated   int `json:"updated"`
+	Removed   int `json:"removed"`
+	Unchanged int `json:"unchanged"`
+	Errors    int `json:"errors"`
+	Completed int `json:"requests_completed"`
+	// TrashSwept is how many expired deletions this scan cleared out. Only a
+	// full scan sweeps; a directory scan is not the retention tick.
+	TrashSwept int           `json:"trash_swept"`
+	Duration   time.Duration `json:"-"`
+	DurationS  float64       `json:"duration_s"`
+	StartedAt  time.Time     `json:"started_at"`
 }
 
 // ErrBusy is returned when a scan is already running.
@@ -215,12 +241,25 @@ func (s *Scanner) Scan(ctx context.Context) (Result, error) {
 	}
 	res.Completed = completed
 
+	// The trash retention rides on the scan tick. It is last, and its failure
+	// does not fail the scan: leaving deleted files in the bin a while longer
+	// is a tidiness problem, while reporting a failed scan over it would make
+	// the library look broken.
+	if s.sweeper != nil {
+		swept, err := s.sweeper.Sweep(ctx)
+		if err != nil && !errors.Is(err, context.Canceled) {
+			log.ErrorContext(ctx, "sweeping expired deletions failed", "err", err)
+		}
+		res.TrashSwept = swept
+	}
+
 	res.Duration = time.Since(start)
 	res.DurationS = res.Duration.Seconds()
 	log.InfoContext(ctx, "library scan finished",
 		"scanned", res.Scanned, "added", res.Added, "updated", res.Updated,
 		"unchanged", res.Unchanged, "removed", res.Removed, "errors", res.Errors,
-		"requests_completed", res.Completed, "duration", res.Duration)
+		"requests_completed", res.Completed, "trash_swept", res.TrashSwept,
+		"duration", res.Duration)
 	return res, nil
 }
 

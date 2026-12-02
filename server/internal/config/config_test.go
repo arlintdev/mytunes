@@ -1,6 +1,8 @@
 package config_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -491,5 +493,82 @@ func TestProviderDisplayNameOverrides(t *testing.T) {
 	if len(cfg.ProviderDisplayNames) != 2 {
 		t.Errorf("display names = %v, want exactly the two real overrides",
 			cfg.ProviderDisplayNames)
+	}
+}
+
+// --- the trash directory ----------------------------------------------------
+
+// Deleting means moving audio out of the library, and the scanner indexes
+// whatever it finds *in* the library. A trash directory inside the music root
+// would therefore be re-indexed on the next sweep and every delete would undo
+// itself — silently, and a scan interval later. It is refused at startup.
+func TestTrashDirInsideTheMusicRootIsRefused(t *testing.T) {
+	env := minimalEnv(t)
+	music := env["MYTUNES_MUSIC_ROOT"]
+
+	for _, dir := range []string{
+		music,
+		filepath.Join(music, "trash"),
+		filepath.Join(music, "a", "b", "trash"),
+	} {
+		env["MYTUNES_TRASH_DIR"] = dir
+		setEnv(t, env)
+		_, err := config.Load()
+		if err == nil {
+			t.Fatalf("MYTUNES_TRASH_DIR=%q was accepted; it is inside the music root", dir)
+		}
+		if !strings.Contains(err.Error(), "TRASH_DIR") {
+			t.Errorf("error does not name the setting: %v", err)
+		}
+	}
+}
+
+func TestTrashDefaultsUnderTheDataDirectory(t *testing.T) {
+	env := minimalEnv(t)
+	env["MYTUNES_TRASH_DIR"] = ""
+	setEnv(t, env)
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if want := filepath.Join(cfg.DataDir, "trash"); cfg.TrashDir != want {
+		t.Errorf("TrashDir = %q, want %q", cfg.TrashDir, want)
+	}
+	// Thirty days, which is what makes a mistap recoverable long enough to be
+	// noticed.
+	if cfg.TrashRetention != 30*24*time.Hour {
+		t.Errorf("TrashRetention = %v, want 720h", cfg.TrashRetention)
+	}
+	// EnsureDirs has to create it, or the first delete of a fresh install
+	// fails on a missing directory.
+	if err := cfg.EnsureDirs(); err != nil {
+		t.Fatalf("EnsureDirs: %v", err)
+	}
+	if fi, err := os.Stat(cfg.TrashDir); err != nil || !fi.IsDir() {
+		t.Errorf("EnsureDirs did not create %s: %v", cfg.TrashDir, err)
+	}
+}
+
+// The retention is configurable, and a zero or negative one is refused: "move
+// to trash with no retention" is unlink wearing a disguise.
+func TestTrashRetentionIsConfigurableAndMustBePositive(t *testing.T) {
+	env := minimalEnv(t)
+	env["MYTUNES_TRASH_RETENTION"] = "168h"
+	setEnv(t, env)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.TrashRetention != 168*time.Hour {
+		t.Errorf("TrashRetention = %v, want 168h", cfg.TrashRetention)
+	}
+
+	for _, bad := range []string{"0", "-1h", "not-a-duration"} {
+		env["MYTUNES_TRASH_RETENTION"] = bad
+		setEnv(t, env)
+		if _, err := config.Load(); err == nil {
+			t.Errorf("MYTUNES_TRASH_RETENTION=%q was accepted", bad)
+		}
 	}
 }

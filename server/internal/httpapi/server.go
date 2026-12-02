@@ -35,9 +35,14 @@ type Deps struct {
 	Limiter      *auth.LoginLimiter
 	Registry     *provider.Registry
 	Scanner      *library.Scanner
-	Artwork      *artwork.Cache
-	Config       *config.Config
-	Logger       *slog.Logger
+	// Remover serves DELETE /library/tracks/{id} and /library/albums/{id}.
+	// Optional: without one those two routes answer 500 and everything else
+	// works, which is what lets a test build the read-only API surface without
+	// a trash bin on disk.
+	Remover *library.Remover
+	Artwork *artwork.Cache
+	Config  *config.Config
+	Logger  *slog.Logger
 }
 
 // Server holds the dependencies and builds the router.
@@ -124,6 +129,11 @@ func (s *Server) Handler() http.Handler {
 	api("GET", "/library/albums/{id}", s.handleGetAlbum)
 	api("GET", "/library/tracks", s.handleListTracks)
 	api("GET", "/library/favorites", s.handleListFavorites)
+
+	// Deleting from the library. The audio moves to a trash directory under
+	// the data directory and is swept after the retention; see delete.go.
+	api("DELETE", "/library/tracks/{id}", s.handleDeleteTrack)
+	api("DELETE", "/library/albums/{id}", s.handleDeleteAlbum)
 
 	api("GET", "/playlists", s.handleListPlaylists)
 	api("POST", "/playlists", s.handleCreatePlaylist)

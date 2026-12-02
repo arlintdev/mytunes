@@ -8,8 +8,12 @@
 #   1. Put the secrets in a .env file beside this one (see README.md). Never
 #      commit it. MYTUNES_JWT_SECRET has no default and the server refuses to
 #      boot without it.
-#   2. Confirm the music path. The library mount is read-only on purpose:
-#      myTunes only ever reads audio, and Lidarr is what writes to it.
+#   2. Confirm the music path. The mount is read-WRITE, but only just: myTunes
+#      creates nothing there and modifies nothing there. The one write it makes
+#      is moving a file a user explicitly deleted out of the library and into
+#      MYTUNES_TRASH_DIR (docs/API.md 10.14). Providers are still the only
+#      thing that writes media. Make it ":ro" to forbid deleting entirely --
+#      everything else works unchanged and the two delete endpoints fail.
 
 services:
   mytunes:
@@ -20,9 +24,21 @@ services:
     container_name: mytunes
     restart: unless-stopped
 
-    # Matches the non-root user baked into the image. Override to the uid/gid
-    # that owns the music directory if that differs.
-    user: "65532:65532"
+    # The uid that owns the music directory, not the 65532 baked into the
+    # image.
+    #
+    # Deleting a track has to unlink it from the album directory holding it,
+    # and that needs write permission on that directory. Album directories are
+    # created by whichever provider wrote the audio, owned by it and typically
+    # mode 755 -- so no other uid can delete from them, whatever the mount
+    # says. Running as the owner is the only arrangement that works for
+    # directories that already exist and for ones a provider creates later.
+    #
+    # If the data volume was created under a different uid, chown it once:
+    #   docker run --rm -v usenet_mytunes-data:/d alpine chown -R 1000:1000 /d
+    #
+    # Leave this at 65532 to forbid deleting by permission as well as by mount.
+    user: "${MYTUNES_UID:-1000}:${MYTUNES_GID:-1000}"
 
     environment:
       MYTUNES_LISTEN_ADDR: ":8080"
@@ -55,6 +71,15 @@ services:
       MYTUNES_SCAN_DEBOUNCE: "${MYTUNES_SCAN_DEBOUNCE:-2s}"
       MYTUNES_POLL_INTERVAL: "${MYTUNES_POLL_INTERVAL:-30s}"
 
+      # Deleting a track moves its audio here instead of unlinking it, and the
+      # scan tick sweeps anything past the retention. The trash MUST be
+      # outside the music root or the scanner would re-index deleted files --
+      # the server refuses to boot otherwise. It lives on the data volume by
+      # default; point it at a directory beside the music tree (never inside
+      # it) if the data volume is small.
+      MYTUNES_TRASH_DIR: "${MYTUNES_TRASH_DIR:-/var/lib/mytunes/trash}"
+      MYTUNES_TRASH_RETENTION: "${MYTUNES_TRASH_RETENTION:-720h}"
+
       # Session lifetimes. See docs/API.md 10.11: an hour of access token, and
       # a few seconds in which a client's concurrent refreshes may present the
       # same token without it looking like a stolen one.
@@ -70,8 +95,10 @@ services:
       TZ: "${TZ:-UTC}"
 
     volumes:
-      # The library. Read-only: myTunes never writes to the music tree.
-      - "${MUSIC_PATH:-/mnt/media/music}:/music:ro"
+      # The library. Read-write for one reason only: moving a deleted track
+      # into the trash. myTunes writes nothing else here. Append ":ro" to
+      # forbid deleting.
+      - "${MUSIC_PATH:-/mnt/media/music}:/music"
       # The database and the artwork cache. This must persist — losing it loses
       # accounts, playlists and play history. The library itself is rebuilt
       # from disk by the next scan.
