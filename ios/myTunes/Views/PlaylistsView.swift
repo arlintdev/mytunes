@@ -22,7 +22,7 @@ struct PlaylistsView: View {
             .navigationTitle("Playlists")
             .navigationDestination(for: Playlist.self) { PlaylistDetailView(playlist: $0) }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .barTrailing) {
                     Button("New Playlist", systemImage: "plus") {
                         newName = ""
                         showingCreate = true
@@ -120,7 +120,7 @@ struct PlaylistsView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .groupedSectionsListStyle()
         .scrollContentBackground(.hidden)
         .refreshable { await model.reload() }
     }
@@ -162,9 +162,9 @@ struct PlaylistDetailView: View {
                 }
             }
         }
-        .navigationBarTitleDisplayMode(.inline)
+        .compactNavigationTitle()
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .barTrailing) {
                 Button(isEditing ? "Done" : "Edit") { isEditing.toggle() }
                     .accessibilityLabel(isEditing ? "Finish editing" : "Edit playlist order")
             }
@@ -242,7 +242,7 @@ struct PlaylistDetailView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .environment(\.editMode, .constant(isEditing ? .active : .inactive))
+        .rowEditing(isEditing)
         .refreshable { await model.reload() }
     }
 }

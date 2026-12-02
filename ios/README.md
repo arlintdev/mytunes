@@ -1,8 +1,12 @@
-# myTunes (iOS)
+# myTunes (iOS and macOS)
 
 A native SwiftUI client for a myTunes server: browse and play your library,
 search the server's provider and request what you don't have yet, and watch
 those requests land.
+
+Two apps over one core: the iPhone app described below, and a native Mac app
+that shares `Core/`, `ViewModels/` and the player with it — see
+[macOS](#macos).
 
 Built against [`docs/API.md`](../docs/API.md) — the contract shared with the Go
 backend in `server/`.
@@ -124,6 +128,16 @@ ios/
                                 remote commands, interruptions, route changes
     ViewModels/                 one @Observable model per screen
     Views/                      SwiftUI, dark-first
+      Platform.swift            every view-layer iOS/macOS difference
+  macOS/                        the Mac target's own layer; see below
+    myTunesMacApp.swift         @main: windows and menus
+    MacRootView.swift           phase switch and the conditional sidebar
+    MacPlaybackBar.swift        the transport, across the bottom
+    MacNowPlayingView.swift     the Now Playing window
+    MacQueueView.swift          the queue, as a Mac list
+    MacWindow.swift             minimum size, remembered frame, dark titlebar
+    Support/Info.plist          no audio background mode; same narrow ATS rule
+    Assets.xcassets/            the Mac app icon
 ```
 
 Nothing above `MyTunesAPI` knows about HTTP; nothing outside `PlayerEngine`
@@ -149,6 +163,74 @@ touches AVFoundation.
 - Scrubbing seeks with zero tolerance, which depends on the server's HTTP
   range support.
 - Plays over 10 seconds are reported to `POST /history`, fire and forget.
+
+## macOS
+
+There is a second target, `myTunes-Mac`, which is a **native Mac app over the
+same core** — not Mac Catalyst. It compiles `Core/`, `ViewModels/`,
+`PlayerEngine` and most of `Views/` again for macOS and replaces only what the
+phone's shape dictated.
+
+```sh
+cd ios
+xcodebuild -scheme myTunes-Mac -destination 'platform=macOS' build
+```
+
+| | |
+|---|---|
+| Deployment target | macOS 26.0 |
+| Bundle ID | `dev.notdone.mytunes.mac` (**not** the iOS one) |
+| Signing | Automatic, same team, no entitlements and so no provisioning profile |
+
+### What the Mac target does not compile
+
+| iOS file | Mac replacement | Why |
+|---|---|---|
+| `myTunesApp.swift` | `macOS/myTunesMacApp.swift` | windows, menus; no `.backgroundTask(.urlSession:)` |
+| `Views/RootView.swift` | `macOS/MacRootView.swift` | a sidebar, not a `TabView` |
+| `Views/MiniPlayerView.swift` | `macOS/MacPlaybackBar.swift` | `tabViewBottomAccessory` needs a tab bar |
+| `Views/NowPlayingView.swift` | `macOS/MacNowPlayingView.swift`, `macOS/MacQueueView.swift` | a window, not a sheet; no `AVRoutePickerView`, no `EditButton` |
+| `Player/AudioSession.swift` | nothing | macOS has no `AVAudioSession` |
+
+The exclusion list lives in `scripts/generate_project.py` and the script fails
+if it names a file that is not on disk.
+
+### The sidebar is conditional, exactly as the tab bar is
+
+`Core/AppSection.swift` holds the rule: Search and Requests exist only when
+some provider reported the `search` capability, Queue only while the queue is
+not empty. A section that does not exist is not built — no disabled row,
+nothing to navigate to. `AppSectionTests` covers every combination.
+
+The Mac sidebar is built from it. `RootView`'s `TabView` still states the same
+conditions inline and should be pointed at `AppSection.available(for:)` once
+the tab-bar work in flight alongside this has landed.
+
+### Platform differences, collected
+
+Every view-layer `#if os(...)` is in `Views/Platform.swift`; shared screens say
+`placement: .barTrailing` and `.compactNavigationTitle()` and never branch
+themselves.
+
+- **Touch ID instead of Face ID.** `BiometricLock` is shared; a Mac reports
+  `biometryType == .touchID` and falls back to the login password rather than a
+  passcode. One real difference: on macOS the Keychain is *not* the gate. An
+  access control there means the data protection keychain, which needs a signed
+  `keychain-access-groups` entitlement (and so a provisioning profile naming
+  the Mac). So Touch ID is the app's own gate in front of an item the login
+  keychain holds — `BiometricLock.isKeychainTheGate`, and Settings says so.
+- **No audio session.** `PlayerEngine` has no session object, no interruption
+  layer and no route-change layer on macOS; the calls are not compiled rather
+  than answered by something that does nothing.
+- **Media keys** come free: `MPRemoteCommandCenter` + `MPNowPlayingInfoCenter`
+  are the same shared code that drives the iOS lock screen, and on macOS they
+  are what make this the system's Now Playing app.
+- **Menus**: Playback — Play/Pause ⌘↵, Next ⌘→, Previous ⌘←, Shuffle ⇧⌘S,
+  Repeat ⇧⌘R, Now Playing ⇧⌘0. Settings is ⌘, in the app menu.
+- **Windows**: minimum size, frame remembered across launches and a dark title
+  bar, in `macOS/MacWindow.swift`.
+- `scripts/make-mac-appicon.swift` generates the Mac icon set from the same
+  1024 master the iOS icon uses, on Apple's rounded-rect grid.
 
 ## Accessibility
 

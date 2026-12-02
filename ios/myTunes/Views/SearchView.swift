@@ -131,12 +131,12 @@ struct SearchView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .searchable(
+        .librarySearchable(
             text: Binding(get: { model.query }, set: { model.query = $0 }),
-            placement: .navigationBarDrawer(displayMode: .always),
             prompt: model.showsSourceSelector
                 ? "Search \(model.selectedSource?.displayName ?? "")"
-                : "Search"
+                : "Search",
+            alwaysVisible: true
         )
         // The scope filter is whatever the chosen source said it deals in. A
         // source with one kind of thing in it gets no filter at all.

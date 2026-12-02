@@ -35,12 +35,12 @@ struct LibraryView: View {
                 Task { await delete(track, in: app.tabs.library) }
             }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .barTrailing) {
                     Button("Settings", systemImage: "gearshape") { showingSettings = true }
                         .accessibilityLabel("Settings")
                 }
                 if model.section == .albums {
-                    ToolbarItem(placement: .topBarLeading) {
+                    ToolbarItem(placement: .barLeading) {
                         Menu {
                             Picker("Sort", selection: Binding(
                                 get: { model.sort },
@@ -55,7 +55,7 @@ struct LibraryView: View {
                     }
                 }
                 if model.section == .songs {
-                    ToolbarItem(placement: .topBarLeading) {
+                    ToolbarItem(placement: .barLeading) {
                         Menu {
                             Picker("Sort", selection: $model.trackSort) {
                                 ForEach(LibraryViewModel.TrackSort.allCases) {
@@ -110,9 +110,8 @@ struct LibraryView: View {
         }
         .scrollDismissesKeyboard(.immediately)
         .refreshable { await model.reload() }
-        .searchable(
+        .librarySearchable(
             text: Binding(get: { model.filter }, set: { model.filter = $0 }),
-            placement: .navigationBarDrawer(displayMode: .automatic),
             prompt: "Filter your library"
         )
     }

@@ -5,6 +5,15 @@
 //  Face ID / Touch ID unlock for a returning user, so coming back to the app
 //  does not mean typing a long password on a phone keyboard.
 //
+//  `LocalAuthentication` is the same framework on the Mac: a Mac reports
+//  `biometryType == .touchID` where it has the hardware, and falls back to the
+//  account's login password rather than to a passcode, so most of the
+//  difference is wording — see `Availability.fallbackName` and the context
+//  titles in `unlockCredentials(from:serverURL:reason:)`.
+//
+//  One difference is not wording. On macOS the Keychain cannot be the gate;
+//  `isKeychainTheGate` says why, and the UI says so to the user.
+//
 //  What this does and does not do:
 //
 //  * It stores nothing new. The password is never persisted anywhere, and the
@@ -51,7 +60,46 @@ enum BiometricLock {
 
     /// The protection the credential item should be written under right now.
     static var keychainProtection: CredentialProtection {
+        #if os(macOS)
+        // Never `.userPresence` on a Mac: see `isKeychainTheGate`. Asking for
+        // it here would not merely fail to protect the item, it would destroy
+        // it — `KeychainStore.write` deletes before it adds, and the add would
+        // be refused, so turning the switch on would sign the user out.
+        .afterFirstUnlock
+        #else
         isEnabled ? .userPresence : .afterFirstUnlock
+        #endif
+    }
+
+    /// Whether the Keychain itself refuses to release the tokens without the
+    /// device owner, or whether this app's own prompt is what stands in front
+    /// of them.
+    ///
+    /// True on iOS, and it is the whole point of the feature there: the item
+    /// carries an access control, so a jailbroken file read, a debugger or a
+    /// bug in our own view layer cannot get at the tokens by skipping the
+    /// prompt.
+    ///
+    /// False on macOS. An access control there means the data protection
+    /// keychain, and macOS only lets an app use that keychain when it is
+    /// signed with a keychain access group — a restricted entitlement, which
+    /// needs a provisioning profile naming the Mac it runs on. A locally built
+    /// Mac app does not have one (and an ad-hoc signature claiming the
+    /// entitlement is refused outright by the system, not merely ignored). So
+    /// on the Mac the tokens sit in the login keychain, which the account
+    /// password already protects, and Touch ID is this app's own gate in front
+    /// of them: it keeps someone who walks up to an unlocked Mac out of the
+    /// library, which is what the feature is for, and it is not the stronger
+    /// guarantee the phone gives.
+    ///
+    /// The UI reads this so that it says which of the two it is, rather than
+    /// claiming the phone's promise on a machine that cannot keep it.
+    static var isKeychainTheGate: Bool {
+        #if os(macOS)
+        false
+        #else
+        true
+        #endif
     }
 
     // MARK: Availability
@@ -78,7 +126,29 @@ enum BiometricLock {
             case .faceID: "Face ID"
             case .touchID: "Touch ID"
             case .opticID: "Optic ID"
-            case .passcodeOnly: "Passcode"
+            case .passcodeOnly: Self.fallbackName.capitalized
+            case .unavailable: "Unavailable"
+            }
+        }
+
+        /// What the non-biometric way in is called on this platform: a Mac has
+        /// no passcode, it has the account password you log in with, and
+        /// calling that a passcode would send the user looking for a setting
+        /// that does not exist.
+        static var fallbackName: String {
+            #if os(macOS)
+            "login password"
+            #else
+            "passcode"
+            #endif
+        }
+
+        /// What the Settings switch should say. Biometry is named; the
+        /// fallback-only case cannot be, so it describes what it does.
+        var toggleTitle: String {
+            switch self {
+            case .faceID, .touchID, .opticID: "Unlock with \(label)"
+            case .passcodeOnly: "Require \(Self.fallbackName.capitalized)"
             case .unavailable: "Unavailable"
             }
         }
@@ -142,8 +212,17 @@ enum BiometricLock {
         reason: String = "Unlock your myTunes library"
     ) async -> UnlockOutcome {
         let context = LAContext()
+        // Two different passwords are in play on a Mac — the one you log in
+        // with and the one this app signs in with — so neither button may be
+        // called just "Password" there. On a phone the passcode is not a
+        // password and the distinction makes itself.
+        #if os(macOS)
+        context.localizedFallbackTitle = "Use Login Password"
+        context.localizedCancelTitle = "Use myTunes Password"
+        #else
         context.localizedFallbackTitle = "Use Passcode"
         context.localizedCancelTitle = "Use Password"
+        #endif
 
         var availabilityError: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &availabilityError) else {

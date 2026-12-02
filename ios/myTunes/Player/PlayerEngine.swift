@@ -16,7 +16,6 @@ import Foundation
 import MediaPlayer
 import Observation
 import OSLog
-import UIKit
 
 private let log = Logger(subsystem: "dev.notdone.mytunes", category: "player")
 
@@ -137,7 +136,9 @@ final class PlayerEngine {
 
     /// Order before shuffle, so toggling shuffle off restores it.
     private var unshuffledQueue: [Track] = []
+    #if os(iOS)
     private let session: any AudioSessionControlling
+    #endif
     /// Where offline copies of favourites live. A value type doing nothing but
     /// file-system lookups, so the engine can ask it on every track load.
     private let offline: OfflineLibrary
@@ -147,11 +148,13 @@ final class PlayerEngine {
     private var nowPlayingArtworkKey: Int?
     private var retriedCurrentItemAfterAuthFailure = false
 
+    #if os(iOS)
     /// What the last route change resolved to, and how many times the session
     /// has been re-activated because one moved our output. Both are read by
     /// the tests, and both are worth having in a bug report.
     private(set) var lastRouteChangeAction: RouteChangeAction?
     private(set) var audioSessionReactivations = 0
+    #endif
 
     /// For `POST /history`.
     private var playStartedAt: Date?
@@ -159,6 +162,7 @@ final class PlayerEngine {
 
     // MARK: Init
 
+    #if os(iOS)
     init(
         api: any MyTunesAPI,
         session: any AudioSessionControlling = AudioSession(),
@@ -171,6 +175,48 @@ final class PlayerEngine {
         observePlayer()
         observeNotifications()
         configureRemoteCommands()
+    }
+    #else
+    /// The Mac engine, which has no audio session to take, to configure, or to
+    /// be interrupted out of — see `activateAudioSession()` below.
+    ///
+    /// `MPRemoteCommandCenter` is set up here just as it is on iOS: on macOS it
+    /// is what makes this the system's Now Playing app, which is what makes the
+    /// keyboard's media keys arrive as play / pause / next / previous.
+    init(
+        api: any MyTunesAPI,
+        offline: OfflineLibrary = OfflineLibrary()
+    ) {
+        self.api = api
+        self.offline = offline
+        observePlayer()
+        configureRemoteCommands()
+    }
+    #endif
+
+    /// Takes the audio session, on the platform that has one.
+    ///
+    /// macOS has no `AVAudioSession`. There is no category to set, no session
+    /// to activate, and no route to re-bind to when the output moves: AVPlayer
+    /// plays into the system's output, and which device that is belongs to the
+    /// user and to the system rather than to this app.
+    ///
+    /// So the Mac build has no session object. Not an object whose methods do
+    /// nothing — one of those would read, at every call site, as though there
+    /// were a session being managed, and the first person to debug silent
+    /// playback on the Mac would go looking for it. These two calls, the
+    /// interruption and route-change layer below, and `AudioSession.swift`
+    /// itself are simply not part of the Mac target.
+    private func activateAudioSession() {
+        #if os(iOS)
+        session.activate()
+        #endif
+    }
+
+    private func deactivateAudioSession() {
+        #if os(iOS)
+        session.deactivate()
+        #endif
     }
 
     isolated deinit {
@@ -217,7 +263,7 @@ final class PlayerEngine {
         if isPlaying {
             player.pause()
         } else {
-            session.activate()
+            activateAudioSession()
             player.play()
         }
         updateNowPlayingPlaybackState()
@@ -225,7 +271,7 @@ final class PlayerEngine {
 
     func resume() {
         guard currentTrack != nil, !isPlaying else { return }
-        session.activate()
+        activateAudioSession()
         player.play()
         updateNowPlayingPlaybackState()
     }
@@ -298,7 +344,7 @@ final class PlayerEngine {
         queueSource = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped
-        session.deactivate()
+        deactivateAudioSession()
     }
 
     // MARK: - Queue editing
@@ -500,7 +546,7 @@ final class PlayerEngine {
         observeLifecycle(of: item)
         player.replaceCurrentItem(with: item)
         if autoPlay {
-            session.activate()
+            activateAudioSession()
             player.play()
         }
         updateNowPlayingPlaybackState()
@@ -697,6 +743,18 @@ final class PlayerEngine {
             }
         }) 
     }
+
+    // MARK: - Interruptions and route changes
+    //
+    // Every notification below is an `AVAudioSession` notification, and
+    // `AVAudioSession` is iOS-only: there is no interruption to be told about
+    // on a Mac (no phone calls, nothing taking audio focus away from a
+    // long-form player), and no route change either — the user picks an output
+    // device in the system, and AVPlayer follows it without being asked.
+    //
+    // This whole layer, and the tests that drive it, belong to the phone.
+
+    #if os(iOS)
 
     private func observeNotifications() {
         let center = NotificationCenter.default
@@ -911,6 +969,8 @@ final class PlayerEngine {
         }
     }
 
+    #endif
+
     // MARK: - Remote command centre
 
     private func configureRemoteCommands() {
@@ -1048,10 +1108,10 @@ final class PlayerEngine {
         let albumID = track.albumID
         let seed = "\(track.artist) \(track.album)"
         Task { [weak self] in
-            var image: UIImage?
+            var image: PlatformImage?
             if let url = await api.artworkURL(albumID: albumID, size: .md),
                let (data, _) = try? await URLSession.shared.data(from: url) {
-                image = UIImage(data: data)
+                image = PlatformImage(data: data)
             }
             // Generated cover, so the lock screen is never blank.
             let artwork = image ?? ArtworkFactory.placeholderImage(seed: seed, side: 600)

@@ -126,13 +126,15 @@ struct QueueTabView: View {
                 // toolbar slot: a leading toolbar item is drawn as a small
                 // circular chip and truncates an album name to three letters.
                 .navigationSubtitle(app.player.queueSource ?? "")
-                .environment(\.editMode, .constant(isEditing ? .active : .inactive))
+                .rowEditing(isEditing)
                 .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button(isEditing ? "Done" : "Reorder") {
-                            withAnimation { isEditing.toggle() }
+                    if Platform.hasListEditMode {
+                        ToolbarItem(placement: .barTrailing) {
+                            Button(isEditing ? "Done" : "Reorder") {
+                                withAnimation { isEditing.toggle() }
+                            }
+                            .accessibilityLabel(isEditing ? "Finish reordering" : "Reorder the queue")
                         }
-                        .accessibilityLabel(isEditing ? "Finish reordering" : "Reorder the queue")
                     }
                 }
         }

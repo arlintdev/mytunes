@@ -23,7 +23,7 @@ struct RequestsView: View {
             .navigationTitle("Requests")
             .navigationDestination(for: Album.self) { AlbumDetailView(album: $0) }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .barTrailing) {
                     Menu {
                         Picker("Filter", selection: Binding(
                             get: { model.statusFilter },
@@ -109,7 +109,7 @@ struct RequestsView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .groupedSectionsListStyle()
         .scrollContentBackground(.hidden)
         .refreshable { await model.reload() }
         .animation(.easeInOut(duration: 0.25), value: model.requests)
