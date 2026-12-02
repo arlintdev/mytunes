@@ -2,9 +2,11 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -104,9 +106,20 @@ type registrationRequest struct {
 }
 
 func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) error {
+	// Not decodeJSON. That decoder refuses unknown fields, which is right for
+	// this server's own API and wrong here: RFC 7591 §2 says a server MUST
+	// ignore client metadata it does not understand, and real clients send
+	// plenty of it — scope, client_uri, logo_uri, software_id, contacts. The
+	// first version used the strict decoder, and Claude's registration was
+	// refused for the crime of describing itself.
+	body, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+	if err != nil {
+		return oauthError(w, http.StatusBadRequest, "invalid_client_metadata", "the body could not be read")
+	}
 	var req registrationRequest
-	if err := decodeJSON(r, &req); err != nil {
-		return oauthError(w, http.StatusBadRequest, "invalid_client_metadata", "the body is not valid JSON")
+	if err := json.Unmarshal(body, &req); err != nil {
+		return oauthError(w, http.StatusBadRequest, "invalid_client_metadata",
+			"the body must be a JSON object of client metadata: "+err.Error())
 	}
 	if len(req.RedirectURIs) == 0 || len(req.RedirectURIs) > maxRedirectURIs {
 		return oauthError(w, http.StatusBadRequest, "invalid_redirect_uri",
@@ -114,6 +127,7 @@ func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) err
 	}
 	for _, u := range req.RedirectURIs {
 		if !validRedirectURI(u) {
+			s.log.WarnContext(r.Context(), "mcp client registration refused", "redirect_uri", u)
 			return oauthError(w, http.StatusBadRequest, "invalid_redirect_uri",
 				fmt.Sprintf("%q is not an acceptable redirect URI: use https, a loopback http address, or an app's own scheme", u))
 		}
@@ -135,7 +149,12 @@ func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) err
 	}); err != nil {
 		return s.oauth500(w, r, err)
 	}
-	s.log.InfoContext(r.Context(), "mcp client registered", "client", name)
+	// What the client asked for, as well as who it is: when a client cannot
+	// complete sign-in, the first question is what it requested, and the
+	// answer should be in the log rather than reconstructed.
+	s.log.InfoContext(r.Context(), "mcp client registered", "client", name,
+		"redirect_uris", req.RedirectURIs, "requested_auth_method", req.TokenEndpointAuthMethod,
+		"grant_types", req.GrantTypes)
 
 	// Public clients only. A client asking for a secret gets told what it
 	// actually is, which RFC 7591 allows: PKCE is the proof of possession, and

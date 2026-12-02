@@ -532,3 +532,68 @@ func TestMCPAppTokenIsNotAnMCPToken(t *testing.T) {
 	e.do("POST", "/mcp", "", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "ping"},
 		[2]string{"Authorization", "Bearer " + app.AccessToken}).expect(http.StatusUnauthorized)
 }
+
+// Real clients describe themselves with the full RFC 7591 vocabulary, and the
+// server must ignore what it does not use. The first version refused unknown
+// fields, so a registration carrying anything beyond a name and a redirect —
+// which is every real one, Claude's included — got a 400. The registrations
+// above all send only those two fields, which is exactly why they passed.
+func TestMCPRegistrationIgnoresUnknownMetadata(t *testing.T) {
+	e := newEnv(t, withMCP)
+	var out struct {
+		ClientID                string `json:"client_id"`
+		TokenEndpointAuthMethod string `json:"token_endpoint_auth_method"`
+	}
+	e.do("POST", "/oauth/register", "", map[string]any{
+		"client_name":                "Claude",
+		"redirect_uris":              []string{"https://claude.ai/api/mcp/auth_callback"},
+		"grant_types":                []string{"authorization_code", "refresh_token"},
+		"response_types":             []string{"code"},
+		"token_endpoint_auth_method": "client_secret_post",
+		"scope":                      "claudeai",
+		"client_uri":                 "https://claude.ai",
+		"logo_uri":                   "https://claude.ai/logo.png",
+		"contacts":                   []string{"support@example.com"},
+		"tos_uri":                    "https://claude.ai/tos",
+		"policy_uri":                 "https://claude.ai/privacy",
+		"software_id":                "claude-ai",
+		"software_version":           "1.0.0",
+		"jwks_uri":                   "https://claude.ai/jwks",
+		"application_type":           "web",
+		// A field no standard defines, as a client may well send one.
+		"x_vendor_extension": map[string]any{"anything": []any{1, "two", true}},
+	}).expect(http.StatusCreated).JSON(&out)
+
+	if out.ClientID == "" {
+		t.Fatal("no client_id")
+	}
+	// It asked for a secret-based method; it is told what it actually is, which
+	// RFC 7591 §3.2.1 permits and which it must then use.
+	if out.TokenEndpointAuthMethod != "none" {
+		t.Errorf("token_endpoint_auth_method = %q, want none", out.TokenEndpointAuthMethod)
+	}
+
+	// Malformed JSON is still refused, with a message that says so.
+	resp := e.do("POST", "/oauth/register", "", "{not json").expect(http.StatusBadRequest)
+	if !strings.Contains(string(resp.Body), "invalid_client_metadata") {
+		t.Errorf("malformed body answer = %s", resp.Body)
+	}
+}
+
+// A client that registered as confidential may still send its (non-existent)
+// secret at the token endpoint. That must not break the exchange: PKCE is the
+// proof here, and an unexpected client_secret is ignored.
+func TestMCPTokenEndpointToleratesAClientSecret(t *testing.T) {
+	e := newEnv(t, withMCP)
+	reg := e.registerClient("Agent", mcpRedirect)
+	q := authorizeQuery(reg.ClientID, mcpRedirect, s256Test(testVerifier))
+	q.Set("username", adminUser)
+	q.Set("password", testPassword)
+	q.Set("decision", "allow")
+	loc, _ := url.Parse(e.form("/oauth/authorize", q).expect(http.StatusFound).Header.Get("Location"))
+	e.form("/oauth/token", url.Values{
+		"grant_type": {"authorization_code"}, "code": {loc.Query().Get("code")},
+		"redirect_uri": {mcpRedirect}, "client_id": {reg.ClientID}, "code_verifier": {testVerifier},
+		"client_secret": {"whatever-it-thinks-it-has"},
+	}).expect(http.StatusOK)
+}
