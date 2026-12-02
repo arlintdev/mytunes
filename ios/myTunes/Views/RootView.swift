@@ -176,7 +176,17 @@ private struct MiniPlayerAccessory: ViewModifier {
     let showDevices: () -> Void
 
     func body(content: Content) -> some View {
-        if isActive {
+        // From iOS 26.1 the accessory can be switched on and off in place, so
+        // the TabView keeps its identity when playback starts. Rebuilding it
+        // (the 26.0 path below) keeps the navigation paths, which live outside
+        // it, but resets every screen's own state: an album page you pressed
+        // Play on flashed its placeholder artwork and reloaded. `#available`
+        // is decided once per launch, so this branch never changes identity.
+        if #available(iOS 26.1, *) {
+            content.tabViewBottomAccessory(isEnabled: isActive) {
+                MiniPlayerView(expand: expand, showDevices: showDevices)
+            }
+        } else if isActive {
             content.tabViewBottomAccessory { MiniPlayerView(expand: expand, showDevices: showDevices) }
         } else {
             content

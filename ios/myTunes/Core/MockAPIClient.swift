@@ -221,6 +221,7 @@ actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
             artist: source?.artist,
             title: source?.title ?? "Unknown release",
             year: source?.year,
+            artURL: source?.artURL,
             status: .pending,
             statusDetail: "Queued",
             createdAt: .now,
