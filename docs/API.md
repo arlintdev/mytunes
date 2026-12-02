@@ -103,7 +103,8 @@ Proxies to the active provider. `limit` defaults to 25, max 100.
       "art_url": "https://...",
       "in_library": false,
       "requested": false,
-      "request_id": null
+      "request_id": null,
+      "album_id": null
     }
   ]
 }
@@ -112,6 +113,12 @@ Proxies to the active provider. `limit` defaults to 25, max 100.
 `ref` is an **opaque provider handle**. The app stores and returns it verbatim
 and must never parse it. `in_library` and `requested` let the UI avoid offering
 duplicates.
+
+`album_id` is the library album this result corresponds to, and is non-null
+only when `in_library` is true. Without it a result marked "in library" is a
+dead end in the UI — the app knows the user already has the record but has no
+way to open it. It is nullable for artist-type results and for any backend that
+cannot cheaply resolve it.
 
 ### `POST /requests`
 ```json
@@ -181,6 +188,10 @@ and return `{"items": [...], "total": n}`.
 ```
 
 ### `GET /library/artists/{id}` — artist plus its albums.
+```json
+{ "artist": { ...the artist object above... },
+  "albums": [ ...album objects, newest first... ] }
+```
 
 ### `GET /library/albums?artist_id=&sort=<added|title|year|artist>`
 ```json
@@ -191,6 +202,10 @@ and return `{"items": [...], "total": n}`.
 ```
 
 ### `GET /library/albums/{id}` — album plus its ordered tracks.
+```json
+{ "album": { ...the album object above... },
+  "tracks": [ ...track objects, ordered by disc then number... ] }
+```
 
 ### `GET /library/tracks?album_id=&artist_id=&q=`
 ```json
@@ -211,12 +226,29 @@ playback depend on it. `Content-Type` from the file (`audio/flac`,
 JPEG/PNG. `sm`=200px, `md`=600px, `lg`=original. Cached on disk server-side.
 Returns `404` when absent — the app draws a placeholder, it does not retry.
 
+`GET /artists/{id}/art` and `GET /requests/{id}/art` take the same `token` and
+`size` parameters and behave identically; they are the targets of the `art_url`
+fields on artist and request objects. An `art_url` that is an absolute URL
+(provider artwork on a search result) is fetched as-is, with no token.
+
 ---
 
 ## 6. Playlists, favourites, history
 
-### `GET /playlists` · `POST /playlists` `{"name": "..."}` · `GET /playlists/{id}`
-### `PATCH /playlists/{id}` `{"name": "..."}` · `DELETE /playlists/{id}`
+A **Playlist** object:
+```json
+{ "id": 1, "name": "Late Night Drive", "track_count": 12, "duration_s": 2890,
+  "owner_id": 1, "created_at": "...", "updated_at": "..." }
+```
+
+### `GET /playlists` → `200` `{"items": [ Playlist ], "total": n}`
+### `POST /playlists` `{"name": "..."}` → `201` a bare Playlist object.
+### `GET /playlists/{id}` → `200`
+```json
+{ "playlist": { ...Playlist... }, "tracks": [ ...Track, in playlist order... ] }
+```
+### `PATCH /playlists/{id}` `{"name": "..."}` → `200` the updated Playlist.
+### `DELETE /playlists/{id}` → `204`.
 
 ### `POST /playlists/{id}/tracks` `{"track_ids": [101, 102], "position": null}`
 Appends when `position` is null.
