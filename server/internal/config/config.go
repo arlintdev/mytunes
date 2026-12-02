@@ -139,9 +139,9 @@ func Load() (*Config, error) {
 		if c.LidarrURL == "" || c.LidarrAPIKey == "" {
 			return nil, errors.New("provider \"lidarr\" requires " + envPrefix + "LIDARR_URL and " + envPrefix + "LIDARR_API_KEY (set " + envPrefix + "PROVIDER=manual to run without it)")
 		}
-	case "manual":
+	case "manual", "fake":
 	default:
-		return nil, fmt.Errorf("unknown %sPROVIDER %q (known: lidarr, manual)", envPrefix, c.ProviderName)
+		return nil, fmt.Errorf("unknown %sPROVIDER %q (known: lidarr, manual, fake)", envPrefix, c.ProviderName)
 	}
 
 	if c.MusicRoot, err = filepath.Abs(c.MusicRoot); err != nil {

@@ -28,6 +28,7 @@ import (
 	"github.com/austinarlint/mytunes/server/internal/httpapi"
 	"github.com/austinarlint/mytunes/server/internal/library"
 	"github.com/austinarlint/mytunes/server/internal/provider"
+	"github.com/austinarlint/mytunes/server/internal/provider/fake"
 	"github.com/austinarlint/mytunes/server/internal/provider/lidarr"
 	"github.com/austinarlint/mytunes/server/internal/provider/manual"
 	"github.com/austinarlint/mytunes/server/internal/reconcile"
@@ -227,6 +228,19 @@ func buildRegistry(cfg *config.Config) (*provider.Registry, error) {
 	// scanner can satisfy.
 	if err := reg.Register(manual.New()); err != nil {
 		return nil, err
+	}
+
+	// The fake provider serves a tiny built-in catalogue so the service can be
+	// exercised end to end — search included — before a real Lidarr exists. It
+	// is registered only when explicitly selected, never alongside a real
+	// provider, and startup logs a warning so it cannot be mistaken for one.
+	if cfg.ProviderName == "fake" {
+		if err := reg.Register(fake.New().Seed(fake.DemoCatalogue()...)); err != nil {
+			return nil, err
+		}
+		slog.Warn("the \"fake\" acquisition provider is active: search results are " +
+			"invented and nothing will actually be downloaded; it exists for " +
+			"local development only")
 	}
 
 	if err := reg.SetActive(cfg.ProviderName); err != nil {

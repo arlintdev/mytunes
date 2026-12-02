@@ -1,0 +1,23 @@
+# Keep the build context minimal, and keep secrets and local state out of it.
+# `COPY . .` in the build stage would otherwise pull in anything sitting here.
+
+.env
+*.env
+!.env.example
+
+# Local runtime state
+*.db
+*.db-wal
+*.db-shm
+.data/
+mytunes
+bin/
+
+# Not needed to build the server
+Dockerfile
+.dockerignore
+docker-compose.yaml
+README.md
+.git
+.gitignore
+.DS_Store

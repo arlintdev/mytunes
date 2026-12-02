@@ -95,7 +95,7 @@ falls back to the default instead of binding port 80.
 | `MYTUNES_LISTEN_ADDR` | `:8080` | |
 | `MYTUNES_MUSIC_ROOT` | `/mnt/media/music` | Read-only. Must exist at startup. |
 | `MYTUNES_DATA_DIR` | `/var/lib/mytunes` | Database and artwork cache. Must persist. |
-| `MYTUNES_PROVIDER` | `lidarr` | `lidarr` or `manual`. |
+| `MYTUNES_PROVIDER` | `lidarr` | `lidarr`, `manual`, or `fake` (development only — see below). |
 | `MYTUNES_LIDARR_URL` | — | Required when provider is `lidarr`. Also accepts the unprefixed `LIDARR_URL`. |
 | `MYTUNES_LIDARR_API_KEY` | — | Likewise; also `LIDARR_API_KEY`. |
 | `MYTUNES_LIDARR_ROOT_FOLDER` | Lidarr's first | Where Lidarr files new artists. |
@@ -142,7 +142,22 @@ MYTUNES_ADMIN_PASSWORD=change-me-please \
 go run ./cmd/mytunes
 ```
 
-`MYTUNES_PROVIDER=manual` is the way to run without a Lidarr to point at.
+`MYTUNES_PROVIDER=manual` runs with no acquisition backend. Use
+`MYTUNES_PROVIDER=fake` instead if you want *search* to work too: it serves a
+small built-in catalogue so the whole flow — search, request, scan, play — can
+be exercised before a real Lidarr exists. It invents its results and downloads
+nothing, it is only selectable by name, and startup logs a warning so it cannot
+be mistaken for a real provider.
+
+To run against something, generate a fixture library first:
+
+```sh
+go run ./internal/testaudio/cmd/genfixtures /tmp/mytunes-music
+```
+
+That writes a handful of albums whose container headers are genuine — the
+scanner reads real tags and durations out of them — with silence where the
+encoded audio would be.
 
 Then:
 

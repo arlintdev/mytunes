@@ -105,6 +105,19 @@ func (p *Provider) Handles() []string {
 	return out
 }
 
+// DemoCatalogue is a handful of real albums, used when the fake provider is
+// selected for local development so that search returns something plausible.
+func DemoCatalogue() []Album {
+	return []Album{
+		{ID: "radiohead-in-rainbows", Title: "In Rainbows", Artist: "Radiohead", Year: 2007, MBID: "f6c0b0ba-4b1a-4b2f-9c1e-000000000001"},
+		{ID: "radiohead-kid-a", Title: "Kid A", Artist: "Radiohead", Year: 2000, MBID: "f6c0b0ba-4b1a-4b2f-9c1e-000000000002"},
+		{ID: "radiohead-amnesiac", Title: "Amnesiac", Artist: "Radiohead", Year: 2001, MBID: "f6c0b0ba-4b1a-4b2f-9c1e-000000000003"},
+		{ID: "boc-geogaddi", Title: "Geogaddi", Artist: "Boards of Canada", Year: 2002, MBID: "f6c0b0ba-4b1a-4b2f-9c1e-000000000004"},
+		{ID: "aphex-drukqs", Title: "Drukqs", Artist: "Aphex Twin", Year: 2001, MBID: "f6c0b0ba-4b1a-4b2f-9c1e-000000000005"},
+		{ID: "portishead-dummy", Title: "Dummy", Artist: "Portishead", Year: 1994, MBID: "f6c0b0ba-4b1a-4b2f-9c1e-000000000006"},
+	}
+}
+
 // RefFor builds the opaque ref for a catalogue album id.
 func (p *Provider) RefFor(albumID string) string {
 	return provider.MakeRef(p.name, provider.KindAlbum, albumID)
