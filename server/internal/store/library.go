@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/austinarlint/mytunes/server/internal/audio"
 	"github.com/austinarlint/mytunes/server/internal/model"
 )
 
@@ -263,13 +264,19 @@ func (s *Store) FindAlbum(ctx context.Context, artist, title string) (*model.Alb
 
 // trackSelect takes the viewing user id as its first bind parameter so the
 // per-user `favorite` flag comes back in the same query.
+//
+// The loudness join is LEFT and matched on mtime as well as path: a file
+// rewritten since it was measured reads as unmeasured, which is the same thing
+// the analyser's pending query concludes, so the two never disagree.
 const trackSelect = `
 SELECT t.id, t.album_id, t.artist, al.title, t.title, t.disc, t.number,
        t.duration_s, t.format, t.bitrate, t.size, t.path,
-       EXISTS (SELECT 1 FROM favorites f WHERE f.user_id = ? AND f.track_id = t.id) AS favorite
+       EXISTS (SELECT 1 FROM favorites f WHERE f.user_id = ? AND f.track_id = t.id) AS favorite,
+       l.lufs, l.peak_dbtp
   FROM tracks t
   JOIN albums al ON al.id = t.album_id
-  JOIN artists ar ON ar.id = al.artist_id`
+  JOIN artists ar ON ar.id = al.artist_id
+  LEFT JOIN track_loudness l ON l.path = t.path AND l.mtime = t.mtime`
 
 // TrackFilter narrows /library/tracks.
 type TrackFilter struct {
@@ -323,7 +330,7 @@ func (s *Store) ListTracks(ctx context.Context, userID int64, f TrackFilter, p P
 	}
 	defer func() { _ = rows.Close() }()
 
-	tracks, err := scanTracks(rows)
+	tracks, err := s.scanTracks(rows)
 	return tracks, total, err
 }
 
@@ -336,13 +343,13 @@ func (s *Store) AlbumTracks(ctx context.Context, userID, albumID int64) ([]model
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	return scanTracks(rows)
+	return s.scanTracks(rows)
 }
 
 // GetTrack loads one track, including its on-disk path.
 func (s *Store) GetTrack(ctx context.Context, userID, id int64) (*model.Track, error) {
 	row := s.db.QueryRowContext(ctx, trackSelect+` WHERE t.id = ?`, userID, id)
-	t, err := scanTrack(row)
+	t, err := s.scanTrack(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -352,10 +359,10 @@ func (s *Store) GetTrack(ctx context.Context, userID, id int64) (*model.Track, e
 	return &t, nil
 }
 
-func scanTracks(rows *sql.Rows) ([]model.Track, error) {
+func (s *Store) scanTracks(rows *sql.Rows) ([]model.Track, error) {
 	out := []model.Track{}
 	for rows.Next() {
-		t, err := scanTrack(rows)
+		t, err := s.scanTrack(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -364,11 +371,21 @@ func scanTracks(rows *sql.Rows) ([]model.Track, error) {
 	return out, rows.Err()
 }
 
-func scanTrack(sc scanner) (model.Track, error) {
+func (s *Store) scanTrack(sc scanner) (model.Track, error) {
 	var t model.Track
+	var lufs, peak sql.NullFloat64
 	err := sc.Scan(&t.ID, &t.AlbumID, &t.Artist, &t.Album, &t.Title, &t.Disc, &t.Number,
-		&t.DurationS, &t.Format, &t.Bitrate, &t.Size, &t.Path, &t.Favorite)
-	return t, err
+		&t.DurationS, &t.Format, &t.Bitrate, &t.Size, &t.Path, &t.Favorite, &lufs, &peak)
+	if err != nil {
+		return t, err
+	}
+	if lufs.Valid {
+		measured := lufs.Float64
+		gain := audio.Gain(measured, peak.Float64, s.loudnessTarget)
+		t.LoudnessLUFS = &measured
+		t.GainDB = &gain
+	}
+	return t, nil
 }
 
 // escapeLike neutralises LIKE wildcards in user input.
@@ -416,7 +433,7 @@ func (s *Store) ListFavorites(ctx context.Context, userID int64, p Page) ([]mode
 	}
 	defer func() { _ = rows.Close() }()
 
-	tracks, err := scanTracks(rows)
+	tracks, err := s.scanTracks(rows)
 	return tracks, total, err
 }
 

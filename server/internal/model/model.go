@@ -115,6 +115,23 @@ type Track struct {
 	StreamURL string `json:"stream_url"`
 	Favorite  bool   `json:"favorite"`
 
+	// GainDB is the volume adjustment, in decibels, that brings this track to
+	// the server's loudness target. A client that equalises volume applies it;
+	// one that does not ignores it and nothing breaks.
+	//
+	// Absent, rather than 0, when the file has not been analysed yet: 0 is a
+	// real answer meaning "already at the target", and a client cannot tell
+	// "leave this alone" from "we don't know yet" if both arrive as 0. An
+	// unanalysed track plays at its own level, which is what the app did
+	// before any of this existed.
+	GainDB *float64 `json:"gain_db,omitempty"`
+
+	// LoudnessLUFS is the measured integrated loudness the gain was derived
+	// from. The client has no use for it; it is here so that a track that
+	// sounds wrong can be diagnosed from the API response instead of by
+	// re-running the analyser.
+	LoudnessLUFS *float64 `json:"loudness_lufs,omitempty"`
+
 	// Path is the on-disk location. It is internal and never serialised: the
 	// filesystem layout is not part of the API.
 	Path string `json:"-"`

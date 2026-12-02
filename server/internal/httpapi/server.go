@@ -150,6 +150,19 @@ func (s *Server) Handler() http.Handler {
 	// --- admin ---
 	mux.Handle("POST "+APIPrefix+"/admin/scan", s.requireUser(s.requireAdmin(s.wrap(s.handleAdminScan))))
 
+	// --- loudness analyser (shared worker key; see loudness.go) ---
+	//
+	// Registered only when a worker key is configured: a deployment that does
+	// not run the analyser has no reason to expose the routes, and a route
+	// that exists but can never authenticate is just a thing to probe.
+	if s.Config != nil && s.Config.WorkerKey != "" {
+		worker := func(method, path string, h handler) {
+			mux.Handle(method+" "+APIPrefix+path, s.requireWorker(s.wrap(h)))
+		}
+		worker("GET", "/loudness/pending", s.handleLoudnessPending)
+		worker("POST", "/loudness", s.handleLoudnessResults)
+	}
+
 	// --- media (signed stream token in the query string, or Bearer) ---
 	//
 	// AVPlayer cannot reliably attach headers, so these accept `?token=`.

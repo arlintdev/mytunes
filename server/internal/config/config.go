@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/austinarlint/mytunes/server/internal/audio"
 )
 
 // Config is the fully resolved runtime configuration.
@@ -102,6 +104,14 @@ type Config struct {
 	YTDLURL   string
 	YTDLToken string
 
+	// Volume equalisation. The analyser is a worker, not a user: it has no
+	// myTunes account and authenticates with a shared key on its own two
+	// endpoints. Leave WorkerKey empty and those endpoints are not registered
+	// at all, which is the right default — a deployment that does not run the
+	// analyser should not be carrying an extra credential or an extra route.
+	WorkerKey          string
+	LoudnessTargetLUFS float64
+
 	// Admin bootstrap (optional; only used when the users table is empty).
 	AdminUser     string
 	AdminPassword string
@@ -134,6 +144,7 @@ func Load() (*Config, error) {
 		LidarrRootFolder: envStr("LIDARR_ROOT_FOLDER", ""),
 		YTDLURL:          strings.TrimRight(envStr("YTDL_URL", ""), "/"),
 		YTDLToken:        envStr("YTDL_TOKEN", ""),
+		WorkerKey:        envStr("WORKER_KEY", ""),
 		AdminUser:        envStr("ADMIN_USER", ""),
 		AdminPassword:    envStr("ADMIN_PASSWORD", ""),
 		LogLevel:         envStr("LOG_LEVEL", "info"),
@@ -162,6 +173,20 @@ func Load() (*Config, error) {
 	}
 
 	var err error
+
+	var target float64
+	target, err = envFloat("LOUDNESS_TARGET_LUFS", audio.DefaultTargetLUFS)
+	if err != nil {
+		return nil, err
+	}
+	// A positive target asks for every track to be pushed into clipping, and a
+	// target below -40 LUFS asks for a library nobody can hear. Both are
+	// typos rather than intentions, so they are refused at boot rather than
+	// quietly producing bad audio for everyone.
+	if target > 0 || target < -40 {
+		return nil, fmt.Errorf("%sLOUDNESS_TARGET_LUFS: %v is not a usable target (expected between -40 and 0)", envPrefix, target)
+	}
+	c.LoudnessTargetLUFS = target
 
 	// An hour, not the 15 minutes the contract first specified. A 15-minute
 	// access token means the iOS app refreshes four times an hour, and every
@@ -319,6 +344,21 @@ func envInt(key string, def int) (int, error) {
 		return 0, fmt.Errorf("%s%s: %w", envPrefix, key, err)
 	}
 	return n, nil
+}
+
+// envFloat reads a decimal setting, rejecting anything unparseable rather than
+// falling back to the default: a mistyped loudness target that silently became
+// -14 would be indistinguishable from one that worked.
+func envFloat(key string, def float64) (float64, error) {
+	raw := strings.TrimSpace(os.Getenv(envPrefix + key))
+	if raw == "" {
+		return def, nil
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return 0, fmt.Errorf("%s%s: %q is not a number", envPrefix, key, raw)
+	}
+	return v, nil
 }
 
 func envBool(key string, def bool) bool {

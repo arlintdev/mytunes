@@ -746,3 +746,144 @@ delete endpoints fail, and they fail loudly rather than silently doing nothing.
 There is deliberately no "delete everything", no multi-select and no
 delete-by-artist. One track or one album at a time. The album endpoint exists
 because an album is a thing a user points at and means; a sweep is not.
+
+---
+
+## 11. Volume equalisation
+
+Two tracks in a row should be the same loudness. A library assembled from
+whatever source had the audio will not be: a 2007 CD rip, a loudness-war
+remaster and a YouTube rip of the same song can differ by 12 dB, and reaching
+for the volume knob between every track is the single most noticeable way a
+personal library feels worse than a streaming service.
+
+### 11.1 What a client gets
+
+Every track in every response may carry two extra fields:
+
+```json
+{
+  "id": 412,
+  "title": "Weird Fishes / Arpeggi",
+  "gain_db": 2.4,
+  "loudness_lufs": -16.4
+}
+```
+
+- **`gain_db`** — the adjustment, in decibels, that brings this track to the
+  server's loudness target. A client that equalises volume applies it; one that
+  does not ignores it.
+- **`loudness_lufs`** — the measurement it was derived from. The client has no
+  use for it. It is there so a track that sounds wrong can be diagnosed from an
+  API response instead of by re-running the analyser.
+
+**Both are absent, not zero, when the file has not been measured.** This is the
+part worth being careful about: `0` is a real answer meaning "already at the
+target", and a client cannot tell "leave this alone" from "we don't know yet"
+if both arrive as `0`. An unmeasured track plays at its own level, which is
+what every client did before any of this existed.
+
+`gain_db` is derived on read from the stored measurement and the configured
+target, so changing `MYTUNES_LOUDNESS_TARGET_LUFS` takes effect on the next
+request with no re-analysis.
+
+### 11.2 How the gain is clamped
+
+The server does not hand out `target - measured` and leave the consequences to
+the client. Two clamps are applied first, both in `audio.Gain`:
+
+- **Clipping.** The result may not push the track's true peak above −1 dBTP.
+  Lossy codecs reconstruct a waveform that overshoots the samples they were
+  encoded from, so a file peaking at exactly 0 dBFS on disk clips on decode;
+  one decibel of headroom is the usual allowance. A quiet master that still
+  peaks near full scale therefore gets less than the full boost, which is the
+  correct answer rather than a compromise.
+- **±12 dB.** Without a limit, a measurement taken from a nearly silent file —
+  a long ambient intro, a mis-tagged fragment, a download that produced two
+  seconds of nothing — asks for 40 dB of boost, and applying that to someone
+  wearing headphones is genuinely dangerous. The clamp makes a bad measurement
+  sound wrong rather than harmful.
+
+A measurement outside the range a real master can occupy (above 0 LUFS, below
+−60 LUFS, infinite, NaN) yields no gain at all.
+
+The target is −14 LUFS by default, which is where the streaming services
+converged. Deliberately not −23 LUFS (EBU R128 broadcast): broadcast has
+headroom to spare and an audience that will not reach for the volume knob, and
+a phone on a noisy bus has neither.
+
+### 11.3 The analyser endpoints
+
+myTunes cannot measure loudness itself. Integrated loudness means decoding
+every sample of every file, and the server image is `FROM scratch` — a static
+Go binary with no ffmpeg, no Python and no shell. Adding a decoder to it so it
+could compute a number that never changes would trade the whole hardening
+posture for a batch job, so the job runs outside and reports back.
+
+The analyser is **a worker, not a user and not a provider.** It has no account,
+it acquires nothing, it appears in no search, and it has no entry in
+`/api/v1/providers`. It authenticates with a shared key — `X-Worker-Key` — and
+these are the only two endpoints that accept one.
+
+**Both routes are registered only when `MYTUNES_WORKER_KEY` is set.** A
+deployment that does not run the analyser has nothing to probe, and answers
+`404` rather than `401`.
+
+#### `GET /api/v1/loudness/pending?limit=<n>`
+
+```json
+{
+  "pending": [
+    { "track_id": 412, "path": "/music/Radiohead/In Rainbows/04 ….m4a",
+      "mtime": "2026-11-28T09:12:44Z" }
+  ],
+  "analysed": 118,
+  "total": 142,
+  "target_lufs": -14
+}
+```
+
+"Pending" means never measured **or** measured before the file was rewritten —
+the `mtime` comparison is what makes the second case work, because a transcode
+or a retag in place changes a file's loudness and must invalidate what was
+measured from the old bytes.
+
+Ordered newest-scanned first: a library that has just gained an album gets it
+measured before the analyser works back through files that have been sitting
+unmeasured for a week. The ones you just asked for are the ones you are about
+to play.
+
+Paths are as the **server** sees them. The analyser is expected to mount the
+same library, which is the assumption a provider's `destination` already makes.
+
+#### `POST /api/v1/loudness`
+
+```json
+{ "results": [
+    { "path": "/music/…/04 ….m4a", "mtime": "2026-11-28T09:12:44Z",
+      "lufs": -16.4, "peak_dbtp": -0.9 }
+] }
+```
+
+→ `200 {"stored": 24, "rejected": 1}`
+
+At most 500 per request. Measurements are **validated, not trusted**: a wrong
+figure becomes a gain, and a gain becomes someone's headphones at the wrong
+volume.
+
+A measurement that cannot be right is **dropped without failing the batch**.
+The analyser is reporting honestly about a file it could not read, and failing
+twenty-four good measurements over one bad file would stall the queue behind
+it. A dropped file stays in the pending list, which is where an unmeasured file
+belongs.
+
+### 11.4 The failure mode is the point
+
+Nothing here is on a request path. Stop the analyser and tracks keep their last
+measurement. Never deploy it and tracks have no `gain_db`, so clients play
+files at their own level. Delete the whole table and the library is unaffected.
+
+A measurement is an enhancement to playback, never a precondition for it —
+audio on disk is playable whether or not the thing that measured it still
+exists, or was ever installed. That is the same rule providers follow, for the
+same reason.

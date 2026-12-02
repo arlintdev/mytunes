@@ -230,6 +230,19 @@ func (s *Scanner) Scan(ctx context.Context) (Result, error) {
 	if _, _, err := s.store.PruneEmpty(ctx); err != nil {
 		return res, fmt.Errorf("pruning empty albums: %w", err)
 	}
+	// Loudness rows are keyed by path so they survive a track row being
+	// rebuilt, which means nothing else ever removes them. Only after a full
+	// scan that actually saw files: on an unmounted or empty music root this
+	// would otherwise throw away every measurement in the library, and
+	// re-reading every byte to recover them is expensive enough to be worth
+	// one guard.
+	if len(seen) > 0 {
+		if n, err := s.store.PruneLoudness(ctx); err != nil {
+			log.WarnContext(ctx, "pruning loudness rows failed", "err", err)
+		} else if n > 0 {
+			log.InfoContext(ctx, "pruned loudness rows for vanished files", "rows", n)
+		}
+	}
 
 	if err := s.store.SetLastScan(ctx, time.Now()); err != nil {
 		return res, fmt.Errorf("recording scan time: %w", err)

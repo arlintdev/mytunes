@@ -65,6 +65,16 @@ services:
       MYTUNES_YTDL_URL: "${MYTUNES_YTDL_URL:-http://mytunes-ytdl:8098}"
       MYTUNES_YTDL_TOKEN: "${MYTUNES_YTDL_TOKEN:-}"
 
+      # Volume equalisation. The loudness analyser is a worker, not a user and
+      # not a provider: it has no account and authenticates with this shared
+      # key on its own two endpoints, which are not registered at all when the
+      # key is empty. Leave it unset and tracks simply carry no `gain_db`.
+      MYTUNES_WORKER_KEY: "${MYTUNES_WORKER_KEY:-}"
+      # The loudness every track is normalised towards, in LUFS. -14 is where
+      # the streaming services converged. Applied on read, so changing it takes
+      # effect immediately with no re-analysis.
+      MYTUNES_LOUDNESS_TARGET_LUFS: "${MYTUNES_LOUDNESS_TARGET_LUFS:--14}"
+
       # A finished download triggers a scan of the directory it landed in, so
       # the scan interval is a backstop rather than the latency a user feels.
       MYTUNES_SCAN_INTERVAL: "${MYTUNES_SCAN_INTERVAL:-1h}"
@@ -211,6 +221,89 @@ services:
       resources:
         limits:
           memory: 1g
+
+  # The volume equalisation analyser.
+  #
+  # Same image as mytunes-ytdl, different command and — the part that matters —
+  # a READ-ONLY mount of the music library. The downloader writes the library;
+  # this reads it. Running the analyser inside the downloader would mean the
+  # measuring half could overwrite what it measured, so they are separate
+  # containers with separate mounts even though they share an image.
+  #
+  # Nothing is on a request path here. Stop this service and tracks keep their
+  # last measurement; delete it and never run it and tracks have no `gain_db`,
+  # which is how the app behaved before volume equalisation existed.
+  mytunes-loudness:
+    build:
+      context: ./ytdl
+      dockerfile: Dockerfile
+    image: mytunes-ytdl:latest
+    container_name: mytunes-loudness
+    restart: unless-stopped
+    command: ["node", "loudness.mjs"]
+
+    # Opt-in, so a deployment that does not want volume equalisation is not
+    # carrying a worker key it has no use for. Enable with
+    # `COMPOSE_PROFILES=loudness` in .env, or `--profile loudness` on the
+    # command line. A required-variable guard on WORKER_KEY would not work
+    # here: compose interpolates the whole file whether or not the profile is
+    # selected, so it would break `up` for everyone. The analyser refuses to
+    # start without a key instead, which is a loud failure in the one case
+    # where someone actually asked for it.
+    profiles:
+      - loudness
+
+    depends_on:
+      mytunes:
+        condition: service_started
+
+    # Read-only work, so it does not need the library owner's uid the way the
+    # downloader does. Any uid that can read the files will do.
+    user: "${MYTUNES_YTDL_UID:-1000}:${MYTUNES_YTDL_GID:-1000}"
+
+    environment:
+      MYTUNES_URL: "http://mytunes:8080"
+      WORKER_KEY: "${MYTUNES_WORKER_KEY:-}"
+      MUSIC_ROOT: "/music"
+      # Paths arrive as myTunes sees them. Both containers mount the library at
+      # /music, so no translation is needed; this is here so a deployment that
+      # mounts it elsewhere has a setting rather than a mystery.
+      SERVER_MUSIC_ROOT: "/music"
+      BATCH: "${MYTUNES_LOUDNESS_BATCH:-25}"
+      # Two at a time. These are sequential reads of whole files and the
+      # library lives on a USB disk; past a couple in flight the disk is the
+      # bottleneck and more parallelism only contends with whatever is
+      # streaming.
+      CONCURRENCY: "${MYTUNES_LOUDNESS_CONCURRENCY:-2}"
+      IDLE_SECONDS: "${MYTUNES_LOUDNESS_IDLE_SECONDS:-60}"
+      TZ: "${TZ:-UTC}"
+
+    volumes:
+      # Read-only, unlike the downloader's mount of the same directory.
+      - "${MUSIC_PATH:-/mnt/media/music}:/music:ro"
+
+    networks:
+      - media
+
+    labels:
+      - "traefik.enable=false"
+
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=64m
+
+    # ffmpeg decoding one file at a time is cheap in memory and steady in CPU.
+    # The CPU cap matters more than the memory one: this is a background batch
+    # job and it must never compete with a transcode or a stream.
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          cpus: "${MYTUNES_LOUDNESS_CPUS:-1.5}"
 
 volumes:
   mytunes-data:

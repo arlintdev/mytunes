@@ -90,6 +90,11 @@ func run() error {
 	}
 	defer func() { _ = st.Close() }()
 
+	// Every track's gain is derived on read from its stored measurement and
+	// this target, so changing the target takes effect on the next request
+	// with no re-analysis. See store.Store.loudnessTarget.
+	st.SetLoudnessTarget(cfg.LoudnessTargetLUFS)
+
 	if err := bootstrapAdmin(ctx, st, cfg, log); err != nil {
 		return err
 	}

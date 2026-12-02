@@ -1,4 +1,12 @@
-# mytunes-ytdl: the YouTube download sidecar.
+# mytunes-ytdl: the YouTube download sidecar, and the loudness analyser.
+#
+# Two services, one image. They are opposites — the downloader writes the music
+# library and holds the only read-write mount of it, the analyser reads it with
+# a read-only mount — and that separation is enforced by running them as
+# separate containers with different mounts and different commands
+# (`server.mjs` and `loudness.mjs`). They share this image because both need
+# ffmpeg, and building a second ~500 MB image to run one more script would be
+# a cost with no benefit.
 #
 # This image is deliberately NOT the myTunes image. myTunes itself is FROM
 # scratch — a static Go binary, non-root, read-only rootfs, all capabilities
@@ -27,7 +35,7 @@ WORKDIR /app
 # library, so there is no node_modules, no lockfile to audit and nothing to
 # install at build time.
 COPY package.json ./
-COPY safety.mjs server.mjs ./
+COPY safety.mjs server.mjs loudness.mjs ./
 
 ENV NODE_ENV=production \
     PORT=8098 \

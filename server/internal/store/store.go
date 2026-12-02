@@ -31,6 +31,24 @@ var ErrConflict = errors.New("conflict")
 // Store owns the database handle.
 type Store struct {
 	db *sql.DB
+
+	// loudnessTarget is the LUFS figure tracks are normalised towards.
+	//
+	// A playback constant in the storage layer is not where it belongs, and it
+	// is here for one reason: `scanTrack` is the single place a database row
+	// becomes a `model.Track`, and every handler that returns tracks goes
+	// through it. Computing the gain anywhere else means a handler added later
+	// returns tracks without one, and the bug is silent — the app just plays
+	// that screen's tracks at the wrong volume. Storing raw measurements and
+	// deriving the gain on read also means changing the target takes effect
+	// immediately, with no re-analysis.
+	loudnessTarget float64
+}
+
+// SetLoudnessTarget sets the LUFS target used to derive each track's gain.
+// Called once at startup from config; zero restores the default.
+func (s *Store) SetLoudnessTarget(lufs float64) {
+	s.loudnessTarget = lufs
 }
 
 // Open opens (creating if needed) the SQLite database at path and applies the

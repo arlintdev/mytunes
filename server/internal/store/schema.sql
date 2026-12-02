@@ -134,3 +134,27 @@ CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+-- Loudness measurements, for volume equalisation.
+--
+-- Keyed by path rather than by track id, and deliberately so: a rescan can
+-- delete and recreate a `tracks` row (a file that disappears and comes back,
+-- an album retagged and reimported), and losing the analysis each time would
+-- mean re-reading every byte of the library to recover something that had not
+-- changed. The measurement belongs to the *file*, so it is stored against the
+-- file and outlives the row that points at it.
+--
+-- `mtime` is what makes it safe: a file rewritten in place no longer matches
+-- its stored mtime and is analysed again. A path that leaves the library for
+-- good leaves a dead row behind, which the scanner's prune removes.
+CREATE TABLE IF NOT EXISTS track_loudness (
+    path        TEXT PRIMARY KEY,
+    mtime       TEXT NOT NULL DEFAULT '',
+    -- Integrated programme loudness, LUFS (EBU R128 / ITU-R BS.1770).
+    -- Negative for everything that is not clipping outright.
+    lufs        REAL NOT NULL,
+    -- True peak, dBTP. Needed to clamp the gain: a quiet-but-peaky master
+    -- cannot be raised to the target without clipping.
+    peak_dbtp   REAL NOT NULL DEFAULT 0,
+    analysed_at TEXT NOT NULL
+);

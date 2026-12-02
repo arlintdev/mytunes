@@ -121,7 +121,7 @@ func (s *Store) PlaylistTracks(ctx context.Context, userID, playlistID int64) ([
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	return scanTracks(rows)
+	return s.scanTracks(rows)
 }
 
 // AddPlaylistTracks inserts tracks at position, or appends when position is nil.

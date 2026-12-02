@@ -59,7 +59,13 @@ type env struct {
 }
 
 // newEnv builds a server with a fake provider over a scanned fixture library.
-func newEnv(t *testing.T) *env {
+//
+// Options adjust the config before the router is built, which is the only
+// point some settings can be changed at: routes that exist conditionally — the
+// loudness analyser's, for instance — are registered once in Handler(), so
+// setting the field afterwards would leave the route unregistered and the test
+// asserting on a 404 it caused itself.
+func newEnv(t *testing.T, opts ...func(*config.Config)) *env {
 	t.Helper()
 	ctx := context.Background()
 
@@ -92,6 +98,11 @@ func newEnv(t *testing.T) *env {
 		TrashDir:        filepath.Join(dataDir, "trash"),
 		TrashRetention:  30 * 24 * time.Hour,
 	}
+
+	for _, opt := range opts {
+		opt(cfg)
+	}
+	st.SetLoudnessTarget(cfg.LoudnessTargetLUFS)
 
 	signer, err := auth.NewSigner([]byte("a-sufficiently-long-test-jwt-secret"), cfg.AccessTokenTTL)
 	if err != nil {
