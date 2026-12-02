@@ -158,3 +158,40 @@ CREATE TABLE IF NOT EXISTS track_loudness (
     peak_dbtp   REAL NOT NULL DEFAULT 0,
     analysed_at TEXT NOT NULL
 );
+
+-- Playback handoff: where each of a user's devices is in the music.
+--
+-- One row per device per user, upserted by the client's own stable device id.
+-- There is no separate "which device is active" table and deliberately so: the
+-- active device is the one with the newest `claimed_at`, which makes two
+-- devices both being active an unrepresentable state rather than a bug to
+-- defend against.
+--
+-- `resume_*` is how a push transfer reaches a device that cannot be pushed to.
+-- There is no socket to the phone in someone's pocket, so "play this here"
+-- is left on the target's row and handed to it on its next heartbeat, which
+-- it then clears. A resume that is never collected expires on its own.
+CREATE TABLE IF NOT EXISTS playback_devices (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    -- Client-generated and stable across launches; see docs/API.md §12.
+    device_id   TEXT    NOT NULL,
+    name        TEXT    NOT NULL DEFAULT '',
+    kind        TEXT    NOT NULL DEFAULT '',
+    -- What it is playing. NULL once the track is deleted, which is correct:
+    -- a handoff to a file that no longer exists must not be offered.
+    track_id    INTEGER REFERENCES tracks (id) ON DELETE SET NULL,
+    position_ms INTEGER NOT NULL DEFAULT 0,
+    is_playing  INTEGER NOT NULL DEFAULT 0,
+    -- The queue's label ("In Rainbows", "Favourites"), for the UI only.
+    source      TEXT    NOT NULL DEFAULT '',
+    updated_at  TEXT    NOT NULL,
+    claimed_at  TEXT    NOT NULL DEFAULT '',
+
+    resume_track_id    INTEGER REFERENCES tracks (id) ON DELETE SET NULL,
+    resume_position_ms INTEGER NOT NULL DEFAULT 0,
+    resume_at          TEXT,
+
+    UNIQUE (user_id, device_id)
+);
+CREATE INDEX IF NOT EXISTS playback_devices_user ON playback_devices (user_id, claimed_at DESC);

@@ -43,6 +43,14 @@ type Scanner struct {
 	scanning bool
 }
 
+// devicesForgottenAfter is how long an unused device stays in a user's list.
+//
+// A month: long enough that a laptop used only at weekends, or a phone left at
+// home on holiday, is still there when you come back to it, and short enough
+// that the list is the devices you actually use rather than every device you
+// ever signed in on.
+const devicesForgottenAfter = 30 * 24 * time.Hour
+
 // Sweeper removes trash whose retention has run out.
 //
 // An interface rather than a *trash.Bin so the scanner keeps knowing nothing
@@ -264,6 +272,20 @@ func (s *Scanner) Scan(ctx context.Context) (Result, error) {
 			log.ErrorContext(ctx, "sweeping expired deletions failed", "err", err)
 		}
 		res.TrashSwept = swept
+	}
+
+	// So does forgetting devices nobody has used in a month. A device list is
+	// only useful if it is the devices you actually use; without this it would
+	// accumulate every phone the user ever signed in on. The scan tick is the
+	// only periodic job in the process, which is why a thing with nothing to
+	// do with the library is riding on it — and like the sweep, its failure is
+	// logged rather than failing the scan.
+	if n, err := s.store.PrunePlaybackDevices(ctx, devicesForgottenAfter, time.Now()); err != nil {
+		if !errors.Is(err, context.Canceled) {
+			log.WarnContext(ctx, "forgetting stale playback devices failed", "err", err)
+		}
+	} else if n > 0 {
+		log.InfoContext(ctx, "forgot playback devices not seen in a long time", "devices", n)
 	}
 
 	res.Duration = time.Since(start)

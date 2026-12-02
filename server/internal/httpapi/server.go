@@ -147,6 +147,14 @@ func (s *Server) Handler() http.Handler {
 	api("PUT", "/tracks/{id}/favorite", s.handleSetFavorite)
 	api("POST", "/history", s.handleHistory)
 
+	// Playback handoff: see where you are listening and move it here, or send
+	// it there. Everything rides the heartbeat a playing client already sends;
+	// see playback.go for why there is no socket.
+	api("PUT", "/playback/state", s.handleReportPlayback)
+	api("GET", "/playback/devices", s.handleListDevices)
+	api("POST", "/playback/transfer", s.handleTransferPlayback)
+	api("DELETE", "/playback/devices/{device_id}", s.handleForgetDevice)
+
 	// --- admin ---
 	mux.Handle("POST "+APIPrefix+"/admin/scan", s.requireUser(s.requireAdmin(s.wrap(s.handleAdminScan))))
 
