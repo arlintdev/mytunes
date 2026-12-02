@@ -2,7 +2,7 @@
 
 **Your music, on your server, in native apps.**
 
-myTunes is a self-hosted music server with native iPhone and Mac apps. Point it
+myTunes is a self-hosted music server with native iPhone, Mac and Android apps. Point it
 at a folder of music and it becomes a library you can stream anywhere: albums,
 artists, playlists, favourites — and requests for the music you don't have yet,
 which the server fetches through whichever sources its admin has set up.
@@ -59,9 +59,11 @@ The screenshots use the apps' demo mode, so every artist and album in them is in
 |---|---|
 | iPhone | App Store — coming soon |
 | Mac | App Store — coming soon, or a notarized `.dmg` from [GitHub Releases](https://github.com/arlintdev/mytunes/releases) |
+| Android | A signed `.apk` from [GitHub Releases](https://github.com/arlintdev/mytunes/releases), to sideload. See [android/README.md](android/README.md). |
 
-Both need iOS 26 / macOS 26 or later, and a myTunes server to sign in to. The
-apps have a demo mode, so you can look around before you have one.
+The iPhone and Mac apps need iOS 26 / macOS 26 or later, and have a demo mode
+so you can look around before you have a server. The Android app needs
+Android 10 or later. All of them need a myTunes server to sign in to.
 
 ## Run the server
 
@@ -118,16 +120,20 @@ go build ./cmd/mytunes
 bundle identifier to your own to sign for a device. See
 [ios/README.md](ios/README.md).
 
+**Android** — JDK 21 and the Android SDK 37: `cd android && ./gradlew
+assembleDebug`. See [android/README.md](android/README.md).
+
 ## Project layout
 
 ```
 server/        the myTunes server (Go), its Dockerfiles and compose files
 ios/           the iPhone and Mac apps (SwiftUI), sharing one core
+android/       the Android app (Kotlin, Jetpack Compose, Media3)
 docs/
   API.md         the HTTP API — the contract between server and apps
   PLUGINS.md     how acquisition providers plug in
   SELF_HOSTING.md
-release/       scripts for App Store and TestFlight builds
+release/       scripts for App Store, TestFlight, Mac and Android release builds
 ```
 
 ## Contributing and security

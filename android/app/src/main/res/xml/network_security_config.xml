@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Most home servers start out on plain HTTP at a LAN address, and the app
+     talks only to the server its user typed in, so cleartext is allowed. The
+     README recommends HTTPS for anything reachable from outside the house. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

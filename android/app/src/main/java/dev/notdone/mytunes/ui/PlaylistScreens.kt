@@ -1,0 +1,231 @@
+package dev.notdone.mytunes.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.outlined.QueueMusic
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.notdone.mytunes.data.Playlist
+import kotlinx.coroutines.launch
+
+@Composable
+fun PlaylistsScreen(onPlaylist: (Long) -> Unit) {
+    val api = LocalApi.current
+    val loader = rememberLoad(api) { api.playlists() }
+    var creating by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        TopAppBar(
+            title = { Text("Playlists", fontWeight = FontWeight.Bold) },
+            actions = { IconButton(onClick = { creating = true }) { Icon(Icons.Filled.Add, "New playlist") } },
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = Palette.background),
+        )
+        LoadView(loader) { playlists ->
+            if (playlists.isEmpty()) {
+                Message(Icons.Outlined.QueueMusic, "No playlists yet", "Make one, then add songs from any album.", "New playlist") { creating = true }
+            } else {
+                LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+                    items(playlists, key = { it.id }) { p -> PlaylistRow(p) { onPlaylist(p.id) } }
+                }
+            }
+        }
+    }
+    if (creating) NewPlaylistDialog(onDismiss = { creating = false }) { creating = false; loader.reload() }
+}
+
+@Composable
+private fun PlaylistRow(p: Playlist, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)).background(Palette.placeholder(p.name)),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Outlined.QueueMusic, null, tint = Palette.primaryText.copy(alpha = 0.8f)) }
+        Column(Modifier.padding(start = 14.dp)) {
+            Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                "${p.trackCount} song${if (p.trackCount == 1) "" else "s"}" + if (p.durationS > 0) " · ${formatMinutes(p.durationS)}" else "",
+                style = MaterialTheme.typography.bodySmall, color = Palette.secondaryText,
+            )
+        }
+    }
+}
+
+@Composable
+fun PlaylistScreen(playlistId: Long, onBack: () -> Unit, onAlbum: (Long) -> Unit) {
+    val api = LocalApi.current
+    val player = LocalPlayer.current
+    val scope = rememberCoroutineScope()
+    val loader = rememberLoad(playlistId) { api.playlist(playlistId) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        TopAppBar(
+            title = { (loader.state as? Load.Ready)?.value?.playlist?.name?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            actions = { IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Filled.Delete, "Delete playlist") } },
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = Palette.background),
+        )
+        LoadView(loader) { (_, tracks) ->
+            if (tracks.isEmpty()) {
+                Message(Icons.AutoMirrored.Filled.PlaylistAdd, "This playlist is empty", "Add songs from any album with the ⋮ menu beside a song.")
+            } else {
+                TrackList(
+                    tracks, showArt = true, onAlbum = onAlbum,
+                    header = {
+                        Row(Modifier.fillMaxWidth().padding(16.dp, 4.dp, 16.dp, 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Button(
+                                onClick = { player.play(api, tracks) }, modifier = Modifier.weight(1f).height(48.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Palette.accent),
+                            ) { Icon(Icons.Filled.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Play") }
+                            FilledTonalButton(
+                                onClick = { player.play(api, tracks, shuffle = true) }, modifier = Modifier.weight(1f).height(48.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(containerColor = Palette.surfaceRaised, contentColor = Palette.accent),
+                            ) { Icon(Icons.Filled.Shuffle, null); Spacer(Modifier.width(6.dp)); Text("Shuffle") }
+                        }
+                    },
+                    extraMenu = { track, close ->
+                        DropdownMenuItem(text = { Text("Remove from playlist") }, onClick = {
+                            close()
+                            scope.launch { runCatching { api.removeFromPlaylist(playlistId, track.id) }; loader.reload() }
+                        })
+                    },
+                )
+            }
+        }
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete this playlist?") },
+            text = { Text("The songs stay in your library.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    scope.launch { runCatching { api.deletePlaylist(playlistId) }; onBack() }
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+fun NewPlaylistDialog(onDismiss: () -> Unit, onCreated: (Playlist) -> Unit) {
+    val api = LocalApi.current
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New playlist") },
+        text = {
+            Column {
+                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp)) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = name.isNotBlank(), onClick = {
+                scope.launch {
+                    runCatching { api.createPlaylist(name.trim()) }
+                        .onSuccess(onCreated)
+                        .onFailure { error = it.message }
+                }
+            }) { Text("Create") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+fun AddToPlaylistDialog(trackIds: List<Long>, onDismiss: () -> Unit) {
+    val api = LocalApi.current
+    val scope = rememberCoroutineScope()
+    val loader = rememberLoad(api) { api.playlists() }
+    var creating by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun add(p: Playlist) {
+        scope.launch {
+            runCatching { api.addToPlaylist(p.id, trackIds) }
+                .onSuccess { onDismiss() }
+                .onFailure { error = it.message }
+        }
+    }
+
+    if (creating) {
+        NewPlaylistDialog(onDismiss = { creating = false }) { creating = false; add(it) }
+        return
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add to playlist") },
+        text = {
+            Column(Modifier.heightIn(max = 360.dp)) {
+                TextButton(onClick = { creating = true }) {
+                    Icon(Icons.Filled.Add, null); Spacer(Modifier.width(6.dp)); Text("New playlist")
+                }
+                when (val s = loader.state) {
+                    is Load.Ready -> LazyColumn {
+                        items(s.value, key = { it.id }) { p ->
+                            Text(
+                                p.name, style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.fillMaxWidth().clickable { add(p) }.padding(12.dp, 12.dp),
+                            )
+                        }
+                    }
+                    is Load.Failed -> Text(s.message, color = MaterialTheme.colorScheme.error)
+                    Load.Loading -> {}
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
