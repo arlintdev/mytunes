@@ -39,6 +39,11 @@ struct MacRootView: View {
         }
         .animation(.easeInOut(duration: 0.25), value: app.phase)
         .task { await app.start() }
+        // The heartbeat, for as long as this window is up. On iOS this hangs
+        // off the signed-in view; the Mac has one window that is the app.
+        .task { app.handoff.start() }
+        .onChange(of: app.player.currentTrack?.id) { _, _ in app.handoff.reportNow() }
+        .onChange(of: app.player.isPlaying) { _, _ in app.handoff.reportNow() }
         // The phone re-reads the provider list when the app returns to the
         // foreground, because the server's configuration — and so this app's
         // own shape — can change while it is away. A Mac window is "away" when
@@ -112,10 +117,15 @@ struct MacLibraryView: View {
             }
         }
         .overlay(alignment: .top) {
-            if let banner = app.banner {
-                MacBanner(message: banner) { app.banner = nil }
-                    .padding(.top, 8)
+            VStack(spacing: 8) {
+                if let banner = app.banner {
+                    MacBanner(message: banner) { app.banner = nil }
+                }
+                ListeningElsewhereBar()
+                    .frame(maxWidth: 420)
             }
+            .padding(.top, 8)
+            .animation(.easeOut(duration: 0.2), value: app.handoff.elsewhere?.deviceID)
         }
         .animation(.easeInOut(duration: 0.2), value: app.player.currentTrack?.id)
         // A section can stop existing under the user: a provider is turned off

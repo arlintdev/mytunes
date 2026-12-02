@@ -46,6 +46,11 @@ final class AppModel {
     private var providersReadAt: Date?
 
     let player: PlayerEngine
+
+    /// Keeps this device in step with the user's others: the "listening on"
+    /// indicator, and moving playback between them. Not load-bearing — every
+    /// call it makes can fail without affecting playback. See PlaybackSync.
+    let handoff: PlaybackSync
     /// Offline copies of favourites. Owned here because it outlives every
     /// view: a download has to keep going while the user is somewhere else in
     /// the app, or in another app entirely.
@@ -115,7 +120,9 @@ final class AppModel {
         serverURL = server
         let offline = OfflineManager(api: client)
         self.offline = offline
-        player = PlayerEngine(api: client)
+        let engine = PlayerEngine(api: client)
+        player = engine
+        handoff = PlaybackSync(api: client, player: engine)
         tabs = TabViewModels(api: client, offline: offline)
     }
 

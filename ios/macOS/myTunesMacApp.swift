@@ -61,6 +61,19 @@ struct myTunesMacApp: App {
         .defaultSize(width: 380, height: 620)
         .windowResizability(.contentMinSize)
 
+        Window("Devices", id: MacWindowID.devices) {
+            // The same picker the phone shows as a sheet. Its Done button
+            // closes the window, because `dismiss()` in a `Window` scene is
+            // what closes the window.
+            DevicesSheet()
+                .environment(app)
+                .tint(Theme.accent)
+                .preferredColorScheme(.dark)
+                .frame(minWidth: 380, minHeight: 320)
+        }
+        .defaultSize(width: 440, height: 420)
+        .windowResizability(.contentMinSize)
+
         Window("Settings", id: MacWindowID.settings) {
             // The same Settings screen the phone shows, in a window instead of
             // a sheet. Its Done button closes the window, because `dismiss()`
@@ -81,6 +94,7 @@ struct myTunesMacApp: App {
 enum MacWindowID {
     static let main = "library"
     static let nowPlaying = "now-playing"
+    static let devices = "devices"
     static let settings = "settings"
 
     /// Below this the sidebar, the detail column and the playback bar all stop
@@ -153,6 +167,8 @@ struct PlaybackCommands: Commands {
 
             Divider()
 
+            MacDevicesCommand()
+
             MacNowPlayingCommand()
         }
     }
@@ -173,6 +189,17 @@ struct PlaybackCommands: Commands {
 /// Views rather than plain buttons in the `Commands` body, because
 /// `@Environment(\.openWindow)` needs a view to be read from, and menu content
 /// is a view builder.
+/// The device picker, in the menu because that is where a Mac user looks for
+/// a capability rather than on a toolbar they have to notice.
+private struct MacDevicesCommand: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Devices…") { openWindow(id: MacWindowID.devices) }
+            .keyboardShortcut("d", modifiers: [.command, .shift])
+    }
+}
+
 private struct MacNowPlayingCommand: View {
     @Environment(\.openWindow) private var openWindow
 

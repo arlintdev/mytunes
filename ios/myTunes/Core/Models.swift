@@ -234,6 +234,11 @@ struct MusicRequest: Codable, Sendable, Identifiable, Hashable {
     var statusDetail: String?
     var error: String?
     var albumID: Int?
+    /// The library track this request will displace when it arrives.
+    ///
+    /// Present so a pending replacement can be shown as one, rather than as an
+    /// unexplained second request for something already in the library.
+    var replacesTrackID: Int?
     var createdAt: Date
     var updatedAt: Date
 
@@ -246,6 +251,7 @@ struct MusicRequest: Codable, Sendable, Identifiable, Hashable {
         case statusDetail = "status_detail"
         case error
         case albumID = "album_id"
+        case replacesTrackID = "replaces_track_id"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
     }
@@ -264,6 +270,7 @@ struct MusicRequest: Codable, Sendable, Identifiable, Hashable {
         statusDetail = try c.decodeIfPresent(String.self, forKey: .statusDetail)
         error = try c.decodeIfPresent(String.self, forKey: .error)
         albumID = try c.decodeIfPresent(Int.self, forKey: .albumID)
+        replacesTrackID = try c.decodeIfPresent(Int.self, forKey: .replacesTrackID)
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
     }
@@ -272,7 +279,7 @@ struct MusicRequest: Codable, Sendable, Identifiable, Hashable {
         id: Int, userID: Int = 1, ref: String, artist: String?, title: String, year: Int? = nil,
         artURL: String? = nil, status: RequestStatus, progress: Double? = nil,
         statusDetail: String? = nil, error: String? = nil, albumID: Int? = nil,
-        createdAt: Date = .now, updatedAt: Date = .now
+        replacesTrackID: Int? = nil, createdAt: Date = .now, updatedAt: Date = .now
     ) {
         self.id = id
         self.userID = userID
@@ -286,6 +293,7 @@ struct MusicRequest: Codable, Sendable, Identifiable, Hashable {
         self.statusDetail = statusDetail
         self.error = error
         self.albumID = albumID
+        self.replacesTrackID = replacesTrackID
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }

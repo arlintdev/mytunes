@@ -211,6 +211,79 @@ actor MockAPIClient: MyTunesAPI {
         return request
     }
 
+    func createReplacementRequest(ref: String, replacing trackID: Int) async throws -> MusicRequest {
+        // Demo mode never actually swaps anything: the swap happens on the
+        // server when real audio lands, and there is no server here. The
+        // request appears and progresses like any other, which is what the UI
+        // needs to be exercised against.
+        var request = try await createRequest(ref: ref, note: nil)
+        request.replacesTrackID = trackID
+        requestsByID[request.id] = request
+        return request
+    }
+
+    func alternatives(trackID: Int, limit: Int, source: String?) async throws -> Alternatives {
+        try await Task.sleep(for: .milliseconds(400))
+        guard let track = tracksByID[trackID] else {
+            throw APIError.server(status: 404, code: .notFound, message: "No such track.")
+        }
+        let query = [track.title, track.artist].filter { !$0.isEmpty }.joined(separator: " ")
+        // Anything in the demo catalogue that shares a word with the title, so
+        // the sheet has plausible rows rather than the whole catalogue.
+        let words = Set(track.title.lowercased().split(separator: " ").map(String.init))
+        let hits = catalogue.filter { item in
+            let itemWords = Set(item.title.lowercased().split(separator: " ").map(String.init))
+            return !words.isDisjoint(with: itemWords)
+        }
+        return Alternatives(
+            track: track,
+            query: query,
+            provider: "demo",
+            results: Array(hits.prefix(limit))
+        )
+    }
+
+    // MARK: Playback handoff
+
+    func reportPlayback(_ report: PlaybackReport) async throws -> PlaybackState {
+        // One device, always active. Demo mode has nothing to hand off to, and
+        // inventing a second device would put a "listening elsewhere" banner
+        // on a screen where tapping it could not work.
+        let me = PlaybackDevice(
+            deviceID: report.deviceID,
+            name: report.deviceName,
+            kind: report.deviceKind,
+            trackID: report.trackID,
+            positionMS: report.positionMS,
+            isPlaying: report.isPlaying,
+            source: report.source,
+            isActive: true,
+            isThisDevice: true,
+            lastSeen: .now
+        )
+        return PlaybackState(isActive: true, devices: [me], activeDevice: nil, resume: nil)
+    }
+
+    func playbackDevices() async throws -> [PlaybackDevice] {
+        [PlaybackDevice(
+            deviceID: DeviceIdentity.id, name: DeviceIdentity.name,
+            kind: DeviceIdentity.kind, isActive: true, isThisDevice: true, lastSeen: .now
+        )]
+    }
+
+    func takePlayback() async throws -> PlaybackTransfer {
+        PlaybackTransfer(isActive: true, track: nil, positionMS: 0)
+    }
+
+    func sendPlayback(to deviceID: String, trackID: Int, positionMS: Int) async throws -> PlaybackTransfer {
+        throw APIError.server(
+            status: 404, code: .notFound,
+            message: "There is only one device in demo mode."
+        )
+    }
+
+    func forgetDevice(_ deviceID: String) async throws {}
+
     func requests(status: RequestStatus?, limit: Int, offset: Int) async throws -> Page<MusicRequest> {
         advanceSimulatedRequests()
         let all = requestsByID.values

@@ -364,6 +364,120 @@ actor APIClient: MyTunesAPI {
         )
     }
 
+    func createReplacementRequest(ref: String, replacing trackID: Int) async throws -> MusicRequest {
+        struct Payload: Encodable, Sendable {
+            let ref: String
+            let replaces_track_id: Int
+        }
+        return try await send(
+            .post, "requests",
+            body: Payload(ref: ref, replaces_track_id: trackID),
+            as: MusicRequest.self
+        )
+    }
+
+    func alternatives(trackID: Int, limit: Int, source: String?) async throws -> Alternatives {
+        struct Envelope: Decodable, Sendable {
+            let track: Track
+            let query: String?
+            let provider: String?
+            let results: [SearchResult]?
+        }
+        let items = [
+            URLQueryItem(name: "limit", value: String(min(max(limit, 1), 50))),
+            // A `name` from /providers, handed back exactly as it arrived.
+            URLQueryItem(name: "provider", value: source),
+        ]
+        let env = try await send(
+            .get, "library/tracks/\(trackID)/alternatives", query: items, as: Envelope.self
+        )
+        return Alternatives(
+            track: env.track,
+            query: env.query ?? "",
+            provider: env.provider,
+            results: env.results ?? []
+        )
+    }
+
+    // MARK: Playback handoff
+
+    func reportPlayback(_ report: PlaybackReport) async throws -> PlaybackState {
+        struct Envelope: Decodable, Sendable {
+            let is_active: Bool?
+            let devices: [PlaybackDevice]?
+            let active_device: PlaybackDevice?
+            let resume: Resume?
+
+            struct Resume: Decodable, Sendable {
+                let track: Track
+                let position_ms: Int?
+            }
+        }
+        let env = try await send(.put, "playback/state", body: report, as: Envelope.self)
+        return PlaybackState(
+            isActive: env.is_active ?? true,
+            devices: env.devices ?? [],
+            activeDevice: env.active_device,
+            resume: env.resume.map {
+                PlaybackResume(track: $0.track, positionMS: $0.position_ms ?? 0)
+            }
+        )
+    }
+
+    func playbackDevices() async throws -> [PlaybackDevice] {
+        struct Envelope: Decodable, Sendable { let devices: [PlaybackDevice]? }
+        let items = [URLQueryItem(name: "device_id", value: DeviceIdentity.id)]
+        return try await send(.get, "playback/devices", query: items, as: Envelope.self).devices ?? []
+    }
+
+    func takePlayback() async throws -> PlaybackTransfer {
+        struct Payload: Encodable, Sendable {
+            let to_device_id: String
+            let from_device_id: String
+        }
+        let me = DeviceIdentity.id
+        return try await transfer(Payload(to_device_id: me, from_device_id: me))
+    }
+
+    func sendPlayback(to deviceID: String, trackID: Int, positionMS: Int) async throws -> PlaybackTransfer {
+        struct Payload: Encodable, Sendable {
+            let to_device_id: String
+            let from_device_id: String
+            let track_id: Int
+            // Sent explicitly rather than left to the last heartbeat: a client
+            // transferring playback knows its position better than a report
+            // from up to five seconds ago does.
+            let position_ms: Int
+        }
+        return try await transfer(Payload(
+            to_device_id: deviceID,
+            from_device_id: DeviceIdentity.id,
+            track_id: trackID,
+            position_ms: positionMS
+        ))
+    }
+
+    private func transfer(_ body: any Encodable & Sendable) async throws -> PlaybackTransfer {
+        let env = try await send(.post, "playback/transfer", body: body, as: TransferEnvelope.self)
+        return PlaybackTransfer(
+            isActive: env.is_active ?? false,
+            track: env.track,
+            positionMS: env.position_ms ?? 0
+        )
+    }
+
+    /// Top-level rather than nested in `transfer`, because a type cannot be
+    /// nested in a generic function.
+    private struct TransferEnvelope: Decodable, Sendable {
+        let is_active: Bool?
+        let track: Track?
+        let position_ms: Int?
+    }
+
+    func forgetDevice(_ deviceID: String) async throws {
+        try await sendNoContent(.delete, "playback/devices/\(deviceID)")
+    }
+
     func requests(status: RequestStatus?, limit: Int, offset: Int) async throws -> Page<MusicRequest> {
         let items = [
             URLQueryItem(name: "status", value: status?.rawValue),

@@ -12,6 +12,7 @@ struct NowPlayingView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var showingQueue = false
+    @State private var showingDevices = false
 
     private var player: PlayerEngine { app.player }
 
@@ -46,6 +47,7 @@ struct NowPlayingView: View {
         }
         .presentationDragIndicator(.visible)
         .sheet(isPresented: $showingQueue) { QueueView() }
+        .sheet(isPresented: $showingDevices) { DevicesSheet() }
         .overlay(alignment: .top) {
             if let error = player.lastError {
                 Text(error)
@@ -241,6 +243,23 @@ struct NowPlayingView: View {
             AirPlayButton()
                 .frame(width: 44, height: 44)
                 .accessibilityLabel("AirPlay and output device")
+
+            // Next to AirPlay, because they answer neighbouring questions —
+            // "which speaker" and "which device" — and a user looking for one
+            // is in the right place for the other. Shown only when there is
+            // somewhere else to send it.
+            if app.handoff.canTransfer {
+                Spacer()
+                Button { showingDevices = true } label: {
+                    Image(systemName: "rectangle.on.rectangle")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(app.handoff.elsewhere != nil ? Theme.accent : Theme.secondaryText)
+                .accessibilityLabel("Play on another device")
+            }
 
             Spacer()
 

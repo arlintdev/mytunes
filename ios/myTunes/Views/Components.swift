@@ -39,6 +39,7 @@ struct TrackRow: View {
 
     @Environment(AppModel.self) private var app
     @State private var showingPlaylistPicker = false
+    @State private var showingAlternatives = false
 
     var body: some View {
         Button(action: onPlay) {
@@ -136,6 +137,14 @@ struct TrackRow: View {
             Button("Add to Playlist…", systemImage: "music.note.list") {
                 showingPlaylistPicker = true
             }
+            // Only when the server has a provider that can search. With none,
+            // the item does not exist — because the feature does not, and an
+            // item that explains why it cannot work is worse than no item.
+            if app.canSearch {
+                Button("Find Other Copies…", systemImage: "magnifyingglass") {
+                    showingAlternatives = true
+                }
+            }
             if onDelete != nil {
                 // After a Divider and in the destructive role, so it reads as
                 // a different kind of thing from the four above it.
@@ -147,6 +156,12 @@ struct TrackRow: View {
         }
         .sheet(isPresented: $showingPlaylistPicker) {
             AddToPlaylistSheet(trackIDs: [track.id])
+        }
+        // A sheet, unlike the delete confirmation, can live on the row: a
+        // sheet is presented by the window and the row is only its trigger, so
+        // the row being re-identified underneath it does not dismiss it.
+        .sheet(isPresented: $showingAlternatives) {
+            AlternativesView(track: track)
         }
     }
 

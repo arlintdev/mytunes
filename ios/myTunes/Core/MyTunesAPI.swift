@@ -30,6 +30,11 @@ protocol MyTunesAPI: AnyObject, Sendable, OfflineSource {
     /// lets the server use its default provider.
     func search(query: String, scope: SearchScope, limit: Int, source: String?) async throws -> [SearchResult]
     func createRequest(ref: String, note: String?) async throws -> MusicRequest
+    /// Requests `ref` as a replacement for a track already in the library.
+    ///
+    /// The original is deleted only once the replacement is really there; see
+    /// docs/API.md §13.3. Until then the user has what they had.
+    func createReplacementRequest(ref: String, replacing trackID: Int) async throws -> MusicRequest
     func requests(status: RequestStatus?, limit: Int, offset: Int) async throws -> Page<MusicRequest>
     func cancelRequest(id: Int) async throws
 
@@ -41,6 +46,12 @@ protocol MyTunesAPI: AnyObject, Sendable, OfflineSource {
     func tracks(albumID: Int?, artistID: Int?, query: String?, limit: Int, offset: Int) async throws -> Page<Track>
     func favorites(limit: Int, offset: Int) async throws -> Page<Track>
     func setFavorite(trackID: Int, favorite: Bool) async throws
+
+    /// Other copies of a track, from a provider that can search.
+    ///
+    /// Takes the track, not a query: the server decides what an alternative
+    /// is, so the client never grows an opinion about it per provider.
+    func alternatives(trackID: Int, limit: Int, source: String?) async throws -> Alternatives
     /// `DELETE /library/tracks/{id}`. Removes the track from the library for
     /// everyone, not just this user — the library is the shared layer.
     ///
@@ -65,6 +76,19 @@ protocol MyTunesAPI: AnyObject, Sendable, OfflineSource {
 
     // MARK: History
     func recordPlay(trackID: Int, playedAt: Date, msPlayed: Int) async
+
+    // MARK: Playback handoff (§12)
+
+    /// Reports this device's state and learns whether it still owns playback.
+    func reportPlayback(_ report: PlaybackReport) async throws -> PlaybackState
+    /// Lists the user's devices and where each one is.
+    func playbackDevices() async throws -> [PlaybackDevice]
+    /// Takes playback for this device, at the active device's position.
+    func takePlayback() async throws -> PlaybackTransfer
+    /// Sends playback to another device, from this track and position.
+    func sendPlayback(to deviceID: String, trackID: Int, positionMS: Int) async throws -> PlaybackTransfer
+    /// Forgets a device.
+    func forgetDevice(_ deviceID: String) async throws
 
     // MARK: Media URLs
     /// Playable URL for `track`, with `?token=` from `POST /stream-token` appended.
@@ -109,6 +133,59 @@ extension MyTunesAPI {
     func adoptUnlocked(_ credentials: StoredCredentials) async {}
     @discardableResult
     func setBiometricProtection(_ enabled: Bool) async -> Bool { false }
+}
+
+// MARK: - Handoff and alternatives defaults
+
+/// These are additive server capabilities, so the protocol answers for a client
+/// that does not implement them — a stub in a test, or a myTunes older than the
+/// endpoints.
+///
+/// The answers are chosen to leave a *working player* rather than to signal
+/// absence, which is the same rule providers follow: this device owns playback
+/// and there is nowhere else to send it, so the handoff UI renders nothing and
+/// playback is untouched. A server that has never heard of §12 is
+/// indistinguishable, from the app's point of view, from a household with one
+/// device — which is exactly what it is.
+extension MyTunesAPI {
+    func reportPlayback(_ report: PlaybackReport) async throws -> PlaybackState {
+        PlaybackState(isActive: true, devices: [], activeDevice: nil, resume: nil)
+    }
+
+    func playbackDevices() async throws -> [PlaybackDevice] { [] }
+
+    func takePlayback() async throws -> PlaybackTransfer {
+        PlaybackTransfer(isActive: true, track: nil, positionMS: 0)
+    }
+
+    func sendPlayback(to deviceID: String, trackID: Int, positionMS: Int) async throws -> PlaybackTransfer {
+        // There is no device to send to, so this cannot be reached from a UI
+        // built on `playbackDevices()`. Throwing rather than lying keeps that
+        // true if it ever is.
+        throw APIError.server(
+            status: 404, code: .notFound,
+            message: "This server does not support moving playback between devices."
+        )
+    }
+
+    func forgetDevice(_ deviceID: String) async throws {}
+
+    /// Alternatives need a provider that can search, and the UI is already
+    /// gated on one. An empty result is the honest answer for a client that
+    /// cannot ask.
+    func alternatives(trackID: Int, limit: Int, source: String?) async throws -> Alternatives {
+        throw APIError.server(
+            status: 404, code: .notFound,
+            message: "This server cannot search for other copies."
+        )
+    }
+
+    /// Without replacement support this is an ordinary request: the user gets
+    /// the new copy and keeps the old one, which is the documented way for
+    /// replacement to degrade (§13.3).
+    func createReplacementRequest(ref: String, replacing trackID: Int) async throws -> MusicRequest {
+        try await createRequest(ref: ref, note: nil)
+    }
 }
 
 // MARK: - Media defaults

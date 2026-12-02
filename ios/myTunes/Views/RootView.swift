@@ -141,10 +141,30 @@ struct SignedInView: View {
             NowPlayingView()
         }
         .overlay(alignment: .top) {
-            if let banner = app.banner {
-                BannerView(message: banner) { app.banner = nil }
+            VStack(spacing: 8) {
+                if let banner = app.banner {
+                    BannerView(message: banner) { app.banner = nil }
+                }
+                // In the way on purpose. Someone who opens the app while it is
+                // playing on the Mac wants to move it, and a control they have
+                // to go looking for is one they will not find.
+                ListeningElsewhereBar()
+                    .padding(.horizontal, 16)
             }
+            .animation(.easeOut(duration: 0.2), value: app.handoff.elsewhere?.deviceID)
         }
+        // Started here rather than in AppModel because this view exists only
+        // while signed in, which is exactly the lifetime the heartbeat should
+        // have: there is no device to report before a session and none after
+        // one. `.task` cancels on disappear, so signing out stops it.
+        .task {
+            app.handoff.start()
+        }
+        // Reported immediately on the transitions that matter, not just on the
+        // loop's rhythm. Waiting up to five seconds to report a track change
+        // means another device offering to take over the previous song.
+        .onChange(of: app.player.currentTrack?.id) { _, _ in app.handoff.reportNow() }
+        .onChange(of: app.player.isPlaying) { _, _ in app.handoff.reportNow() }
     }
 }
 
