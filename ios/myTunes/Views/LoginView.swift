@@ -121,13 +121,28 @@ struct LoginView: View {
 
     private var header: some View {
         VStack(spacing: 14) {
+            // The app icon's mark, drawn rather than imported: a record on the
+            // accent gradient. The sign-in screen is the first thing anyone
+            // sees, and it should be the same object that is on their home
+            // screen.
             ZStack {
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .fill(Theme.accentGradient)
                     .frame(width: 84, height: 84)
-                Image(systemName: "music.note")
-                    .font(.system(size: 40, weight: .bold))
-                    .foregroundStyle(.white)
+                Circle()
+                    .fill(Color.black.opacity(0.82))
+                    .frame(width: 62, height: 62)
+                ForEach([56.0, 44.0, 32.0], id: \.self) { diameter in
+                    Circle()
+                        .strokeBorder(.white.opacity(0.85), lineWidth: 2.4)
+                        .frame(width: diameter, height: diameter)
+                }
+                Circle()
+                    .fill(Theme.accentGradient)
+                    .frame(width: 21, height: 21)
+                Circle()
+                    .fill(Color.black.opacity(0.82))
+                    .frame(width: 4, height: 4)
             }
             .shadow(color: Theme.accent.opacity(0.35), radius: 20, y: 10)
             .accessibilityHidden(true)
