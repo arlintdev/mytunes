@@ -389,3 +389,99 @@ func TestPlacePrefersMusicMetadata(t *testing.T) {
 		})
 	}
 }
+
+// A re-upload carries no YouTube Music metadata, so the only clue to the
+// artist is the video title. Filing "Aphex Twin - Xtal" under the uploader's
+// handle ("pigsfood27") is the bug these cover.
+func TestPlaceUsesTitleArtistWhenMusicMetadataIsAbsent(t *testing.T) {
+	tests := []struct {
+		name       string
+		meta       youtube.Meta
+		wantArtist string
+		wantTitle  string
+	}{
+		{
+			name:       "re-upload: title beats the uploader handle",
+			meta:       youtube.Meta{Title: "Aphex Twin - Xtal", Channel: "pigsfood27"},
+			wantArtist: "Aphex Twin",
+			wantTitle:  "Xtal",
+		},
+		{
+			name:       "en dash",
+			meta:       youtube.Meta{Title: "Boards of Canada – Roygbiv", Channel: "someuploader"},
+			wantArtist: "Boards of Canada",
+			wantTitle:  "Roygbiv",
+		},
+		{
+			name:       "noise after the track name is still stripped",
+			meta:       youtube.Meta{Title: "Radiohead - Nude (Official Music Video) [HD]", Channel: "randomfan99"},
+			wantArtist: "Radiohead",
+			wantTitle:  "Nude",
+		},
+		{
+			name:       "music metadata always wins over the title",
+			meta:       youtube.Meta{Title: "WRONG - ALSO WRONG", Channel: "whoever", Artist: "Aphex Twin", Track: "Xtal"},
+			wantArtist: "Aphex Twin",
+			wantTitle:  "Xtal",
+		},
+		{
+			name:       "Topic channel is authoritative, title is not split",
+			meta:       youtube.Meta{Title: "Everything In Its Right Place", Channel: "Radiohead - Topic"},
+			wantArtist: "Radiohead",
+			wantTitle:  "Everything In Its Right Place",
+		},
+		{
+			// The point here is the artist: a VEVO channel must win, and the
+			// title must NOT be split (which would have filed this under
+			// "Bad Guy"). The title is left as-is because CleanTitle strips
+			// bracketed noise, "(Official Video)", but not a dash-suffixed
+			// "- Official Video"; that is a pre-existing cosmetic limitation,
+			// not something this change introduces.
+			name:       "VEVO channel is authoritative and the title is not split",
+			meta:       youtube.Meta{Title: "Bad Guy - Official Video", Channel: "BillieEilishVEVO"},
+			wantArtist: "BillieEilish",
+		},
+		{
+			name:       "no separator: fall back to the channel",
+			meta:       youtube.Meta{Title: "Foolin' Ourselves", Channel: "Evan Honer"},
+			wantArtist: "Evan Honer",
+			wantTitle:  "Foolin' Ourselves",
+		},
+		{
+			name:       "track numbering is not an artist",
+			meta:       youtube.Meta{Title: "01 - Some Song", Channel: "Real Artist"},
+			wantArtist: "Real Artist",
+			wantTitle:  "01 - Some Song",
+		},
+		{
+			name:       "a year is not an artist",
+			meta:       youtube.Meta{Title: "2019 - Live Set", Channel: "Real Artist"},
+			wantArtist: "Real Artist",
+			wantTitle:  "2019 - Live Set",
+		},
+		{
+			name: "a sentence on the left is not an artist",
+			meta: youtube.Meta{
+				Title:   "Chilled ambient music for studying and deep focus - three hours",
+				Channel: "Lofi Channel",
+			},
+			wantArtist: "Lofi Channel",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := youtube.Place(tc.meta)
+			if got.Artist != tc.wantArtist {
+				t.Errorf("artist = %q, want %q", got.Artist, tc.wantArtist)
+			}
+			if tc.wantTitle != "" && got.Title != tc.wantTitle {
+				t.Errorf("title = %q, want %q", got.Title, tc.wantTitle)
+			}
+			// Whatever is chosen must still be safe to put on a filesystem.
+			if got.Dir == "" || strings.HasPrefix(got.Dir, "/") || strings.Contains(got.Dir, "..") {
+				t.Errorf("unsafe Dir %q", got.Dir)
+			}
+		})
+	}
+}

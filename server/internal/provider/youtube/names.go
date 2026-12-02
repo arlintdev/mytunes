@@ -381,13 +381,96 @@ func Place(m Meta) Placement {
 		// "Nude" rather than "Radiohead - Nude (Official Music Video) [HD]".
 		title = m.Track
 	}
-	if strings.TrimSpace(m.Artist) != "" {
-		// The first credited artist. A YouTube Music track lists features as
-		// "A, B" or "A & B"; the first is the one the library files it under,
-		// and the full credit stays in the title where it belongs.
+
+	switch {
+	case strings.TrimSpace(m.Artist) != "":
+		// YouTube Music's own credit, which is authoritative. The first
+		// credited artist: a track lists features as "A, B" or "A & B", and
+		// the first is the one the library files it under, with the full
+		// credit staying in the title where it belongs.
 		channel = firstArtist(m.Artist)
+
+	case !channelIsAuthoritative(m.Channel):
+		// No music metadata, which is the normal case for a re-upload. The
+		// uploader's channel name is then a bad guess at the artist — it is
+		// whatever they called their account. A video titled
+		// "Aphex Twin - Xtal" uploaded by "pigsfood27" belongs under Aphex
+		// Twin, and the title is the only place that says so.
+		//
+		// Skipped when the channel is one YouTube Music generates itself
+		// ("X - Topic", "XVEVO"), because those genuinely are the artist and
+		// their titles are plain track names that must not be split.
+		if artist, rest, ok := artistFromTitle(m.Title); ok {
+			channel = artist
+			if strings.TrimSpace(m.Track) == "" {
+				title = rest
+			}
+		}
 	}
+
 	return PlaceVideo(title, channel)
+}
+
+// channelIsAuthoritative reports whether a channel name is one YouTube Music
+// generates for an artist, rather than a person's handle. Those are reliable,
+// so a title is never allowed to override them.
+func channelIsAuthoritative(channel string) bool {
+	s := strings.TrimSpace(channel)
+	return topicSuffix.MatchString(s) || vevoSuffix.MatchString(s) || officialChan.MatchString(s)
+}
+
+// maxTitleArtist is a generous upper bound on an artist name taken from a
+// title. Beyond it the left-hand side is far more likely to be a sentence
+// than a credit — "Chilled ambient mix for studying - 3 hours" and similar.
+const maxTitleArtist = 45
+
+// artistFromTitle splits "Artist - Track" into its parts.
+//
+// Deliberately conservative: a wrong split files a track under a nonsense
+// artist, which is worse than leaving it under the uploader's name, so every
+// doubtful case returns false and the caller keeps the channel.
+func artistFromTitle(title string) (artist, rest string, ok bool) {
+	t := strings.TrimSpace(flattenControl(title))
+	if t == "" {
+		return "", "", false
+	}
+
+	for _, sep := range titleSeparators {
+		idx := strings.Index(t, sep)
+		if idx <= 0 {
+			continue
+		}
+		left := strings.TrimSpace(strings.Trim(t[:idx], edgeJunk))
+		right := strings.TrimSpace(strings.Trim(t[idx+len(sep):], edgeJunk))
+		if left == "" || right == "" {
+			continue
+		}
+		// Both sides must survive cleaning: "(Official Video) - " leaves
+		// nothing usable on the left once the noise is stripped.
+		cleanRight := CleanTitle(right)
+		if strings.TrimSpace(cleanRight) == "" {
+			continue
+		}
+		if len([]rune(left)) > maxTitleArtist {
+			continue
+		}
+		// An artist name has letters in it. This rejects "2019 - Live Set"
+		// and "01 - Track Name" track numbering.
+		if normKey(left) == "" || !hasLetter(left) {
+			continue
+		}
+		return left, cleanRight, true
+	}
+	return "", "", false
+}
+
+func hasLetter(s string) bool {
+	for _, r := range s {
+		if unicode.IsLetter(r) {
+			return true
+		}
+	}
+	return false
 }
 
 // firstArtist takes the primary name out of a credit list.
