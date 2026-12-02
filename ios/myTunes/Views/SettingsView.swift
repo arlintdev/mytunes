@@ -91,7 +91,7 @@ struct SettingsView: View {
                 Section {
                     LabeledContent("myTunes", value: appVersion)
                 } footer: {
-                    Text("Tokens are stored in the iOS Keychain. Signing out revokes the refresh token on the server and clears them from this device.")
+                    Text("Tokens are stored in the \(Platform.keychainName). Signing out revokes the refresh token on the server and clears them from this \(Platform.deviceName).")
                 }
             }
             .navigationTitle("Settings")
@@ -160,10 +160,10 @@ struct SettingsView: View {
         } footer: {
             Text(
                 app.offline.isEnabled
-                    ? "Every track you favourite is downloaded to this iPhone and played from "
+                    ? "Every track you favourite is downloaded to this \(Platform.deviceName) and played from "
                         + "here instead of the network. Unfavouriting a track gives the space back, "
                         + "and turning this off deletes all of it."
-                    : "Favourite a track and myTunes will keep a copy on this iPhone, so it plays "
+                    : "Favourite a track and myTunes will keep a copy on this \(Platform.deviceName), so it plays "
                         + "with no network at all. Off by default; nothing is downloaded until you "
                         + "turn it on."
             )
@@ -178,20 +178,16 @@ struct SettingsView: View {
             switch app.biometrics {
             case .unavailable:
                 Label(
-                    "This device has no Face ID, Touch ID or passcode set up, so myTunes "
+                    "This \(Platform.deviceName) has no biometrics and no "
+                        + "\(BiometricLock.Availability.fallbackName) set up, so myTunes "
                         + "will ask for your password when it needs to sign in again.",
                     systemImage: "lock.slash"
                 )
                 .font(.footnote)
                 .foregroundStyle(Theme.secondaryText)
-            case .passcodeOnly:
+            case .passcodeOnly, .faceID, .touchID, .opticID:
                 toggle(
-                    title: "Require Passcode",
-                    symbol: app.biometrics.symbol
-                )
-            case .faceID, .touchID, .opticID:
-                toggle(
-                    title: "Unlock with \(app.biometrics.label)",
+                    title: app.biometrics.toggleTitle,
                     symbol: app.biometrics.symbol
                 )
             }
@@ -218,20 +214,29 @@ struct SettingsView: View {
         }
     }
 
+    /// What this actually protects, which is not the same sentence on every
+    /// platform — see `BiometricLock.isKeychainTheGate`.
     private var biometricFooter: String {
-        switch app.biometrics {
-        case .unavailable:
-            "Nothing extra is stored on this device either way."
-        case .passcodeOnly:
-            "Your tokens stay in the Keychain behind an access control, so the Keychain "
-                + "itself will not release them until this device's passcode has been entered. "
-                + "Your password is never stored."
-        case .faceID, .touchID, .opticID:
-            "Your tokens stay in the Keychain behind an access control, so the Keychain itself "
-                + "will not release them without \(app.biometrics.label) — or this device's "
-                + "passcode if \(app.biometrics.label) is unavailable. Your password is never "
-                + "stored, and typing it stays the last resort."
+        guard app.biometrics != .unavailable else {
+            return "Nothing extra is stored on this \(Platform.deviceName) either way."
         }
+        let ways = app.biometrics.isBiometric
+            ? "\(app.biometrics.label) — or this \(Platform.deviceName)'s "
+                + "\(BiometricLock.Availability.fallbackName) if \(app.biometrics.label) "
+                + "is unavailable"
+            : "this \(Platform.deviceName)'s \(BiometricLock.Availability.fallbackName)"
+
+        if BiometricLock.isKeychainTheGate {
+            return "Your tokens stay in the Keychain behind an access control, so the "
+                + "Keychain itself will not release them without \(ways). Your password "
+                + "is never stored, and typing it stays the last resort."
+        }
+        return "myTunes asks for \(ways) before it opens your library. Your tokens stay in "
+            + "the login keychain, which your account password already protects: putting "
+            + "them behind \(app.biometrics.label) itself needs a signed keychain "
+            + "entitlement that a locally built \(Platform.deviceName) app does not have, "
+            + "so this is a lock on the app rather than on the Keychain. Your password is "
+            + "never stored."
     }
 
     private var appVersion: String {

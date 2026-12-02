@@ -55,7 +55,7 @@ struct ArtistDetailView: View {
         }
         .myTunesBackground()
         .navigationTitle(artist.name)
-        .navigationBarTitleDisplayMode(.inline)
+        .compactNavigationTitle()
         .refreshable { await model?.reload() }
         .task {
             if model == nil { model = ArtistDetailViewModel(api: app.api, artistID: artist.id) }

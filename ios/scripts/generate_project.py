@@ -19,6 +19,37 @@ TEAM = "2S4A4V6TJD"
 DEPLOYMENT_TARGET = "26.0"
 SWIFT_VERSION = "6.0"
 
+# The Mac app. A second target over the same sources rather than a Catalyst
+# build of the first: everything under myTunes/ is compiled again for macOS,
+# except the handful of files listed below, and the macOS/ folder supplies what
+# replaces them.
+MAC_TARGET = "myTunes-Mac"
+MAC_DIR = "macOS"
+MAC_BUNDLE_ID = "dev.notdone.mytunes.mac"
+MAC_DEPLOYMENT_TARGET = "26.0"
+
+# What the Mac target does not compile, and what stands in for each.
+#
+#   myTunesApp.swift      -> macOS/myTunesMacApp.swift: windows and menus, and
+#                            no `.backgroundTask(.urlSession:)`, which is an
+#                            iOS scene modifier.
+#   Views/RootView.swift  -> macOS/MacRootView.swift: a sidebar, not a TabView.
+#   Views/MiniPlayerView  -> macOS/MacPlaybackBar.swift: `tabViewBottomAccessory`
+#                            is a tab-bar feature, and there is no tab bar.
+#   Views/NowPlayingView  -> macOS/MacNowPlayingView.swift + MacQueueView.swift:
+#                            a window rather than a sheet, and no
+#                            `AVRoutePickerView` (output selection is the
+#                            system's job on a Mac) and no `EditButton`.
+#   Player/AudioSession   -> nothing. macOS has no `AVAudioSession`; see the
+#                            comment on `PlayerEngine.activateAudioSession()`.
+MAC_EXCLUDED_SOURCES = {
+    f"{APP}/myTunesApp.swift",
+    f"{APP}/Views/RootView.swift",
+    f"{APP}/Views/MiniPlayerView.swift",
+    f"{APP}/Views/NowPlayingView.swift",
+    f"{APP}/Player/AudioSession.swift",
+}
+
 used_ids = set()
 
 
@@ -53,6 +84,28 @@ def collect():
     return sources, resources
 
 
+def collect_mac():
+    """Every source and resource under ios/macOS, grouped the same way."""
+    base = ROOT / MAC_DIR
+    sources, resources = [], []
+    if not base.is_dir():
+        return sources, resources
+    for path in sorted(base.rglob("*")):
+        if path.is_dir():
+            if path.suffix == ".xcassets":
+                resources.append(path.relative_to(ROOT))
+            continue
+        if any(p.suffix == ".xcassets" for p in path.parents):
+            continue
+        if path.suffix == ".swift":
+            sources.append(path.relative_to(ROOT))
+        elif path.name == "Info.plist" or path.suffix == ".entitlements":
+            pass  # referenced by build setting, never copied as a resource
+        elif path.suffix in {".png", ".jpg", ".json", ".strings", ".xcstrings"}:
+            resources.append(path.relative_to(ROOT))
+    return sources, resources
+
+
 def collect_tests():
     """Every Swift file under ios/myTunesTests, if that directory exists."""
     base = ROOT / TESTS
@@ -76,6 +129,7 @@ def build_group_tree(paths):
 FILE_TYPES = {
     ".swift": "sourcecode.swift",
     ".plist": "text.plist.xml",
+    ".entitlements": "text.plist.entitlements",
     ".xcassets": "folder.assetcatalog",
     ".png": "image.png",
     ".json": "text.json",
@@ -85,14 +139,44 @@ FILE_TYPES = {
 
 def main():
     sources, resources = collect()
+    mac_only_sources, mac_resources = collect_mac()
     test_sources = collect_tests()
     info_plist = pathlib.Path(APP) / "Support" / "Info.plist"
+    mac_info_plist = pathlib.Path(MAC_DIR) / "Support" / "Info.plist"
+
+    # What the Mac target compiles: the shared app, minus the files that are
+    # iOS-shaped, plus the Mac view layer.
+    mac_shared = [p for p in sources if str(p) not in MAC_EXCLUDED_SOURCES]
+    missing = MAC_EXCLUDED_SOURCES - {str(p) for p in sources}
+    if missing:
+        raise SystemExit(
+            "MAC_EXCLUDED_SOURCES names files that are not on disk: "
+            + ", ".join(sorted(missing))
+        )
+    mac_sources = mac_shared + mac_only_sources
+    has_mac = bool(mac_only_sources)
+
     all_files = sources + resources + [info_plist] + test_sources
+    if has_mac:
+        all_files += mac_only_sources + mac_resources + [mac_info_plist]
 
     file_refs = {p: oid("fileRef", str(p)) for p in all_files}
     source_build_files = {p: oid("buildFile", str(p)) for p in sources}
     resource_build_files = {p: oid("buildFileRes", str(p)) for p in resources}
     test_build_files = {p: oid("buildFileTest", str(p)) for p in test_sources}
+    # A file in two targets needs a build-file object per target, over the one
+    # shared file reference.
+    mac_build_files = {p: oid("buildFileMac", str(p)) for p in mac_sources}
+    mac_resource_build_files = {p: oid("buildFileMacRes", str(p)) for p in mac_resources}
+
+    mac_product_ref = oid("product", MAC_TARGET)
+    mac_target_id = oid("target", MAC_TARGET)
+    mac_sources_phase = oid("phase", "mac.sources")
+    mac_resources_phase = oid("phase", "mac.resources")
+    mac_frameworks_phase = oid("phase", "mac.frameworks")
+    mac_config_list = oid("configlist", "mac")
+    mac_debug = oid("config", "mac.debug")
+    mac_release = oid("config", "mac.release")
 
     # Test-bundle objects, only emitted when there are tests on disk.
     test_product_ref = oid("product", TESTS)
@@ -153,12 +237,23 @@ def main():
     for p in test_sources:
         w(f"\t\t{test_build_files[p]} /* {p.name} in Sources */ = {{isa = PBXBuildFile; "
           f"fileRef = {file_refs[p]} /* {p.name} */; }};")
+    if has_mac:
+        for p in mac_sources:
+            w(f"\t\t{mac_build_files[p]} /* {p.name} in Sources */ = {{isa = PBXBuildFile; "
+              f"fileRef = {file_refs[p]} /* {p.name} */; }};")
+        for p in mac_resources:
+            w(f"\t\t{mac_resource_build_files[p]} /* {p.name} in Resources */ = "
+              f"{{isa = PBXBuildFile; fileRef = {file_refs[p]} /* {p.name} */; }};")
     w("/* End PBXBuildFile section */")
 
     # PBXFileReference
     w("\n/* Begin PBXFileReference section */")
     w(f"\t\t{product_ref} /* {APP}.app */ = {{isa = PBXFileReference; explicitFileType = "
       f'wrapper.application; includeInIndex = 0; path = "{APP}.app"; sourceTree = BUILT_PRODUCTS_DIR; }};')
+    if has_mac:
+        w(f"\t\t{mac_product_ref} /* {APP}.app (macOS) */ = {{isa = PBXFileReference; "
+          f'explicitFileType = wrapper.application; includeInIndex = 0; path = "{APP}.app"; '
+          "sourceTree = BUILT_PRODUCTS_DIR; };")
     if test_sources:
         w(f"\t\t{test_product_ref} /* {TESTS}.xctest */ = {{isa = PBXFileReference; explicitFileType = "
           f'wrapper.cfbundle; includeInIndex = 0; path = "{TESTS}.xctest"; '
@@ -177,6 +272,13 @@ def main():
     w("\t\t\tfiles = (\n\t\t\t);")
     w("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
     w("\t\t};")
+    if has_mac:
+        w(f"\t\t{mac_frameworks_phase} /* Frameworks */ = {{")
+        w("\t\t\tisa = PBXFrameworksBuildPhase;")
+        w("\t\t\tbuildActionMask = 2147483647;")
+        w("\t\t\tfiles = (\n\t\t\t);")
+        w("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
+        w("\t\t};")
     if test_sources:
         w(f"\t\t{test_frameworks_phase} /* Frameworks */ = {{")
         w("\t\t\tisa = PBXFrameworksBuildPhase;")
@@ -192,6 +294,8 @@ def main():
     w("\t\t\tisa = PBXGroup;")
     w("\t\t\tchildren = (")
     w(f"\t\t\t\t{group_ids[APP]} /* {APP} */,")
+    if has_mac:
+        w(f"\t\t\t\t{group_ids[MAC_DIR]} /* {MAC_DIR} */,")
     if test_sources:
         w(f"\t\t\t\t{group_ids[TESTS]} /* {TESTS} */,")
     w(f"\t\t\t\t{products_group} /* Products */,")
@@ -202,6 +306,8 @@ def main():
     w("\t\t\tisa = PBXGroup;")
     w("\t\t\tchildren = (")
     w(f"\t\t\t\t{product_ref} /* {APP}.app */,")
+    if has_mac:
+        w(f"\t\t\t\t{mac_product_ref} /* {APP}.app (macOS) */,")
     if test_sources:
         w(f"\t\t\t\t{test_product_ref} /* {TESTS}.xctest */,")
     w("\t\t\t);")
@@ -250,6 +356,22 @@ def main():
     w(f"\t\t\tproductReference = {product_ref} /* {APP}.app */;")
     w("\t\t\tproductType = \"com.apple.product-type.application\";")
     w("\t\t};")
+    if has_mac:
+        w(f"\t\t{mac_target_id} /* {MAC_TARGET} */ = {{")
+        w("\t\t\tisa = PBXNativeTarget;")
+        w(f"\t\t\tbuildConfigurationList = {mac_config_list};")
+        w("\t\t\tbuildPhases = (")
+        w(f"\t\t\t\t{mac_sources_phase} /* Sources */,")
+        w(f"\t\t\t\t{mac_frameworks_phase} /* Frameworks */,")
+        w(f"\t\t\t\t{mac_resources_phase} /* Resources */,")
+        w("\t\t\t);")
+        w("\t\t\tbuildRules = (\n\t\t\t);")
+        w("\t\t\tdependencies = (\n\t\t\t);")
+        w(f'\t\t\tname = "{MAC_TARGET}";')
+        w(f'\t\t\tproductName = "{APP}";')
+        w(f"\t\t\tproductReference = {mac_product_ref} /* {APP}.app (macOS) */;")
+        w("\t\t\tproductType = \"com.apple.product-type.application\";")
+        w("\t\t};")
     if test_sources:
         w(f"\t\t{test_target_id} /* {TESTS} */ = {{")
         w("\t\t\tisa = PBXNativeTarget;")
@@ -301,6 +423,10 @@ def main():
     w(f"\t\t\t\t\t{target_id} = {{")
     w("\t\t\t\t\t\tCreatedOnToolsVersion = 27.2;")
     w("\t\t\t\t\t};")
+    if has_mac:
+        w(f"\t\t\t\t\t{mac_target_id} = {{")
+        w("\t\t\t\t\t\tCreatedOnToolsVersion = 27.2;")
+        w("\t\t\t\t\t};")
     w("\t\t\t\t};")
     w("\t\t\t};")
     w(f"\t\t\tbuildConfigurationList = {project_config_list};")
@@ -315,6 +441,8 @@ def main():
     w("\t\t\tprojectRoot = \"\";")
     w("\t\t\ttargets = (")
     w(f"\t\t\t\t{target_id} /* {APP} */,")
+    if has_mac:
+        w(f"\t\t\t\t{mac_target_id} /* {MAC_TARGET} */,")
     if test_sources:
         w(f"\t\t\t\t{test_target_id} /* {TESTS} */,")
     w("\t\t\t);")
@@ -332,6 +460,16 @@ def main():
     w("\t\t\t);")
     w("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
     w("\t\t};")
+    if has_mac:
+        w(f"\t\t{mac_resources_phase} /* Resources */ = {{")
+        w("\t\t\tisa = PBXResourcesBuildPhase;")
+        w("\t\t\tbuildActionMask = 2147483647;")
+        w("\t\t\tfiles = (")
+        for p in mac_resources:
+            w(f"\t\t\t\t{mac_resource_build_files[p]} /* {p.name} in Resources */,")
+        w("\t\t\t);")
+        w("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
+        w("\t\t};")
     if test_sources:
         w(f"\t\t{test_resources_phase} /* Resources */ = {{")
         w("\t\t\tisa = PBXResourcesBuildPhase;")
@@ -352,6 +490,16 @@ def main():
     w("\t\t\t);")
     w("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
     w("\t\t};")
+    if has_mac:
+        w(f"\t\t{mac_sources_phase} /* Sources */ = {{")
+        w("\t\t\tisa = PBXSourcesBuildPhase;")
+        w("\t\t\tbuildActionMask = 2147483647;")
+        w("\t\t\tfiles = (")
+        for p in mac_sources:
+            w(f"\t\t\t\t{mac_build_files[p]} /* {p.name} in Sources */,")
+        w("\t\t\t);")
+        w("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
+        w("\t\t};")
     if test_sources:
         w(f"\t\t{test_sources_phase} /* Sources */ = {{")
         w("\t\t\tisa = PBXSourcesBuildPhase;")
@@ -481,11 +629,49 @@ def main():
         "TEST_HOST": f'"$(BUILT_PRODUCTS_DIR)/{APP}.app/{APP}"',
     }
 
+    # The Mac app. Everything the iOS target gets from the project level that
+    # names a phone — the SDK, the deployment target, the device family — is
+    # overridden here, and nothing else differs: same Swift version, same
+    # warnings, same team.
+    shared_mac_target = {
+        "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
+        "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "AccentColor",
+        # No entitlements file, and so no provisioning profile: a Mac app that
+        # asks for a restricted entitlement needs a profile naming the Mac it
+        # will run on, which is a distribution step and not something a clone
+        # of this repository should need. Nothing the app does requires one —
+        # see BiometricLock.isKeychainTheGate for the one capability this
+        # costs, and which the UI is honest about.
+        "CODE_SIGN_STYLE": "Automatic",
+        "COMBINE_HIDPI_IMAGES": "YES",
+        "CURRENT_PROJECT_VERSION": "1",
+        "DEVELOPMENT_ASSET_PATHS": '""',
+        "DEVELOPMENT_TEAM": TEAM,
+        "ENABLE_PREVIEWS": "YES",
+        "GENERATE_INFOPLIST_FILE": "NO",
+        "INFOPLIST_FILE": f'"{MAC_DIR}/Support/Info.plist"',
+        "LD_RUNPATH_SEARCH_PATHS": '("$(inherited)", "@executable_path/../Frameworks")',
+        "MACOSX_DEPLOYMENT_TARGET": MAC_DEPLOYMENT_TARGET,
+        "MARKETING_VERSION": "1.0",
+        "PRODUCT_BUNDLE_IDENTIFIER": MAC_BUNDLE_ID,
+        # The target is myTunes-Mac so the two are told apart in Xcode and on
+        # the xcodebuild command line; the app the user sees is myTunes.
+        "PRODUCT_NAME": f'"{APP}"',
+        "SDKROOT": "macosx",
+        "SUPPORTED_PLATFORMS": '"macosx"',
+        "SUPPORTS_MACCATALYST": "NO",
+        "SWIFT_EMIT_LOC_STRINGS": "YES",
+        "SWIFT_VERSION": SWIFT_VERSION,
+    }
+
     w("\n/* Begin XCBuildConfiguration section */")
     emit_config(project_debug, "Debug", {**shared_project, **project_debug_only})
     emit_config(project_release, "Release", {**shared_project, **project_release_only})
     emit_config(target_debug, "Debug", shared_target)
     emit_config(target_release, "Release", shared_target)
+    if has_mac:
+        emit_config(mac_debug, "Debug", shared_mac_target)
+        emit_config(mac_release, "Release", shared_mac_target)
     if test_sources:
         emit_config(test_debug, "Debug", shared_test_target)
         emit_config(test_release, "Release", shared_test_target)
@@ -495,6 +681,10 @@ def main():
         (project_config_list, f'PBXProject "{APP}"', project_debug, project_release),
         (target_config_list, f'PBXNativeTarget "{APP}"', target_debug, target_release),
     ]
+    if has_mac:
+        config_lists.append(
+            (mac_config_list, f'PBXNativeTarget "{MAC_TARGET}"', mac_debug, mac_release)
+        )
     if test_sources:
         config_lists.append(
             (test_config_list, f'PBXNativeTarget "{TESTS}"', test_debug, test_release)
@@ -532,6 +722,18 @@ def main():
     (schemes / f"{APP}.xcscheme").write_text(SCHEME.format(
         app=APP, target_id=target_id, project_name=f"{APP}.xcodeproj", testables=testables
     ))
+    if has_mac:
+        # `xcodebuild -scheme myTunes-Mac -destination 'platform=macOS' build`.
+        # The product inside it is myTunes.app; the scheme is named for the
+        # target so the two schemes are distinguishable.
+        (schemes / f"{MAC_TARGET}.xcscheme").write_text(SCHEME.format(
+            app=APP,
+            target_id=mac_target_id,
+            project_name=f"{APP}.xcodeproj",
+            testables="",
+        ).replace(
+            f'BlueprintName = "{APP}"', f'BlueprintName = "{MAC_TARGET}"'
+        ))
 
     # Workspace file so Xcode opens the project cleanly.
     ws = proj_dir / "project.xcworkspace"
@@ -545,8 +747,11 @@ def main():
     )
 
     print(f"Wrote {proj_dir}/project.pbxproj")
-    print(f"  {len(sources)} source files, {len(resources)} resources, "
-          f"{len(test_sources)} test files")
+    print(f"  {APP}: {len(sources)} source files, {len(resources)} resources")
+    if has_mac:
+        print(f"  {MAC_TARGET}: {len(mac_shared)} shared + {len(mac_only_sources)} Mac "
+              f"source files, {len(mac_resources)} resources")
+    print(f"  {TESTS}: {len(test_sources)} test files")
 
 
 SCHEME = '''<?xml version="1.0" encoding="UTF-8"?>

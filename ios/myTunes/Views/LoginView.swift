@@ -41,11 +41,7 @@ struct LoginView: View {
                         field: .server,
                         icon: "server.rack"
                     )
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.URL)
-                    .autocorrectionDisabled()
-                    .textContentType(.URL)
-                    .submitLabel(.next)
+                    .serverAddressEntry()
 
                     field(
                         title: "Username",
@@ -54,14 +50,11 @@ struct LoginView: View {
                         field: .username,
                         icon: "person"
                     )
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .textContentType(.username)
-                    .submitLabel(.next)
+                    .usernameEntry()
 
                     secureField
 
-                    Text("myTunes stores your sign-in in the iOS Keychain and remembers this server address.")
+                    Text("myTunes stores your sign-in in the \(Platform.keychainName) and remembers this server address.")
                         .font(.caption)
                         .foregroundStyle(Theme.tertiaryText)
                         .frame(maxWidth: .infinity, alignment: .leading)

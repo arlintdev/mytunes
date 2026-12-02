@@ -8,54 +8,140 @@
 //  deliberate.
 //
 
+import CoreGraphics
 import CryptoKit
 import SwiftUI
-import UIKit
 
 // MARK: - Generated placeholder
 
+/// The bitmap twin of `ArtworkPlaceholder`, for `MPNowPlayingInfoCenter` —
+/// which wants a real image, not a view, so the lock screen (iOS) and the Now
+/// Playing panel (macOS) are never blank.
+///
+/// Drawn straight into a `CGContext`, in Core Graphics only.
+///
+/// It used to be `UIGraphicsImageRenderer` plus a `UIFont`-attributed "♫",
+/// which is a perfectly good way to draw it on a phone and no way at all to
+/// draw it on a Mac. Nothing here is a compatibility shim: a gradient and a
+/// path are what the drawing always was, and the glyph is now a path too, so
+/// the mark no longer depends on a font that happens to carry U+266B.
 enum ArtworkFactory {
-    /// A UIImage version of the SwiftUI placeholder, for MPNowPlayingInfoCenter.
-    static func placeholderImage(seed: String, side: CGFloat) -> UIImage {
+
+    /// A `side`×`side` opaque cover for `seed`, one pixel per point.
+    ///
+    /// Deterministic: the same seed always gives the same cover, matching
+    /// `Theme.placeholderGradient(for:)` so a track's generated art looks the
+    /// same in the library as it does in Now Playing.
+    static func placeholderImage(seed: String, side: CGFloat) -> PlatformImage {
         let hash = Array(SHA256.hash(data: Data(seed.utf8)))
         let hue = CGFloat(hash[0]) / 255
         let hue2 = (hue + 0.08 + CGFloat(hash[1]) / 255 * 0.12).truncatingRemainder(dividingBy: 1)
         let saturation = 0.42 + CGFloat(hash[2]) / 255 * 0.3
 
-        let format = UIGraphicsImageRendererFormat.default()
-        format.opaque = true
-        let renderer = UIGraphicsImageRenderer(
-            size: CGSize(width: side, height: side), format: format
-        )
-        return renderer.image { context in
-            let cg = context.cgContext
-            let colors = [
-                UIColor(hue: hue, saturation: saturation, brightness: 0.52, alpha: 1).cgColor,
-                UIColor(hue: hue2, saturation: saturation * 0.9, brightness: 0.26, alpha: 1).cgColor,
-            ]
-            if let gradient = CGGradient(
-                colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                colors: colors as CFArray,
-                locations: [0, 1]
-            ) {
-                cg.drawLinearGradient(
-                    gradient,
-                    start: .zero,
-                    end: CGPoint(x: side, y: side),
-                    options: []
-                )
-            }
-            let glyph = "\u{266B}"
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: side * 0.34, weight: .semibold),
-                .foregroundColor: UIColor.white.withAlphaComponent(0.28),
-            ]
-            let size = (glyph as NSString).size(withAttributes: attributes)
-            (glyph as NSString).draw(
-                at: CGPoint(x: (side - size.width) / 2, y: (side - size.height) / 2),
-                withAttributes: attributes
+        let pixels = max(1, Int(side.rounded()))
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                data: nil,
+                width: pixels,
+                height: pixels,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: space,
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+              )
+        else {
+            return PlatformImage()
+        }
+
+        let edge = CGFloat(pixels)
+        if let gradient = CGGradient(
+            colorsSpace: space,
+            colors: [
+                rgb(hue: hue, saturation: saturation, brightness: 0.52),
+                rgb(hue: hue2, saturation: saturation * 0.9, brightness: 0.26),
+            ] as CFArray,
+            locations: [0, 1]
+        ) {
+            // Top-left to bottom-right, as the SwiftUI gradient runs. Core
+            // Graphics has the origin at the bottom, hence the flip.
+            context.drawLinearGradient(
+                gradient,
+                start: CGPoint(x: 0, y: edge),
+                end: CGPoint(x: edge, y: 0),
+                options: []
             )
         }
+
+        context.setFillColor(gray: 1, alpha: 0.28)
+        context.addPath(notePath(in: edge))
+        context.fillPath()
+
+        guard let image = context.makeImage() else { return PlatformImage() }
+        return PlatformImage.fromDrawn(image)
+    }
+
+    /// A quarter note, as a path, centred in a `side`-square box.
+    ///
+    /// Every measurement is a fraction of the side so it is the same mark at
+    /// 600 points and at 60.
+    private static func notePath(in side: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        let headCentre = CGPoint(x: side * 0.44, y: side * 0.355)
+        let headRadius = CGSize(width: side * 0.105, height: side * 0.078)
+        let stemWidth = side * 0.032
+        let stemRight = headCentre.x + headRadius.width
+        let stemTop = side * 0.70
+
+        // The head, an ellipse tilted the way a note head is tilted.
+        let tilt = CGAffineTransform(translationX: headCentre.x, y: headCentre.y)
+            .rotated(by: .pi / 9)
+        path.addEllipse(
+            in: CGRect(
+                x: -headRadius.width,
+                y: -headRadius.height,
+                width: headRadius.width * 2,
+                height: headRadius.height * 2
+            ),
+            transform: tilt
+        )
+
+        // The stem, and the flag at the top of it.
+        path.move(to: CGPoint(x: stemRight - stemWidth, y: headCentre.y))
+        path.addLine(to: CGPoint(x: stemRight - stemWidth, y: stemTop - side * 0.02))
+        path.addCurve(
+            to: CGPoint(x: side * 0.63, y: side * 0.60),
+            control1: CGPoint(x: side * 0.60, y: stemTop + side * 0.02),
+            control2: CGPoint(x: side * 0.64, y: side * 0.66)
+        )
+        path.addCurve(
+            to: CGPoint(x: stemRight, y: stemTop),
+            control1: CGPoint(x: side * 0.60, y: side * 0.63),
+            control2: CGPoint(x: stemRight, y: side * 0.65)
+        )
+        path.addLine(to: CGPoint(x: stemRight, y: headCentre.y))
+        path.closeSubpath()
+        return path
+    }
+
+    /// HSB to sRGB, so the generated cover is the same colour as the SwiftUI
+    /// gradient built from the same three numbers.
+    private static func rgb(hue: CGFloat, saturation: CGFloat, brightness: CGFloat) -> CGColor {
+        let sector = (hue - hue.rounded(.down)) * 6
+        let index = Int(sector)
+        let fraction = sector - CGFloat(index)
+        let p = brightness * (1 - saturation)
+        let q = brightness * (1 - saturation * fraction)
+        let t = brightness * (1 - saturation * (1 - fraction))
+        let (r, g, b): (CGFloat, CGFloat, CGFloat)
+        switch index % 6 {
+        case 0: (r, g, b) = (brightness, t, p)
+        case 1: (r, g, b) = (q, brightness, p)
+        case 2: (r, g, b) = (p, brightness, t)
+        case 3: (r, g, b) = (p, q, brightness)
+        case 4: (r, g, b) = (t, p, brightness)
+        default: (r, g, b) = (brightness, p, q)
+        }
+        return CGColor(red: r, green: g, blue: b, alpha: 1)
     }
 }
 

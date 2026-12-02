@@ -239,7 +239,8 @@ final class AppModel {
     func setBiometricUnlock(_ enabled: Bool) async {
         biometrics = BiometricLock.availability()
         if enabled, biometrics == .unavailable {
-            banner = "This device has no Face ID, Touch ID or passcode set up."
+            banner = "This \(Platform.deviceName) has no biometrics and no "
+                + "\(BiometricLock.Availability.fallbackName) set up."
             isBiometricUnlockEnabled = false
             BiometricLock.isEnabled = false
             return
@@ -398,6 +399,34 @@ final class AppModel {
     var currentUser: User? {
         if case .signedIn(let user) = phase { return user }
         return nil
+    }
+
+    // MARK: - Favourites
+
+    /// Sets a track's favourite flag everywhere it is remembered: on the
+    /// server, in the player's queue so Now Playing does not go stale, and in
+    /// the offline library.
+    ///
+    /// Here rather than in a view because the offline half is the easy half to
+    /// forget — favouriting *is* the gesture that means "keep this with me",
+    /// so a favourite that never reached `OfflineManager` is a download that
+    /// never happens — and because more than one screen now needs it.
+    ///
+    /// Returns whether the server accepted it, so the caller can leave the UI
+    /// alone when it did not.
+    @discardableResult
+    func setFavorite(_ track: Track, to isFavorite: Bool) async -> Bool {
+        do {
+            try await api.setFavorite(trackID: track.id, favorite: isFavorite)
+        } catch {
+            handle(error)
+            return false
+        }
+        player.updateFavorite(trackID: track.id, favorite: isFavorite)
+        var updated = track
+        updated.favorite = isFavorite
+        offline.favoriteChanged(updated, isFavorite: isFavorite)
+        return true
     }
 }
 

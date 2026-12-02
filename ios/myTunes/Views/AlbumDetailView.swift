@@ -48,9 +48,9 @@ struct AlbumDetailView: View {
         }
         .myTunesBackground()
         .navigationTitle(resolved.title)
-        .navigationBarTitleDisplayMode(.inline)
+        .compactNavigationTitle()
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .barTrailing) {
                 Menu {
                     Button("Add to Queue", systemImage: "text.append") {
                         app.player.appendToQueue(model?.tracks ?? [])

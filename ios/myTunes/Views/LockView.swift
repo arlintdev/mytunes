@@ -58,7 +58,7 @@ struct LockView: View {
                         if isAuthenticating {
                             ProgressView().controlSize(.small).tint(.white)
                         }
-                        Text(method.isBiometric ? "Unlock with \(method.label)" : "Unlock with Passcode")
+                        Text("Unlock with \(method.label)")
                             .fontWeight(.semibold)
                     }
                     .frame(maxWidth: .infinity)
@@ -91,12 +91,17 @@ struct LockView: View {
     private var subtitle: String {
         switch method {
         case .faceID, .touchID, .opticID:
-            "Your sign-in is kept in the Keychain and released only to you. "
-                + "Unlock with \(method.label) to carry on where you left off."
+            BiometricLock.isKeychainTheGate
+                ? "Your sign-in is kept in the Keychain and released only to you. "
+                    + "Unlock with \(method.label) to carry on where you left off."
+                : "Your sign-in is kept in the login keychain. Unlock with "
+                    + "\(method.label) to carry on where you left off."
         case .passcodeOnly:
-            "Your sign-in is kept in the Keychain. Enter this device's passcode to carry on."
+            "Your sign-in is kept in the Keychain. Enter this \(Platform.deviceName)'s "
+                + "\(BiometricLock.Availability.fallbackName) to carry on."
         case .unavailable:
-            "This device can no longer verify who you are, so myTunes needs your password again."
+            "This \(Platform.deviceName) can no longer verify who you are, so myTunes needs "
+                + "your password again."
         }
     }
 
