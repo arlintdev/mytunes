@@ -11,6 +11,7 @@ struct AlbumDetailView: View {
     @Environment(AppModel.self) private var app
     @State private var model: AlbumDetailViewModel?
     @State private var showingPlaylistPicker = false
+    @State private var sharing: ShareTarget?
     @State private var pendingDeletion: Track?
 
     /// Navigation can hand us a stub album — a search result marked
@@ -69,6 +70,14 @@ struct AlbumDetailView: View {
                     Button("Add to Playlist…", systemImage: "music.note.list") {
                         showingPlaylistPicker = true
                     }
+                    // Sharing a whole album is the common case — "the kids can
+                    // have this one" — so it is here, one tap from the album.
+                    if app.familyAdmin != nil {
+                        Divider()
+                        Button("Share with…", systemImage: "person.2") {
+                            sharing = ShareTarget(kind: .album, id: album.id, title: album.title)
+                        }
+                    }
                 } label: {
                     Label("More", systemImage: "ellipsis.circle")
                 }
@@ -78,6 +87,7 @@ struct AlbumDetailView: View {
         .sheet(isPresented: $showingPlaylistPicker) {
             AddToPlaylistSheet(trackIDs: (model?.tracks ?? []).map(\.id))
         }
+        .sheet(item: $sharing) { ShareSheet(target: $0) }
         .refreshable { await model?.reload() }
         .task {
             if model == nil {
@@ -155,7 +165,7 @@ struct AlbumDetailView: View {
                                     app.player.updateFavorite(trackID: track.id, favorite: !track.favorite)
                                 }
                             },
-                            onDelete: { pendingDeletion = track }
+                            onDelete: app.canDelete ? { pendingDeletion = track } : nil
                         )
                         .padding(.horizontal, 16)
                         .padding(.vertical, 11)

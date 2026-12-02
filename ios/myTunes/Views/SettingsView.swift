@@ -36,6 +36,20 @@ struct SettingsView: View {
                     }
                 }
 
+                // Admins only. `familyAdmin` is nil for everyone else, so the
+                // section does not exist for them rather than being disabled.
+                if app.familyAdmin != nil {
+                    Section {
+                        NavigationLink {
+                            FamilyView()
+                        } label: {
+                            Label("Family", systemImage: "person.3")
+                        }
+                    } footer: {
+                        Text("Create accounts, and choose what music each child can see.")
+                    }
+                }
+
                 playbackSection
 
                 offlineSection

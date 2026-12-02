@@ -15,7 +15,7 @@
 
 import Foundation
 
-actor MockAPIClient: MyTunesAPI {
+actor MockAPIClient: MyTunesAPI, FamilyAdminAPI {
 
     // MARK: Stored state
 
@@ -27,6 +27,17 @@ actor MockAPIClient: MyTunesAPI {
     private var playlistsByID: [Int: Playlist] = [:]
     private var playlistTrackIDs: [Int: [Int]] = [:]
     private var requestsByID: [Int: MusicRequest] = [:]
+
+    // Demo household, so the Family screen has something to show. Nothing
+    // here is enforced — demo mode has no server to enforce anything — it is
+    // only what the screens are exercised against.
+    private var demoAccounts: [Account] = [
+        Account(id: 1, username: "demo", displayName: "Demo", role: .admin),
+        Account(id: 2, username: "sam", displayName: "Sam", role: .member),
+        Account(id: 3, username: "kiddo", displayName: "Kiddo", role: .child, shares: 1),
+    ]
+    private var demoShares: [Int: [AccountShare]] = [:]
+    private var nextAccountID = 4
     private var catalogue: [SearchResult] = []
     private var nextRequestID = 100
     private var nextPlaylistID = 10
@@ -283,6 +294,82 @@ actor MockAPIClient: MyTunesAPI {
     }
 
     func forgetDevice(_ deviceID: String) async throws {}
+
+    // MARK: Family accounts (demo)
+
+    func accounts() async throws -> [Account] {
+        try await Task.sleep(for: .milliseconds(200))
+        return demoAccounts.map { account in
+            var a = account
+            a.shares = demoShares[a.id]?.count ?? a.shares
+            return a
+        }
+    }
+
+    func createAccount(_ draft: AccountDraft) async throws -> User {
+        try await Task.sleep(for: .milliseconds(300))
+        if demoAccounts.contains(where: { $0.username.lowercased() == draft.username.lowercased() }) {
+            throw APIError.server(status: 409, code: .conflict, message: "username \"\(draft.username)\" is taken")
+        }
+        let id = nextAccountID
+        nextAccountID += 1
+        let name = draft.displayName.isEmpty ? draft.username : draft.displayName
+        demoAccounts.append(Account(
+            id: id, username: draft.username, displayName: name, role: draft.role,
+            email: draft.email, hasPassword: draft.password != nil
+        ))
+        return User(id: id, username: draft.username, displayName: name,
+                    isAdmin: draft.role == .admin, role: draft.role, email: draft.email)
+    }
+
+    func updateAccount(id: Int, _ change: AccountChange) async throws -> User {
+        guard let i = demoAccounts.firstIndex(where: { $0.id == id }) else {
+            throw APIError.server(status: 404, code: .notFound, message: "No such account.")
+        }
+        if let n = change.displayName { demoAccounts[i].displayName = n }
+        if let r = change.role { demoAccounts[i].role = r }
+        if let e = change.email { demoAccounts[i].email = e }
+        let a = demoAccounts[i]
+        return User(id: a.id, username: a.username, displayName: a.displayName,
+                    isAdmin: a.role == .admin, role: a.role, email: a.email)
+    }
+
+    func deleteAccount(id: Int) async throws {
+        demoAccounts.removeAll { $0.id == id }
+        demoShares[id] = nil
+    }
+
+    func unlinkIdentity(accountID: Int, provider: String) async throws {
+        guard let i = demoAccounts.firstIndex(where: { $0.id == accountID }) else { return }
+        demoAccounts[i].identities.removeAll { $0 == provider }
+    }
+
+    func shares(accountID: Int) async throws -> [AccountShare] {
+        demoShares[accountID] ?? []
+    }
+
+    func share(_ kind: ShareKind, id: Int, with accountID: Int) async throws {
+        var list = demoShares[accountID] ?? []
+        guard !list.contains(where: { $0.kind == kind && $0.targetID == id }) else { return }
+        let title: String
+        switch kind {
+        case .album: title = albumsByID[id]?.title ?? "Album \(id)"
+        case .track: title = tracksByID[id]?.title ?? "Song \(id)"
+        case .playlist: title = "Playlist \(id)"
+        }
+        list.insert(AccountShare(kind: kind, targetID: id, title: title), at: 0)
+        demoShares[accountID] = list
+    }
+
+    func unshare(_ kind: ShareKind, id: Int, from accountID: Int) async throws {
+        demoShares[accountID]?.removeAll { $0.kind == kind && $0.targetID == id }
+    }
+
+    func sharedWith(_ kind: ShareKind, id: Int) async throws -> Set<Int> {
+        Set(demoShares.compactMap { accountID, list in
+            list.contains { $0.kind == kind && $0.targetID == id } ? accountID : nil
+        })
+    }
 
     func requests(status: RequestStatus?, limit: Int, offset: Int) async throws -> Page<MusicRequest> {
         advanceSimulatedRequests()

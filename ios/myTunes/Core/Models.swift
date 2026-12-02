@@ -44,11 +44,176 @@ struct User: Codable, Sendable, Identifiable, Hashable {
     var username: String
     var displayName: String
     var isAdmin: Bool
+    /// What the account may do. See `Role`.
+    var role: Role
+    var email: String?
 
     enum CodingKeys: String, CodingKey {
         case id, username
         case displayName = "display_name"
         case isAdmin = "is_admin"
+        case role, email
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        username = try c.decodeIfPresent(String.self, forKey: .username) ?? ""
+        displayName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? username
+        isAdmin = try c.decodeIfPresent(Bool.self, forKey: .isAdmin) ?? false
+        // A server from before family accounts sends no role. Derive it from
+        // the flag it does send, so an older server is a household of adults —
+        // which is exactly what it is.
+        role = (try? c.decodeIfPresent(Role.self, forKey: .role)) ?? (isAdmin ? .admin : .member)
+        email = try c.decodeIfPresent(String.self, forKey: .email)
+    }
+
+    init(
+        id: Int, username: String, displayName: String, isAdmin: Bool,
+        role: Role? = nil, email: String? = nil
+    ) {
+        self.id = id
+        self.username = username
+        self.displayName = displayName
+        self.isAdmin = isAdmin
+        self.role = role ?? (isAdmin ? .admin : .member)
+        self.email = email
+    }
+}
+
+/// What an account may do (docs/API.md §14).
+///
+/// The app reads this only to decide what to *offer*. Every limit is enforced
+/// on the server; the app hiding a Delete button is courtesy, not security.
+enum Role: String, Codable, Sendable, CaseIterable, Identifiable {
+    case admin, member, child
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .admin: "Admin"
+        case .member: "Adult"
+        case .child: "Child"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .admin: "Everything, plus creating accounts and sharing music."
+        case .member: "The whole library. Can search, request and delete."
+        case .child: "Only music you share with them. Cannot search, request or delete."
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .admin: "person.badge.key"
+        case .member: "person"
+        case .child: "figure.child"
+        }
+    }
+}
+
+/// How a server can be signed in to: `GET /auth/methods`.
+struct AuthMethods: Decodable, Sendable, Equatable {
+    var password: Bool
+    var oidc: [OIDCProviderInfo]
+
+    init(password: Bool = true, oidc: [OIDCProviderInfo] = []) {
+        self.password = password
+        self.oidc = oidc
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        password = try c.decodeIfPresent(Bool.self, forKey: .password) ?? true
+        oidc = try c.decodeIfPresent([OIDCProviderInfo].self, forKey: .oidc) ?? []
+    }
+
+    enum CodingKeys: String, CodingKey { case password, oidc }
+}
+
+/// A sign-in provider as the sign-in screen shows it. The display name is the
+/// only provider string the app renders, and it comes from the server — the
+/// same rule as acquisition providers (docs/PLUGINS.md).
+struct OIDCProviderInfo: Decodable, Sendable, Identifiable, Hashable {
+    var name: String
+    var displayName: String
+
+    var id: String { name }
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case displayName = "display_name"
+    }
+}
+
+/// An account as the admin's Family screen lists it.
+struct Account: Decodable, Sendable, Identifiable, Hashable {
+    var id: Int
+    var username: String
+    var displayName: String
+    var role: Role
+    var email: String?
+    var hasPassword: Bool
+    var identities: [String]
+    var shares: Int
+
+    enum CodingKeys: String, CodingKey {
+        case id, username, role, email, identities, shares
+        case displayName = "display_name"
+        case isAdmin = "is_admin"
+        case hasPassword = "has_password"
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        username = try c.decodeIfPresent(String.self, forKey: .username) ?? ""
+        displayName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? username
+        let isAdmin = try c.decodeIfPresent(Bool.self, forKey: .isAdmin) ?? false
+        role = (try? c.decodeIfPresent(Role.self, forKey: .role)) ?? (isAdmin ? .admin : .member)
+        email = try c.decodeIfPresent(String.self, forKey: .email)
+        hasPassword = try c.decodeIfPresent(Bool.self, forKey: .hasPassword) ?? true
+        identities = try c.decodeIfPresent([String].self, forKey: .identities) ?? []
+        shares = try c.decodeIfPresent(Int.self, forKey: .shares) ?? 0
+    }
+
+    init(
+        id: Int, username: String, displayName: String, role: Role, email: String? = nil,
+        hasPassword: Bool = true, identities: [String] = [], shares: Int = 0
+    ) {
+        self.id = id
+        self.username = username
+        self.displayName = displayName
+        self.role = role
+        self.email = email
+        self.hasPassword = hasPassword
+        self.identities = identities
+        self.shares = shares
+    }
+}
+
+/// What can be shared with an account.
+enum ShareKind: String, Codable, Sendable {
+    case track, album, playlist
+}
+
+/// One thing shared with one account, as the admin's list describes it.
+struct AccountShare: Decodable, Sendable, Identifiable, Hashable {
+    var kind: ShareKind
+    var targetID: Int
+    var title: String
+    var subtitle: String?
+    var albumID: Int?
+
+    var id: String { "\(kind.rawValue)-\(targetID)" }
+
+    enum CodingKeys: String, CodingKey {
+        case kind, title, subtitle
+        case targetID = "id"
+        case albumID = "album_id"
     }
 }
 
@@ -501,11 +666,15 @@ struct Playlist: Codable, Sendable, Identifiable, Hashable {
     var trackCount: Int
     var durationS: Int
     var ownerID: Int
+    /// True when this account does not own the playlist and sees it because
+    /// an admin shared it. A shared playlist is read-only here: it can be
+    /// played, not renamed, reordered, added to or deleted.
+    var shared: Bool
     var createdAt: Date?
     var updatedAt: Date?
 
     enum CodingKeys: String, CodingKey {
-        case id, name
+        case id, name, shared
         case trackCount = "track_count"
         case durationS = "duration_s"
         case ownerID = "owner_id"
@@ -520,19 +689,21 @@ struct Playlist: Codable, Sendable, Identifiable, Hashable {
         trackCount = try c.decodeIfPresent(Int.self, forKey: .trackCount) ?? 0
         durationS = try c.decodeIfPresent(Int.self, forKey: .durationS) ?? 0
         ownerID = try c.decodeIfPresent(Int.self, forKey: .ownerID) ?? 0
+        shared = try c.decodeIfPresent(Bool.self, forKey: .shared) ?? false
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt)
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt)
     }
 
     init(
         id: Int, name: String, trackCount: Int = 0, durationS: Int = 0, ownerID: Int = 1,
-        createdAt: Date? = nil, updatedAt: Date? = nil
+        shared: Bool = false, createdAt: Date? = nil, updatedAt: Date? = nil
     ) {
         self.id = id
         self.name = name
         self.trackCount = trackCount
         self.durationS = durationS
         self.ownerID = ownerID
+        self.shared = shared
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }

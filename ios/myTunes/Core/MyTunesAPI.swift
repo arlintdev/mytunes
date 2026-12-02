@@ -15,6 +15,12 @@ protocol MyTunesAPI: AnyObject, Sendable, OfflineSource {
 
     // MARK: Auth
     func login(username: String, password: String) async throws -> User
+    /// How this server can be signed in to. Unauthenticated: it is read by
+    /// the sign-in screen, before there is anyone to authenticate as.
+    func authMethods() async throws -> AuthMethods
+    /// Completes an OIDC sign-in: trades the one-time code the server sent
+    /// back, with the PKCE verifier only this process has, for a session.
+    func exchangeOIDC(code: String, verifier: String) async throws -> User
     func logout() async
     func currentUser() async -> User?
     func restoreSession() async throws -> User?
@@ -133,6 +139,68 @@ extension MyTunesAPI {
     func adoptUnlocked(_ credentials: StoredCredentials) async {}
     @discardableResult
     func setBiometricProtection(_ enabled: Bool) async -> Bool { false }
+}
+
+// MARK: - Family accounts (§14), admin only
+
+/// Account management and sharing. Every call is admin-only on the server; a
+/// non-admin gets 403, and the app does not offer these to one.
+protocol FamilyAdminAPI: Sendable {
+    func accounts() async throws -> [Account]
+    func createAccount(_ draft: AccountDraft) async throws -> User
+    func updateAccount(id: Int, _ change: AccountChange) async throws -> User
+    func deleteAccount(id: Int) async throws
+    func unlinkIdentity(accountID: Int, provider: String) async throws
+    func shares(accountID: Int) async throws -> [AccountShare]
+    func share(_ kind: ShareKind, id: Int, with accountID: Int) async throws
+    func unshare(_ kind: ShareKind, id: Int, from accountID: Int) async throws
+    /// Which accounts something is shared with, for a share sheet's checks.
+    func sharedWith(_ kind: ShareKind, id: Int) async throws -> Set<Int>
+}
+
+/// A new account, as the admin fills it in.
+struct AccountDraft: Encodable, Sendable {
+    var username: String
+    var displayName: String
+    var role: Role
+    /// Optional when `email` is set and the server has an OIDC provider: the
+    /// person then signs in through it and never has a password.
+    var password: String?
+    var email: String?
+
+    enum CodingKeys: String, CodingKey {
+        case username, role, password, email
+        case displayName = "display_name"
+    }
+}
+
+/// A partial change to an account. Nil fields are left alone.
+struct AccountChange: Encodable, Sendable {
+    var displayName: String?
+    var role: Role?
+    var email: String?
+    /// Resets the password, which signs the account out everywhere.
+    var password: String?
+
+    enum CodingKeys: String, CodingKey {
+        case role, email, password
+        case displayName = "display_name"
+    }
+}
+
+// MARK: - Sign-in method defaults
+
+extension MyTunesAPI {
+    /// A client that cannot ask — or a server from before OIDC — signs in by
+    /// password only, which is exactly what such a server supports.
+    func authMethods() async throws -> AuthMethods { AuthMethods() }
+
+    func exchangeOIDC(code: String, verifier: String) async throws -> User {
+        throw APIError.server(
+            status: 404, code: .notFound,
+            message: "This server does not support signing in with another account."
+        )
+    }
 }
 
 // MARK: - Handoff and alternatives defaults

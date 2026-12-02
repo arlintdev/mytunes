@@ -40,6 +40,7 @@ struct TrackRow: View {
     @Environment(AppModel.self) private var app
     @State private var showingPlaylistPicker = false
     @State private var showingAlternatives = false
+    @State private var sharing: ShareTarget?
 
     var body: some View {
         Button(action: onPlay) {
@@ -145,6 +146,13 @@ struct TrackRow: View {
                     showingAlternatives = true
                 }
             }
+            // Admins only, and only worth offering for a song: an album is
+            // shared from its own screen, where that is the natural unit.
+            if app.familyAdmin != nil {
+                Button("Share with…", systemImage: "person.2") {
+                    sharing = ShareTarget(kind: .track, id: track.id, title: track.title)
+                }
+            }
             if onDelete != nil {
                 // After a Divider and in the destructive role, so it reads as
                 // a different kind of thing from the four above it.
@@ -163,6 +171,7 @@ struct TrackRow: View {
         .sheet(isPresented: $showingAlternatives) {
             AlternativesView(track: track)
         }
+        .sheet(item: $sharing) { ShareSheet(target: $0) }
     }
 
     @ViewBuilder private var leading: some View {

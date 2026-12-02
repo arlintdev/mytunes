@@ -15,7 +15,7 @@ import OSLog
 
 private let log = Logger(subsystem: "dev.notdone.mytunes", category: "api")
 
-actor APIClient: MyTunesAPI {
+actor APIClient: MyTunesAPI, FamilyAdminAPI {
 
     // MARK: Stored state
 
@@ -306,6 +306,34 @@ actor APIClient: MyTunesAPI {
         return session.user
     }
 
+    func authMethods() async throws -> AuthMethods {
+        do {
+            return try await send(.get, "auth/methods", authorized: false, as: AuthMethods.self)
+        } catch let APIError.server(status, _, _) where status == 404 {
+            // A server from before OIDC has no such endpoint, and signs in by
+            // password only — so that is the honest answer, not an error.
+            return AuthMethods()
+        }
+    }
+
+    func exchangeOIDC(code: String, verifier: String) async throws -> User {
+        struct Payload: Encodable, Sendable {
+            let code: String
+            let code_verifier: String
+        }
+        let (data, _) = try await perform(
+            .post, "auth/oidc/exchange",
+            body: Payload(code: code, code_verifier: verifier),
+            authorized: false
+        )
+        // From here on this is indistinguishable from a password sign-in: the
+        // same session shape, the same Keychain item, the same refresh.
+        let session = try decode(AuthSession.self, from: data)
+        await tokens.adopt(StoredCredentials(session: session))
+        Task { [weak self] in _ = try? await self?.currentStreamToken() }
+        return session.user
+    }
+
     func logout() async {
         if let refreshToken = await tokens.refreshToken {
             struct Payload: Encodable, Sendable { let refresh_token: String }
@@ -476,6 +504,55 @@ actor APIClient: MyTunesAPI {
 
     func forgetDevice(_ deviceID: String) async throws {
         try await sendNoContent(.delete, "playback/devices/\(deviceID)")
+    }
+
+    // MARK: Family accounts (admin)
+
+    func accounts() async throws -> [Account] {
+        struct Envelope: Decodable, Sendable { let accounts: [Account]? }
+        return try await send(.get, "admin/users", as: Envelope.self).accounts ?? []
+    }
+
+    func createAccount(_ draft: AccountDraft) async throws -> User {
+        try await send(.post, "admin/users", body: draft, as: User.self)
+    }
+
+    func updateAccount(id: Int, _ change: AccountChange) async throws -> User {
+        try await send(.patch, "admin/users/\(id)", body: change, as: User.self)
+    }
+
+    func deleteAccount(id: Int) async throws {
+        try await sendNoContent(.delete, "admin/users/\(id)")
+    }
+
+    func unlinkIdentity(accountID: Int, provider: String) async throws {
+        try await sendNoContent(.delete, "admin/users/\(accountID)/identities/\(provider)")
+    }
+
+    func shares(accountID: Int) async throws -> [AccountShare] {
+        struct Envelope: Decodable, Sendable { let shares: [AccountShare]? }
+        return try await send(.get, "admin/users/\(accountID)/shares", as: Envelope.self).shares ?? []
+    }
+
+    func share(_ kind: ShareKind, id: Int, with accountID: Int) async throws {
+        struct Payload: Encodable, Sendable {
+            let kind: ShareKind
+            let id: Int
+        }
+        try await sendNoContent(.post, "admin/users/\(accountID)/shares", body: Payload(kind: kind, id: id))
+    }
+
+    func unshare(_ kind: ShareKind, id: Int, from accountID: Int) async throws {
+        try await sendNoContent(.delete, "admin/users/\(accountID)/shares/\(kind.rawValue)/\(id)")
+    }
+
+    func sharedWith(_ kind: ShareKind, id: Int) async throws -> Set<Int> {
+        struct Envelope: Decodable, Sendable { let user_ids: [Int]? }
+        let items = [
+            URLQueryItem(name: "kind", value: kind.rawValue),
+            URLQueryItem(name: "id", value: String(id)),
+        ]
+        return Set(try await send(.get, "admin/shares", query: items, as: Envelope.self).user_ids ?? [])
     }
 
     func requests(status: RequestStatus?, limit: Int, offset: Int) async throws -> Page<MusicRequest> {

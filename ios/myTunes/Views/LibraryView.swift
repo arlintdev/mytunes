@@ -239,7 +239,7 @@ struct LibraryView: View {
                                 app.player.play(tracks, startingAt: index, source: "Songs")
                             },
                             onToggleFavorite: { Task { await model.toggleFavorite(track) } },
-                            onDelete: { pendingDeletion = track }
+                            onDelete: app.canDelete ? { pendingDeletion = track } : nil
                         )
                         .listRowBackground(Theme.background)
                         .listRowSeparatorTint(Theme.hairline)
@@ -300,7 +300,7 @@ struct LibraryView: View {
                                 }
                             },
                             onToggleFavorite: { Task { await model.toggleFavorite(track) } },
-                            onDelete: { pendingDeletion = track }
+                            onDelete: app.canDelete ? { pendingDeletion = track } : nil
                         )
                         .listRowBackground(Theme.background)
                         .listRowSeparatorTint(Theme.hairline)

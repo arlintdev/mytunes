@@ -6,16 +6,25 @@
 //  host. Tokens go to the Keychain, never UserDefaults.
 //
 
+import AuthenticationServices
 import SwiftUI
 
 struct LoginView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
 
     @State private var server: String = ServerSettings.serverURL?.absoluteString ?? ""
     @State private var username: String = ""
     @State private var password: String = ""
     @State private var isSubmitting = false
     @State private var errorMessage: String?
+    /// How the typed server can be signed in to. Nil until it has answered,
+    /// and nil for a server that cannot be reached — both of which mean
+    /// "password only", the one method every myTunes server supports.
+    @State private var methods: AuthMethods?
+    /// The provider whose sign-in is in flight, so its button shows progress
+    /// and the others cannot be tapped over it.
+    @State private var signingInWith: String?
 
     @FocusState private var focus: Field?
 
@@ -45,7 +54,7 @@ struct LoginView: View {
 
                     field(
                         title: "Username",
-                        prompt: "austin",
+                        prompt: "username",
                         text: $username,
                         field: .username,
                         icon: "person"
@@ -85,8 +94,12 @@ struct LoginView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .disabled(!canSubmit)
+                .disabled(!canSubmit || signingInWith != nil)
                 .accessibilityLabel("Sign in to the myTunes server")
+
+                if let providers = methods?.oidc, !providers.isEmpty {
+                    otherSignIns(providers)
+                }
 
                 VStack(spacing: 10) {
                     Text("No server yet?")
@@ -108,6 +121,59 @@ struct LoginView: View {
         .scrollDismissesKeyboard(.interactively)
         .myTunesBackground()
         .onSubmit(advanceFocus)
+        // Ask the server how it can be signed in to, once typing pauses. Keyed
+        // on the address, so editing it cancels the previous question rather
+        // than racing it — a slow answer for "music.exa" must not overwrite
+        // the one for "music.example.com".
+        .task(id: server) {
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            let answer = await AppModel.authMethods(forServer: server)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) { methods = answer }
+        }
+    }
+
+    /// Sign-in through the providers the server's admin configured.
+    ///
+    /// Below the password form, never instead of it: username and password is
+    /// the default, and is what still works on the day the identity provider
+    /// is down. Each button is named by the server (`display_name`) — the app
+    /// knows no provider names of its own.
+    private func otherSignIns(_ providers: [OIDCProviderInfo]) -> some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                Rectangle().fill(Theme.hairline).frame(height: 1)
+                Text("or")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.tertiaryText)
+                Rectangle().fill(Theme.hairline).frame(height: 1)
+            }
+            .accessibilityHidden(true)
+
+            ForEach(providers) { provider in
+                Button {
+                    Task { await signIn(with: provider) }
+                } label: {
+                    HStack(spacing: 8) {
+                        if signingInWith == provider.name {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "person.badge.key")
+                        }
+                        Text("Continue with \(provider.displayName)")
+                            .fontWeight(.medium)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 30)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .disabled(signingInWith != nil || isSubmitting)
+                .accessibilityLabel("Sign in with \(provider.displayName)")
+            }
+        }
+        .transition(.opacity)
     }
 
     // MARK: Pieces
@@ -190,7 +256,7 @@ struct LoginView: View {
                     .foregroundStyle(Theme.tertiaryText)
                     .frame(width: 18)
                     .accessibilityHidden(true)
-                SecureField("••••••••", text: $password)
+                SecureField("password", text: $password)
                     .focused($focus, equals: .password)
                     .textContentType(.password)
                     .foregroundStyle(Theme.primaryText)
@@ -215,6 +281,41 @@ struct LoginView: View {
         case .password, nil:
             focus = nil
             if canSubmit { Task { await signIn() } }
+        }
+    }
+
+    /// Signs in through an OIDC provider, in the system's authentication
+    /// browser.
+    ///
+    /// The browser opens myTunes's own start URL, not the provider's: the
+    /// server holds the client secret and talks to the provider, and all that
+    /// comes back here is a one-time code that only this attempt's PKCE
+    /// verifier can redeem. See OIDCSignIn.swift.
+    private func signIn(with provider: OIDCProviderInfo) async {
+        guard let url = AppModel.serverURL(for: server) else {
+            errorMessage = "Enter the server address first."
+            return
+        }
+        let pkce = OIDCSignIn.PKCE()
+        signingInWith = provider.name
+        errorMessage = nil
+        focus = nil
+        defer { signingInWith = nil }
+
+        do {
+            let callback = try await webAuthenticationSession.authenticate(
+                using: OIDCSignIn.startURL(server: url, provider: provider.name, pkce: pkce),
+                callback: .customScheme(OIDCSignIn.callbackScheme),
+                additionalHeaderFields: [:]
+            )
+            try await app.completeOIDCSignIn(server: url, callback: callback, pkce: pkce)
+        } catch is CancellationError {
+            // Backed out, in the browser or at the provider. Not an error
+            // worth a red message: they know, they did it.
+        } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
+            // Same, from the system browser sheet's own Cancel.
+        } catch {
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
     }
 

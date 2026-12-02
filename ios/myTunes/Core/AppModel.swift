@@ -285,7 +285,49 @@ final class AppModel {
         }
         let client = APIClient(serverURL: url)
         let user = try await client.login(username: username, password: password)
+        await adopt(client, at: url, as: user)
+    }
 
+    /// How a server can be signed in to, for the sign-in screen's buttons.
+    ///
+    /// Nil when the address does not parse or the server cannot be reached —
+    /// which the sign-in screen treats as "password only", the one method
+    /// every myTunes server supports. A server that cannot be reached will
+    /// say so properly when the person taps Sign In.
+    static func authMethods(forServer server: String) async -> AuthMethods? {
+        guard let url = ServerSettings.normalise(server) else { return nil }
+        return try? await APIClient(serverURL: url).authMethods()
+    }
+
+    /// The address the OIDC start URL is built from, or nil if `server` does
+    /// not parse.
+    static func serverURL(for server: String) -> URL? {
+        ServerSettings.normalise(server)
+    }
+
+    /// Finishes signing in through an OIDC provider.
+    ///
+    /// `callback` is where the authentication browser came back to; `pkce` is
+    /// the pair generated for this one attempt, whose verifier is what makes
+    /// the one-time code in the callback usable.
+    func completeOIDCSignIn(server url: URL, callback: URL, pkce: OIDCSignIn.PKCE) async throws {
+        switch OIDCSignIn.outcome(of: callback) {
+        case .cancelled:
+            throw CancellationError()
+        case .failed(_, let message):
+            throw APIError.transport(message)
+        case .code(let code):
+            let client = APIClient(serverURL: url)
+            let user = try await client.exchangeOIDC(code: code, verifier: pkce.verifier)
+            await adopt(client, at: url, as: user)
+        }
+    }
+
+    /// Everything that happens once a client holds a good session, however it
+    /// got one. Password and OIDC sign-in both end here, so there is one place
+    /// that decides what "signed in" means — and nothing a second path could
+    /// forget to point at the new client.
+    private func adopt(_ client: APIClient, at url: URL, as user: User) async {
         ServerSettings.serverURL = url
         serverURL = url
         isDemoMode = false
@@ -404,6 +446,27 @@ final class AppModel {
     func handle(_ error: any Error) {
         guard let apiError = error as? APIError else { return }
         if case .sessionExpired = apiError { sessionDidExpire() }
+    }
+
+    // MARK: What this account may do
+
+    /// The signed-in account's role. Read by the UI only to decide what to
+    /// *offer*: the server enforces every limit, and hiding a button is
+    /// courtesy, not security.
+    var role: Role { currentUser?.role ?? .member }
+
+    var isAdmin: Bool { role == .admin }
+
+    /// Children cannot delete from the library. The server refuses it; this
+    /// keeps the app from offering a button that would only be refused.
+    var canDelete: Bool { role != .child }
+
+    /// The admin-only account and sharing API, when this account is an admin
+    /// and the client can do it. Nil for everyone else, which is what keeps
+    /// the Family screen and every "Share with…" item out of their app.
+    var familyAdmin: (any FamilyAdminAPI)? {
+        guard isAdmin else { return nil }
+        return api as? any FamilyAdminAPI
     }
 
     var currentUser: User? {

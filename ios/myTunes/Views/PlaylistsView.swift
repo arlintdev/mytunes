@@ -13,6 +13,7 @@ struct PlaylistsView: View {
     @State private var newName = ""
     @State private var renaming: Playlist?
     @State private var renameText = ""
+    @State private var sharing: ShareTarget?
 
     var body: some View {
         let model = app.tabs.playlists
@@ -37,6 +38,7 @@ struct PlaylistsView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             }
+            .sheet(item: $sharing) { ShareSheet(target: $0) }
             .alert("Rename Playlist", isPresented: Binding(
                 get: { renaming != nil },
                 set: { if !$0 { renaming = nil } }
@@ -103,19 +105,31 @@ struct PlaylistsView: View {
                     }
                     .accessibilityLabel("\(playlist.name), \(subtitle(playlist))")
                     .listRowBackground(Theme.surface)
+                    // A playlist shared with this account is read-only for it:
+                    // no Delete or Rename to swipe to, because the server
+                    // would refuse both.
                     .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) {
-                            Task { await model.delete(playlist) }
-                        } label: {
-                            Label("Delete", systemImage: "trash")
+                        if !playlist.shared {
+                            Button(role: .destructive) {
+                                Task { await model.delete(playlist) }
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                            Button {
+                                renameText = playlist.name
+                                renaming = playlist
+                            } label: {
+                                Label("Rename", systemImage: "pencil")
+                            }
+                            .tint(Theme.accentSecondary)
                         }
-                        Button {
-                            renameText = playlist.name
-                            renaming = playlist
-                        } label: {
-                            Label("Rename", systemImage: "pencil")
+                    }
+                    .contextMenu {
+                        if app.familyAdmin != nil, !playlist.shared {
+                            Button("Share with…", systemImage: "person.2") {
+                                sharing = ShareTarget(kind: .playlist, id: playlist.id, title: playlist.name)
+                            }
                         }
-                        .tint(Theme.accentSecondary)
                     }
                 }
             }
@@ -127,6 +141,7 @@ struct PlaylistsView: View {
 
     private func subtitle(_ playlist: Playlist) -> String {
         var parts = ["\(playlist.trackCount) track\(playlist.trackCount == 1 ? "" : "s")"]
+        if playlist.shared { parts.insert("Shared with you", at: 0) }
         if playlist.durationS > 0 { parts.append(playlist.durationS.asApproximateDuration) }
         return parts.joined(separator: " · ")
     }
@@ -164,9 +179,13 @@ struct PlaylistDetailView: View {
         }
         .compactNavigationTitle()
         .toolbar {
-            ToolbarItem(placement: .barTrailing) {
-                Button(isEditing ? "Done" : "Edit") { isEditing.toggle() }
-                    .accessibilityLabel(isEditing ? "Finish editing" : "Edit playlist order")
+            // Reordering and removing are the owner's. A shared playlist is
+            // played here, not edited, so there is nothing to put in edit mode.
+            if !playlist.shared {
+                ToolbarItem(placement: .barTrailing) {
+                    Button(isEditing ? "Done" : "Edit") { isEditing.toggle() }
+                        .accessibilityLabel(isEditing ? "Finish editing" : "Edit playlist order")
+                }
             }
         }
         .task {
@@ -225,7 +244,7 @@ struct PlaylistDetailView: View {
                                 app.player.play(model.tracks, startingAt: index, source: playlist.name)
                             },
                             onToggleFavorite: { Task { await model.toggleFavorite(track) } },
-                            onDelete: { pendingDeletion = track }
+                            onDelete: app.canDelete ? { pendingDeletion = track } : nil
                         )
                         .listRowBackground(Theme.background)
                         .listRowSeparatorTint(Theme.hairline)
@@ -234,8 +253,12 @@ struct PlaylistDetailView: View {
                     .onMove { offsets, destination in
                         Task { await model.move(fromOffsets: offsets, toOffset: destination) }
                     }
+                    .deleteDisabled(playlist.shared)
+                    .moveDisabled(playlist.shared)
                 } header: {
-                    Text("\(model.tracks.count) track\(model.tracks.count == 1 ? "" : "s")")
+                    Text(playlist.shared
+                         ? "Shared with you · \(model.tracks.count) track\(model.tracks.count == 1 ? "" : "s")"
+                         : "\(model.tracks.count) track\(model.tracks.count == 1 ? "" : "s")")
                         .foregroundStyle(Theme.tertiaryText)
                 }
             }
