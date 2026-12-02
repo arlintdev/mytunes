@@ -152,10 +152,22 @@ struct TrackRow: View {
         // your thumb and may not be the row you meant. The title carries the
         // title and the artist; the message says what the consequence
         // actually is, which is that it goes for everyone and not just here.
-        .confirmationDialog(
+        //
+        // An alert, not a confirmationDialog, and that is the whole point.
+        // A confirmationDialog is anchored to the view that presents it, and
+        // this one is presented by a row inside a List. Tapping Delete in the
+        // swipe actions closes the swipe, the row is laid out again, and the
+        // anchor is pulled out from under a presentation that is still going
+        // up — which dismissed the dialog on the way in, and crashed.
+        //
+        // An alert is presented at the window and is centred, so it has no
+        // anchor to lose and nothing about the row moving can reach it. The
+        // two sibling confirmations in this app (cancel a request, sign out)
+        // are attached to their *screen* rather than to a row, which is why
+        // they were never affected.
+        .alert(
             "Delete “\(track.title)”?",
-            isPresented: $showingDeleteConfirmation,
-            titleVisibility: .visible
+            isPresented: $showingDeleteConfirmation
         ) {
             Button("Delete Song", role: .destructive) { onDelete?() }
             Button("Cancel", role: .cancel) {}
