@@ -2,11 +2,15 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite" // the same pure-Go driver the store uses
 
 	"github.com/austinarlint/mytunes/server/internal/model"
 	"github.com/austinarlint/mytunes/server/internal/store"
@@ -121,18 +125,229 @@ func TestRefreshTokenRotation(t *testing.T) {
 		t.Fatalf("StoreRefreshToken: %v", err)
 	}
 
-	// First use succeeds.
-	rt, err := st.ConsumeRefreshToken(ctx, "hash-one")
+	// First use succeeds and records the successor.
+	rot, err := rotate(t, st, "hash-one", "hash-two", 0)
 	if err != nil {
-		t.Fatalf("first ConsumeRefreshToken: %v", err)
+		t.Fatalf("first rotation: %v", err)
 	}
-	if rt.UserID != user.ID {
-		t.Errorf("token belongs to user %d, want %d", rt.UserID, user.ID)
+	if rot.UserID != user.ID {
+		t.Errorf("token belongs to user %d, want %d", rot.UserID, user.ID)
+	}
+	if rot.Replay {
+		t.Error("the first use of a token was reported as a replay")
+	}
+	if rot.SuccessorID == 0 {
+		t.Error("the rotation recorded no successor")
 	}
 
-	// Second use must fail: that is what rotation means.
-	if _, err := st.ConsumeRefreshToken(ctx, "hash-one"); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("reusing a rotated token = %v, want ErrNotFound", err)
+	// The successor is usable in its turn.
+	if _, err := rotate(t, st, "hash-two", "hash-three", 0); err != nil {
+		t.Fatalf("rotating the successor: %v", err)
+	}
+
+	// Second use of the original must fail: that is what rotation means.
+	if _, err := rotate(t, st, "hash-one", "nope", 0); !errors.Is(err, store.ErrTokenReuse) {
+		t.Errorf("reusing a rotated token = %v, want ErrTokenReuse", err)
+	}
+}
+
+// rotate exchanges presented for successor with the given grace window.
+func rotate(t *testing.T, st *store.Store, presented, successor string, grace time.Duration) (*store.RotateResult, error) {
+	t.Helper()
+	return st.RotateRefreshToken(context.Background(), store.Rotation{
+		PresentedHash: presented,
+		SuccessorHash: successor,
+		ExpiresAt:     time.Now().Add(30 * 24 * time.Hour),
+		Grace:         grace,
+	})
+}
+
+// The bug: the iOS app fires several requests at once on resume, they all see
+// an expired access token, and they all refresh with the same stored token. The
+// first rotates it; the rest look exactly like a replay and used to destroy the
+// session. Inside the grace window they must instead be told about the
+// successor that already exists.
+func TestImmediatePredecessorInsideTheGraceWindowIsNotReuse(t *testing.T) {
+	st := newStore(t)
+	user := mkUser(t, st, "austin", false)
+
+	if err := st.StoreRefreshToken(context.Background(), user.ID, "a",
+		time.Now().Add(time.Hour)); err != nil {
+		t.Fatalf("StoreRefreshToken: %v", err)
+	}
+
+	first, err := rotate(t, st, "a", "b", time.Minute)
+	if err != nil {
+		t.Fatalf("first rotation: %v", err)
+	}
+
+	second, err := rotate(t, st, "a", "c", time.Minute)
+	if err != nil {
+		t.Fatalf("replay inside the grace window = %v, want it answered", err)
+	}
+	if !second.Replay {
+		t.Error("a replay inside the window was not reported as one")
+	}
+	if second.SuccessorID != first.SuccessorID {
+		t.Errorf("the replay points at successor %d, want the live one %d",
+			second.SuccessorID, first.SuccessorID)
+	}
+
+	// Nothing was minted for the replay, and nothing was revoked: the live
+	// token still works.
+	if _, err := rotate(t, st, "c", "nope", time.Minute); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("the replay's own successor hash exists; want nothing minted (%v)", err)
+	}
+	if _, err := rotate(t, st, "b", "d", time.Minute); err != nil {
+		t.Errorf("the live token stopped working after a racing replay: %v", err)
+	}
+}
+
+// The other half of the same rule: the window must not weaken reuse detection.
+func TestGenuineReuseStillRevokesTheChain(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("outside the window", func(t *testing.T) {
+		st := newStore(t)
+		user := mkUser(t, st, "austin", false)
+		if err := st.StoreRefreshToken(ctx, user.ID, "a", time.Now().Add(time.Hour)); err != nil {
+			t.Fatalf("StoreRefreshToken: %v", err)
+		}
+		if _, err := rotate(t, st, "a", "b", 20*time.Millisecond); err != nil {
+			t.Fatalf("first rotation: %v", err)
+		}
+
+		time.Sleep(40 * time.Millisecond)
+
+		if _, err := rotate(t, st, "a", "c", 20*time.Millisecond); !errors.Is(err, store.ErrTokenReuse) {
+			t.Errorf("replay after the window = %v, want ErrTokenReuse", err)
+		}
+		if _, err := rotate(t, st, "b", "d", 20*time.Millisecond); !errors.Is(err, store.ErrTokenReuse) {
+			t.Errorf("the live token survived a replay outside the window (%v); the "+
+				"whole chain must be revoked", err)
+		}
+	})
+
+	t.Run("older than the immediate predecessor", func(t *testing.T) {
+		// a -> b -> c, then "a" turns up. No single client's concurrent burst
+		// can produce that: it is two steps behind the live token, so the
+		// window must not cover it however recent it is.
+		st := newStore(t)
+		user := mkUser(t, st, "austin", false)
+		if err := st.StoreRefreshToken(ctx, user.ID, "a", time.Now().Add(time.Hour)); err != nil {
+			t.Fatalf("StoreRefreshToken: %v", err)
+		}
+		if _, err := rotate(t, st, "a", "b", time.Hour); err != nil {
+			t.Fatalf("a -> b: %v", err)
+		}
+		if _, err := rotate(t, st, "b", "c", time.Hour); err != nil {
+			t.Fatalf("b -> c: %v", err)
+		}
+
+		if _, err := rotate(t, st, "a", "x", time.Hour); !errors.Is(err, store.ErrTokenReuse) {
+			t.Errorf("replay of a two-step-old token = %v, want ErrTokenReuse", err)
+		}
+		if _, err := rotate(t, st, "c", "y", time.Hour); !errors.Is(err, store.ErrTokenReuse) {
+			t.Errorf("the live token survived (%v); replaying anything older than "+
+				"the immediate predecessor must revoke the chain", err)
+		}
+	})
+
+	t.Run("a token revoked by logout", func(t *testing.T) {
+		// Revoked but never exchanged: it has no successor, so it cannot be a
+		// racing refresh.
+		st := newStore(t)
+		user := mkUser(t, st, "austin", false)
+		if err := st.StoreRefreshToken(ctx, user.ID, "a", time.Now().Add(time.Hour)); err != nil {
+			t.Fatalf("StoreRefreshToken: %v", err)
+		}
+		if err := st.RevokeRefreshToken(ctx, "a"); err != nil {
+			t.Fatalf("RevokeRefreshToken: %v", err)
+		}
+		if _, err := rotate(t, st, "a", "b", time.Hour); !errors.Is(err, store.ErrTokenReuse) {
+			t.Errorf("rotating a logged-out token = %v, want ErrTokenReuse", err)
+		}
+	})
+}
+
+// Concurrent refreshes with the same token must leave exactly one live chain:
+// one of them rotates, every other is told to use that same successor, and no
+// extra token is minted.
+func TestConcurrentRotationsYieldOneChain(t *testing.T) {
+	st := newStore(t)
+	ctx := context.Background()
+	user := mkUser(t, st, "austin", false)
+
+	if err := st.StoreRefreshToken(ctx, user.ID, "a", time.Now().Add(time.Hour)); err != nil {
+		t.Fatalf("StoreRefreshToken: %v", err)
+	}
+
+	const racers = 8
+	var (
+		wg      sync.WaitGroup
+		mu      sync.Mutex
+		results []*store.RotateResult
+		errs    []error
+	)
+	start := make(chan struct{})
+	for i := range racers {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			res, err := st.RotateRefreshToken(ctx, store.Rotation{
+				PresentedHash: "a",
+				SuccessorHash: fmt.Sprintf("successor-%d", i),
+				ExpiresAt:     time.Now().Add(time.Hour),
+				Grace:         time.Minute,
+			})
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				errs = append(errs, err)
+				return
+			}
+			results = append(results, res)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	if len(errs) > 0 {
+		t.Fatalf("%d of %d concurrent refreshes failed: %v", len(errs), racers, errs)
+	}
+	rotations, replays, successor := 0, 0, int64(0)
+	for _, res := range results {
+		if res.Replay {
+			replays++
+		} else {
+			rotations++
+			successor = res.SuccessorID
+		}
+	}
+	if rotations != 1 {
+		t.Errorf("%d of %d concurrent refreshes rotated the token, want exactly 1",
+			rotations, racers)
+	}
+	if replays != racers-1 {
+		t.Errorf("%d replays, want %d", replays, racers-1)
+	}
+	for _, res := range results {
+		if res.SuccessorID != successor {
+			t.Errorf("a racing refresh was pointed at successor %d, want the one "+
+				"live chain %d", res.SuccessorID, successor)
+		}
+	}
+
+	// Exactly one unrevoked token remains for the user.
+	var live int
+	if err := st.DB().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM refresh_tokens WHERE user_id = ? AND revoked_at IS NULL`,
+		user.ID).Scan(&live); err != nil {
+		t.Fatalf("counting live tokens: %v", err)
+	}
+	if live != 1 {
+		t.Errorf("%d live refresh tokens after a concurrent burst, want 1", live)
 	}
 }
 
@@ -141,6 +356,7 @@ func TestReusingARotatedTokenRevokesTheFamily(t *testing.T) {
 	ctx := context.Background()
 	user := mkUser(t, st, "austin", false)
 
+	// Three independent sessions — three logins, not a chain.
 	expires := time.Now().Add(time.Hour)
 	for _, h := range []string{"a", "b", "c"} {
 		if err := st.StoreRefreshToken(ctx, user.ID, h, expires); err != nil {
@@ -148,17 +364,17 @@ func TestReusingARotatedTokenRevokesTheFamily(t *testing.T) {
 		}
 	}
 
-	// Rotate "a", then replay it. Replay means either a bug or a stolen token,
-	// so every live token for that user is revoked.
-	if _, err := st.ConsumeRefreshToken(ctx, "a"); err != nil {
-		t.Fatalf("ConsumeRefreshToken(a): %v", err)
+	// Rotate "a", then replay it with the window off. Replay means either a bug
+	// or a stolen token, so every live token for that user is revoked.
+	if _, err := rotate(t, st, "a", "a2", 0); err != nil {
+		t.Fatalf("rotating a: %v", err)
 	}
-	if _, err := st.ConsumeRefreshToken(ctx, "a"); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("replay of a = %v, want ErrNotFound", err)
+	if _, err := rotate(t, st, "a", "a3", 0); !errors.Is(err, store.ErrTokenReuse) {
+		t.Fatalf("replay of a = %v, want ErrTokenReuse", err)
 	}
 
-	for _, h := range []string{"b", "c"} {
-		if _, err := st.ConsumeRefreshToken(ctx, h); !errors.Is(err, store.ErrNotFound) {
+	for _, h := range []string{"a2", "b", "c"} {
+		if _, err := rotate(t, st, h, h+"-next", 0); !errors.Is(err, store.ErrTokenReuse) {
 			t.Errorf("token %q still works after a replay was detected; want the "+
 				"whole family revoked", h)
 		}
@@ -173,7 +389,7 @@ func TestExpiredRefreshTokenIsRejected(t *testing.T) {
 	if err := st.StoreRefreshToken(ctx, user.ID, "old", time.Now().Add(-time.Minute)); err != nil {
 		t.Fatalf("StoreRefreshToken: %v", err)
 	}
-	if _, err := st.ConsumeRefreshToken(ctx, "old"); !errors.Is(err, store.ErrNotFound) {
+	if _, err := rotate(t, st, "old", "new", time.Hour); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("expired token = %v, want ErrNotFound", err)
 	}
 }
@@ -196,8 +412,8 @@ func TestRevokeRefreshTokenIsIdempotentAndSilent(t *testing.T) {
 	if err := st.RevokeRefreshToken(ctx, "never-existed"); err != nil {
 		t.Errorf("RevokeRefreshToken(unknown) = %v, want nil", err)
 	}
-	if _, err := st.ConsumeRefreshToken(ctx, "tok"); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("revoked token = %v, want ErrNotFound", err)
+	if _, err := rotate(t, st, "tok", "tok2", 0); !errors.Is(err, store.ErrTokenReuse) {
+		t.Errorf("revoked token = %v, want ErrTokenReuse", err)
 	}
 }
 
@@ -994,3 +1210,75 @@ func TestPruneEmptyRemovesOrphans(t *testing.T) {
 }
 
 func intp(n int) *int { return &n }
+
+// The production database was created before refresh_tokens had a chain
+// column, and every CREATE TABLE in the schema is IF NOT EXISTS — so opening
+// an existing database has to add the column, or rotation would fail on the
+// one deployment that matters.
+func TestOpenAddsTheRotationChainColumnToAnOlderDatabase(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "old.db")
+
+	// The refresh_tokens table exactly as an earlier version created it.
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	for _, stmt := range []string{
+		`CREATE TABLE users (
+		    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+		    username      TEXT    NOT NULL,
+		    password_hash TEXT    NOT NULL,
+		    display_name  TEXT    NOT NULL DEFAULT '',
+		    is_admin      INTEGER NOT NULL DEFAULT 0,
+		    created_at    TEXT    NOT NULL)`,
+		`CREATE TABLE refresh_tokens (
+		    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+		    user_id    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+		    token_hash TEXT    NOT NULL UNIQUE,
+		    expires_at TEXT    NOT NULL,
+		    created_at TEXT    NOT NULL,
+		    revoked_at TEXT)`,
+		`INSERT INTO users (username, password_hash, created_at)
+		 VALUES ('austin', '$2a$12$x', '2026-01-01T00:00:00Z')`,
+		`INSERT INTO refresh_tokens (user_id, token_hash, expires_at, created_at)
+		 VALUES (1, 'pre-existing', '2099-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+	} {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("seeding the old database: %v", err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("closing the seed handle: %v", err)
+	}
+
+	st, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatalf("Open on a pre-existing database: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	// A token that predates the column still rotates, and the grace window
+	// works from there on.
+	first, err := rotate(t, st, "pre-existing", "successor", time.Minute)
+	if err != nil {
+		t.Fatalf("rotating a token issued before the migration: %v", err)
+	}
+	replay, err := rotate(t, st, "pre-existing", "other", time.Minute)
+	if err != nil {
+		t.Fatalf("racing replay after the migration: %v", err)
+	}
+	if !replay.Replay || replay.SuccessorID != first.SuccessorID {
+		t.Errorf("replay = %+v, want the live successor %d", replay, first.SuccessorID)
+	}
+
+	// Opening again must be a no-op rather than a failed ALTER.
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	st2, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatalf("Open on an already-migrated database: %v", err)
+	}
+	_ = st2.Close()
+}

@@ -75,6 +75,53 @@ func (s *Store) migrate(ctx context.Context) error {
 			return fmt.Errorf("applying schema (%.60s): %w", strings.ReplaceAll(stmt, "\n", " "), err)
 		}
 	}
+	// Columns added to a table that already exists. Every CREATE TABLE above
+	// is IF NOT EXISTS, so a database created by an earlier version keeps its
+	// original column set and has to be altered explicitly.
+	for _, c := range addedColumns {
+		if err := s.ensureColumn(ctx, c.table, c.column, c.decl); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// addedColumns are columns introduced after the table they belong to shipped.
+// Adding one here is the whole migration: ensureColumn is a no-op on a database
+// that already has it, including a freshly created one.
+var addedColumns = []struct{ table, column, decl string }{
+	{"refresh_tokens", "replaced_by", "INTEGER REFERENCES refresh_tokens (id) ON DELETE SET NULL"},
+}
+
+// ensureColumn adds a column unless the table already has it. SQLite has no
+// ADD COLUMN IF NOT EXISTS, so the existing columns are read first rather than
+// adding blindly and pattern-matching the error text.
+func (s *Store) ensureColumn(ctx context.Context, table, column, decl string) error {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT name FROM pragma_table_info(?)`, table)
+	if err != nil {
+		return fmt.Errorf("reading the columns of %s: %w", table, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return fmt.Errorf("reading the columns of %s: %w", table, err)
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("reading the columns of %s: %w", table, err)
+	}
+
+	// Identifiers are compile-time constants from addedColumns, never input.
+	if _, err := s.db.ExecContext(ctx,
+		"ALTER TABLE "+table+" ADD COLUMN "+column+" "+decl); err != nil {
+		return fmt.Errorf("adding %s.%s: %w", table, column, err)
+	}
 	return nil
 }
 

@@ -178,6 +178,8 @@ falls back to the default instead of binding port 80.
 | `MYTUNES_LIDARR_METADATA_PROFILE_ID` | `1` | Likewise. |
 | `MYTUNES_YTDL_URL` | — | Required when `youtube` is in the list: the `mytunes-ytdl` sidecar, e.g. `http://mytunes-ytdl:8098`. |
 | `MYTUNES_YTDL_TOKEN` | — | Bearer token for the sidecar. Must match the sidecar's own `YTDL_TOKEN`. Optional, but the sidecar can write to the music library, so set it. |
+| `MYTUNES_ACCESS_TOKEN_TTL` | `1h` | Access token lifetime, reported as `expires_in`. Shorter means more refreshes; see docs/API.md 10.11. |
+| `MYTUNES_REFRESH_GRACE` | `10s` | How long after rotation a refresh token's immediate predecessor may still be presented without being treated as a replay. `0` disables it. Protects a client whose concurrent refreshes race; genuine reuse still revokes every session. |
 | `MYTUNES_SCAN_INTERVAL` | `1h` | Go duration. Must be positive. |
 | `MYTUNES_SCAN_ON_START` | `true` | Scan once at startup. |
 | `MYTUNES_POLL_INTERVAL` | `30s` | How often open requests are reconciled. |

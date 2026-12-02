@@ -166,7 +166,9 @@ func run() error {
 		"active_provider", cfg.ProviderName,
 		"providers", strings.Join(registry.Names(), ","),
 		"scan_interval", cfg.ScanInterval.String(),
-		"poll_interval", cfg.PollInterval.String())
+		"poll_interval", cfg.PollInterval.String(),
+		"access_token_ttl", cfg.AccessTokenTTL.String(),
+		"refresh_grace", cfg.RefreshGrace.String())
 
 	serveErr := make(chan error, 1)
 	go func() {

@@ -44,9 +44,12 @@ token, which is a convenience for clients that *can* set headers (curl, a web
 client) and grants nothing extra, since an access token is strictly more
 privileged than a stream token.
 
-- **Access token**: 15 minutes, HS256.
+- **Access token**: 1 hour, HS256 (`MYTUNES_ACCESS_TOKEN_TTL`; the contract
+  originally said 15 minutes — see §10.11).
 - **Refresh token**: 30 days, opaque random 32 bytes, stored hashed server-side,
-  rotated on every use.
+  rotated on every use. Reuse of a rotated token revokes every session for the
+  account, with one narrow exception for a client whose concurrent refreshes
+  raced each other — §10.11.
 
 Passwords: bcrypt, cost 12. Never returned by any endpoint.
 
@@ -59,7 +62,7 @@ Passwords: bcrypt, cost 12. Never returned by any endpoint.
 {
   "access_token": "eyJ...",
   "refresh_token": "a1b2...",
-  "expires_in": 900,
+  "expires_in": 3600,
   "user": { "id": 1, "username": "austin", "display_name": "Austin", "is_admin": true }
 }
 ```
@@ -70,7 +73,10 @@ Passwords: bcrypt, cost 12. Never returned by any endpoint.
 ```json
 { "refresh_token": "a1b2..." }
 ```
-→ same shape as login. The presented refresh token is invalidated.
+→ same shape as login. The presented refresh token is invalidated. Presenting
+it again returns `401` and revokes every session for the account, except inside
+the grace window described in §10.11, where the server answers with the session
+the first call produced.
 
 ### `POST /auth/logout`
 Revokes the supplied refresh token. → `204`.
@@ -476,3 +482,56 @@ bucket called "YouTube": the library is keyed on *(artist, album)* and an open
 request records *(artist, title)*, which is what lets the scanner complete a
 request without the provider's help (§9). A shared bucket album would never
 match, and the request could never reconcile.
+
+---
+
+### 10.11 Access token lifetime, and the refresh reuse grace window
+
+§2 specified a 15-minute access token and said a reused refresh token revokes
+the family. Both are amended, because together they logged the user out every
+15 minutes.
+
+The iOS app fires several requests at once when it resumes. They all see the
+same expired access token, and they all refresh with the same stored refresh
+token. One of them rotates it; the rest arrive moments later holding a token
+that was live when they started and is now spent. That is indistinguishable
+from a replay by the old rule, so the family was revoked and the session was
+destroyed — on every expiry, four times an hour.
+
+Two changes:
+
+- **The access token lives an hour** (`MYTUNES_ACCESS_TOKEN_TTL`, default
+  `1h`). `expires_in` is `3600`. Four times fewer refreshes is four times fewer
+  chances to race, and the cost is that a leaked access token is useful for an
+  hour rather than 15 minutes — bearer access that cannot change a password or
+  mint a refresh token.
+- **A refresh token has a grace window** (`MYTUNES_REFRESH_GRACE`, default
+  `10s`, `0` disables it). If the *immediate predecessor of the live token* is
+  presented inside the window, the server returns **the same tokens the first
+  call produced** — the same `access_token` and the same `refresh_token`, not a
+  new pair. Nothing is minted and nothing is revoked, so concurrent refreshes
+  converge on one chain.
+
+Reuse detection is not weakened. The window applies only to the one token the
+live one directly replaced, and only for those seconds:
+
+| presented | within window | outcome |
+|---|---|---|
+| the live token | — | rotated normally |
+| its immediate predecessor | yes | `200`, the successor's existing tokens |
+| its immediate predecessor | no | `401`, every session revoked |
+| anything further back in the chain | either | `401`, every session revoked |
+| a token revoked by logout or a password change | either | `401`, every session revoked |
+
+A token two or more rotations behind cannot be produced by one client's
+concurrent burst, which is why the chain depth and not just the clock decides.
+
+The window is in-memory, because a refresh token is persisted only as a
+SHA-256 and writing plaintext successors to the database for ten seconds would
+undo that. A server restart inside the window therefore answers a racing
+refresh with `401` — but it does **not** revoke anything, so the client's
+newest token still works and the session survives the retry.
+
+Clients should still refresh single-flight: one refresh in flight at a time,
+with the others waiting for its result. The window exists so that a client
+which does not is merely inefficient rather than logged out.

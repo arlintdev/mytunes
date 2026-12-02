@@ -1,9 +1,12 @@
 package httpapi_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/austinarlint/mytunes/server/internal/auth"
 )
@@ -18,9 +21,9 @@ func TestLoginSuccess(t *testing.T) {
 	var s session
 	resp.JSON(&s)
 
-	// §2: 15-minute access token.
-	if s.ExpiresIn != 900 {
-		t.Errorf("expires_in = %d, want 900", s.ExpiresIn)
+	// §2 as amended by §10.11: a one-hour access token.
+	if s.ExpiresIn != 3600 {
+		t.Errorf("expires_in = %d, want 3600", s.ExpiresIn)
 	}
 	// §2: refresh tokens are opaque random 32 bytes.
 	if len(s.RefreshToken) != auth.RefreshTokenBytes*2 {
@@ -288,24 +291,153 @@ func TestRefreshRotation(t *testing.T) {
 	if second.User.ID != first.User.ID {
 		t.Errorf("refresh returned user %d, want %d", second.User.ID, first.User.ID)
 	}
-	if second.ExpiresIn != 900 {
-		t.Errorf("expires_in = %d, want 900", second.ExpiresIn)
+	if second.ExpiresIn != 3600 {
+		t.Errorf("expires_in = %d, want 3600", second.ExpiresIn)
 	}
 
 	// The new access token works.
 	e.do("GET", "/api/v1/me", second.AccessToken, nil).expect(http.StatusOK)
 
-	// §2: "The presented refresh token is invalidated." Replay must fail.
+	// §2: "The presented refresh token is invalidated." It does not mint a
+	// second session — but inside the grace window it is answered with the
+	// session the first call produced, because that is what a client whose
+	// concurrent refreshes raced is actually asking for (§10.11).
+	resp = e.do("POST", "/api/v1/auth/refresh", "", map[string]string{
+		"refresh_token": first.RefreshToken,
+	}).expect(http.StatusOK)
+
+	var again session
+	resp.JSON(&again)
+	if again.RefreshToken != second.RefreshToken {
+		t.Errorf("a replay inside the window returned a different refresh token;\n"+
+			" got %q\nwant %q", again.RefreshToken, second.RefreshToken)
+	}
+	if again.AccessToken != second.AccessToken {
+		t.Error("a replay inside the window minted a second access token")
+	}
+
+	// Crucially, the session is intact: the live token still rotates.
+	e.do("GET", "/api/v1/me", second.AccessToken, nil).expect(http.StatusOK)
+	e.do("POST", "/api/v1/auth/refresh", "", map[string]string{
+		"refresh_token": second.RefreshToken,
+	}).expect(http.StatusOK)
+}
+
+// Outside the grace window a replayed token is treated as theft again: the
+// whole chain goes, and the client logs in afresh. This is the half of the
+// behaviour the grace window must not weaken.
+func TestRefreshReplayOutsideTheGraceWindowRevokesTheSession(t *testing.T) {
+	e := newEnv(t)
+	// A window short enough to leave behind. The handler reads this per
+	// request, so narrowing it here needs no second server.
+	e.cfg.RefreshGrace = 20 * time.Millisecond
+
+	first := e.admin()
+	resp := e.do("POST", "/api/v1/auth/refresh", "", map[string]string{
+		"refresh_token": first.RefreshToken,
+	}).expect(http.StatusOK)
+	var second session
+	resp.JSON(&second)
+
+	time.Sleep(40 * time.Millisecond)
+
 	e.do("POST", "/api/v1/auth/refresh", "", map[string]string{
 		"refresh_token": first.RefreshToken,
 	}).expectError(http.StatusUnauthorized, "unauthorized")
 
-	// And replaying the old one has revoked the family, so even the newly
-	// issued token is now dead. The client logs in again, which is the
-	// correct response to a suspected token theft.
+	// The family is revoked, so even the token that was live is dead.
 	e.do("POST", "/api/v1/auth/refresh", "", map[string]string{
 		"refresh_token": second.RefreshToken,
 	}).expectError(http.StatusUnauthorized, "unauthorized")
+}
+
+// A token further back than the immediate predecessor is reuse however recently
+// it was rotated: no client's concurrent burst can be two steps behind.
+func TestRefreshReplayOfAnOlderTokenRevokesTheSession(t *testing.T) {
+	e := newEnv(t)
+	first := e.admin()
+
+	refresh := func(token string) session {
+		t.Helper()
+		resp := e.do("POST", "/api/v1/auth/refresh", "", map[string]string{
+			"refresh_token": token,
+		}).expect(http.StatusOK)
+		var s session
+		resp.JSON(&s)
+		return s
+	}
+
+	second := refresh(first.RefreshToken)
+	third := refresh(second.RefreshToken)
+
+	// first is now two rotations behind, well inside the window.
+	e.do("POST", "/api/v1/auth/refresh", "", map[string]string{
+		"refresh_token": first.RefreshToken,
+	}).expectError(http.StatusUnauthorized, "unauthorized")
+
+	e.do("POST", "/api/v1/auth/refresh", "", map[string]string{
+		"refresh_token": third.RefreshToken,
+	}).expectError(http.StatusUnauthorized, "unauthorized")
+}
+
+// The bug, end to end: the iOS app resumes, fires several requests at once,
+// they all see an expired access token and they all refresh with the same
+// stored token. Every one of them must get a usable session, and the account
+// must come out of it with one live chain rather than none.
+func TestConcurrentRefreshesWithTheSameTokenAllSucceed(t *testing.T) {
+	e := newEnv(t)
+	s := e.admin()
+
+	const racers = 6
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		sessions []session
+		failures []string
+	)
+	start := make(chan struct{})
+	for range racers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			resp := e.do("POST", "/api/v1/auth/refresh", "", map[string]string{
+				"refresh_token": s.RefreshToken,
+			})
+			mu.Lock()
+			defer mu.Unlock()
+			if resp.Status != http.StatusOK {
+				failures = append(failures, truncate(resp.Body))
+				return
+			}
+			var got session
+			if err := json.Unmarshal(resp.Body, &got); err != nil {
+				failures = append(failures, err.Error())
+				return
+			}
+			sessions = append(sessions, got)
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	if len(failures) > 0 {
+		t.Fatalf("%d of %d concurrent refreshes failed: %v", len(failures), racers, failures)
+	}
+
+	// All of them hold the same session: one chain, not six.
+	for i, got := range sessions {
+		if got.RefreshToken != sessions[0].RefreshToken {
+			t.Errorf("refresh %d returned a different refresh token; the racing "+
+				"requests must share one chain", i)
+		}
+	}
+
+	// And that session works, both for the API and for the next rotation.
+	e.do("GET", "/api/v1/me", sessions[0].AccessToken, nil).expect(http.StatusOK)
+	e.do("POST", "/api/v1/auth/refresh", "", map[string]string{
+		"refresh_token": sessions[0].RefreshToken,
+	}).expect(http.StatusOK)
 }
 
 func TestRefreshChainsRepeatedly(t *testing.T) {
@@ -389,7 +521,8 @@ func TestLogout(t *testing.T) {
 	}).expect(http.StatusNoContent)
 
 	// The access token keeps working until it expires: that is the documented
-	// trade-off of stateless JWTs, and 15 minutes is the blast radius.
+	// trade-off of stateless JWTs, and the access token lifetime is the blast
+	// radius.
 	e.do("GET", "/api/v1/me", s.AccessToken, nil).expect(http.StatusOK)
 }
 
@@ -521,4 +654,60 @@ func TestHealthz(t *testing.T) {
 			t.Errorf("provider %q reported unhealthy", p.Name)
 		}
 	}
+}
+
+// If the server forgets an in-flight refresh — it restarted inside the window,
+// and the successor's plaintext only ever existed in that response — the racing
+// request gets a 401. What it must *not* do is revoke anything: the client's
+// newest token has to keep working, or the fallback would be the very bug this
+// is fixing.
+//
+// Widening the window after the rotation, so the store still considers it
+// recent while the in-memory answer has aged out, reproduces that state without
+// restarting anything.
+func TestRefreshAfterTheServerForgetsTheAnswerKeepsTheSession(t *testing.T) {
+	e := newEnv(t)
+	e.cfg.RefreshGrace = 20 * time.Millisecond
+
+	first := e.admin()
+	resp := e.do("POST", "/api/v1/auth/refresh", "", map[string]string{
+		"refresh_token": first.RefreshToken,
+	}).expect(http.StatusOK)
+	var second session
+	resp.JSON(&second)
+
+	// The remembered answer expires; the store's view of "recent" does not.
+	time.Sleep(40 * time.Millisecond)
+	e.cfg.RefreshGrace = time.Minute
+
+	e.do("POST", "/api/v1/auth/refresh", "", map[string]string{
+		"refresh_token": first.RefreshToken,
+	}).expectError(http.StatusUnauthorized, "unauthorized")
+
+	// The session survived: the live token still works and still rotates.
+	e.do("GET", "/api/v1/me", second.AccessToken, nil).expect(http.StatusOK)
+	e.do("POST", "/api/v1/auth/refresh", "", map[string]string{
+		"refresh_token": second.RefreshToken,
+	}).expect(http.StatusOK)
+}
+
+// With the window off, the server is strict again: the first replay revokes
+// everything. An operator who wants that must get it.
+func TestRefreshGraceWindowCanBeDisabled(t *testing.T) {
+	e := newEnv(t)
+	e.cfg.RefreshGrace = 0
+
+	first := e.admin()
+	resp := e.do("POST", "/api/v1/auth/refresh", "", map[string]string{
+		"refresh_token": first.RefreshToken,
+	}).expect(http.StatusOK)
+	var second session
+	resp.JSON(&second)
+
+	e.do("POST", "/api/v1/auth/refresh", "", map[string]string{
+		"refresh_token": first.RefreshToken,
+	}).expectError(http.StatusUnauthorized, "unauthorized")
+	e.do("POST", "/api/v1/auth/refresh", "", map[string]string{
+		"refresh_token": second.RefreshToken,
+	}).expectError(http.StatusUnauthorized, "unauthorized")
 }

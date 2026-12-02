@@ -44,6 +44,10 @@ type Deps struct {
 type Server struct {
 	Deps
 	log *slog.Logger
+
+	// refreshReplay answers a client whose concurrent refreshes raced with the
+	// session the first of them produced. See refreshreplay.go.
+	refreshReplay *refreshReplay
 }
 
 // New validates the dependencies and returns a Server.
@@ -68,7 +72,7 @@ func New(d Deps) (*Server, error) {
 	if d.Logger == nil {
 		d.Logger = slog.Default()
 	}
-	return &Server{Deps: d, log: d.Logger}, nil
+	return &Server{Deps: d, log: d.Logger, refreshReplay: newRefreshReplay()}, nil
 }
 
 // handler is a handler that may fail; failures become contract error envelopes.

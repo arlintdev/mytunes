@@ -32,8 +32,8 @@ type Signer struct {
 	now func() time.Time
 }
 
-// NewSigner builds a Signer. ttl is the access token lifetime (15 minutes per
-// the contract).
+// NewSigner builds a Signer. ttl is the access token lifetime (an hour by
+// default; see MYTUNES_ACCESS_TOKEN_TTL and docs/API.md 10.11).
 func NewSigner(secret []byte, ttl time.Duration) (*Signer, error) {
 	if len(secret) == 0 {
 		return nil, errors.New("auth: JWT secret is empty")

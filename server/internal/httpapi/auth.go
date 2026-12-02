@@ -62,13 +62,29 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) error {
 
 	s.Limiter.Reset(req.Username)
 	s.log.InfoContext(r.Context(), "login", "user_id", rec.ID, "username", rec.Username)
-	return s.issueSession(w, r, rec.User, http.StatusOK)
+
+	sess, hash, err := s.mintSession(rec.User)
+	if err != nil {
+		return err
+	}
+	if err := s.Store.StoreRefreshToken(r.Context(), rec.ID, hash,
+		time.Now().Add(s.Config.RefreshTokenTTL)); err != nil {
+		return apierr.Internal(err, "storing the refresh token failed")
+	}
+	return writeJSON(w, http.StatusOK, sess)
 }
 
 type refreshRequest struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
+// handleRefresh exchanges a refresh token for a new session.
+//
+// The interesting case is a refresh token presented twice. The store decides
+// which of the two it is — a rotation, a sibling of a refresh that has already
+// been answered (see store.Rotation on why that is not an attack), or genuine
+// reuse — and this handler's job is to answer a sibling with the *same* tokens
+// the first call produced rather than a second session.
 func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) error {
 	var req refreshRequest
 	if err := decodeJSON(r, &req); err != nil {
@@ -77,24 +93,80 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) error {
 	if req.RefreshToken == "" {
 		return apierr.BadRequest("refresh_token is required")
 	}
+	presented := auth.HashRefreshToken(req.RefreshToken)
 
-	// ConsumeRefreshToken validates and revokes in one transaction: a token
-	// presented twice fails the second time, which is what makes rotation
-	// meaningful rather than decorative.
-	rt, err := s.Store.ConsumeRefreshToken(r.Context(), auth.HashRefreshToken(req.RefreshToken))
-	if errors.Is(err, store.ErrNotFound) {
-		return apierr.Unauthorized("invalid or expired refresh token")
-	}
+	// The successor is generated before the store call so that revoking the
+	// old token and recording the new one are one atomic step; a gap there is
+	// exactly the window in which a concurrent refresh looks like a replay.
+	refresh, successor, err := auth.NewRefreshToken()
 	if err != nil {
+		return apierr.Internal(err, "issuing the refresh token failed")
+	}
+
+	// Claimed before the rotation, not after: the database may hand the
+	// rotation to a sibling request that arrived microseconds later, and that
+	// sibling has to find a slot to wait on. Whichever of them the database
+	// picks is the one that settles it.
+	entry, created := s.refreshReplay.claim(presented, s.Config.RefreshGrace)
+	if created {
+		defer s.refreshReplay.settle(presented, entry, sessionResponse{}, false)
+	}
+
+	rot, err := s.Store.RotateRefreshToken(r.Context(), store.Rotation{
+		PresentedHash: presented,
+		SuccessorHash: successor,
+		ExpiresAt:     time.Now().Add(s.Config.RefreshTokenTTL),
+		Grace:         s.Config.RefreshGrace,
+	})
+	switch {
+	case errors.Is(err, store.ErrTokenReuse):
+		// Every session for this user has just been revoked. Loud, because it
+		// is either a stolen token or a client that is still racing outside
+		// the grace window, and both are worth knowing about.
+		s.log.WarnContext(r.Context(), "refresh token reuse detected; revoked every "+
+			"session for the account", "grace", s.Config.RefreshGrace.String())
+		return apierr.Unauthorized("invalid or expired refresh token")
+	case errors.Is(err, store.ErrNotFound):
+		return apierr.Unauthorized("invalid or expired refresh token")
+	case err != nil:
 		return apierr.Internal(err, "validating the refresh token failed")
 	}
 
-	rec, err := s.Store.UserByID(r.Context(), rt.UserID)
+	if rot.Replay {
+		// Only wait when a sibling request in this process is the one holding
+		// the answer. If this request created the slot itself there is nobody
+		// to settle it — the rotation happened before a restart — and waiting
+		// would hang until the client gave up.
+		if !created {
+			if sess, ok := s.refreshReplay.await(r.Context(), entry); ok {
+				s.log.InfoContext(r.Context(), "concurrent refresh with the same token; "+
+					"answered with the session the first one produced",
+					"user_id", rot.UserID)
+				return writeJSON(w, http.StatusOK, sess)
+			}
+		}
+		// The chain is intact but this process no longer holds the plaintext
+		// of the successor — it restarted inside the window. Nothing is
+		// revoked: the client's newest token still works, so the session
+		// survives a retry, which is the whole point of not revoking here.
+		s.log.InfoContext(r.Context(), "a refresh token was rotated by a request this "+
+			"process no longer remembers; the session was left intact",
+			"user_id", rot.UserID)
+		return apierr.Unauthorized("this refresh token has just been rotated; retry with the newest one")
+	}
+
+	rec, err := s.Store.UserByID(r.Context(), rot.UserID)
 	if err != nil {
 		return apierr.Unauthorized("invalid or expired refresh token")
 	}
 
-	return s.issueSession(w, r, rec.User, http.StatusOK)
+	sess, err := s.session(rec.User, refresh)
+	if err != nil {
+		return err
+	}
+	s.refreshReplay.settle(presented, entry, sess, true)
+
+	return writeJSON(w, http.StatusOK, sess)
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) error {
@@ -114,28 +186,34 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// issueSession mints a fresh access token and a fresh refresh token.
-func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, user model.User, status int) error {
-	access, _, err := s.Signer.Issue(user)
-	if err != nil {
-		return apierr.Internal(err, "issuing the access token failed")
-	}
-
+// mintSession generates a session along with the hash of the refresh token in
+// it, which the caller must persist. It is the login path's half of what
+// handleRefresh does by hand, because a rotation has to generate the refresh
+// token before it touches the database.
+func (s *Server) mintSession(user model.User) (sessionResponse, string, error) {
 	refresh, hash, err := auth.NewRefreshToken()
 	if err != nil {
-		return apierr.Internal(err, "issuing the refresh token failed")
+		return sessionResponse{}, "", apierr.Internal(err, "issuing the refresh token failed")
 	}
-	expires := time.Now().Add(s.Config.RefreshTokenTTL)
-	if err := s.Store.StoreRefreshToken(r.Context(), user.ID, hash, expires); err != nil {
-		return apierr.Internal(err, "storing the refresh token failed")
+	sess, err := s.session(user, refresh)
+	if err != nil {
+		return sessionResponse{}, "", err
 	}
+	return sess, hash, nil
+}
 
-	return writeJSON(w, status, sessionResponse{
+// session wraps an already-generated refresh token in a fresh access token.
+func (s *Server) session(user model.User, refreshToken string) (sessionResponse, error) {
+	access, _, err := s.Signer.Issue(user)
+	if err != nil {
+		return sessionResponse{}, apierr.Internal(err, "issuing the access token failed")
+	}
+	return sessionResponse{
 		AccessToken:  access,
-		RefreshToken: refresh,
+		RefreshToken: refreshToken,
 		ExpiresIn:    int(s.Signer.TTL().Seconds()),
 		User:         user,
-	})
+	}, nil
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) error {

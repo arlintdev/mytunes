@@ -81,9 +81,10 @@ func newEnv(t *testing.T) *env {
 		MusicRoot:       musicDir,
 		DataDir:         dataDir,
 		ArtworkCache:    filepath.Join(dataDir, "artwork"),
-		AccessTokenTTL:  15 * time.Minute,
+		AccessTokenTTL:  time.Hour,
 		RefreshTokenTTL: 30 * 24 * time.Hour,
 		StreamTokenTTL:  time.Hour,
+		RefreshGrace:    10 * time.Second,
 		ProviderName:    fake.Name,
 	}
 

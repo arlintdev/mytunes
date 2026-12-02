@@ -19,13 +19,18 @@ CREATE TABLE IF NOT EXISTS users (
 -- Usernames are case-insensitively unique: "Austin" and "austin" are one account.
 CREATE UNIQUE INDEX IF NOT EXISTS users_username_unique ON users (username COLLATE NOCASE);
 
+-- replaced_by is the rotation chain: the token this one was exchanged for. It
+-- is what distinguishes a client whose concurrent refreshes raced each other
+-- (the immediate predecessor of the live token, presented seconds ago) from a
+-- genuine replay (anything older), which must still revoke every session.
 CREATE TABLE IF NOT EXISTS refresh_tokens (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    token_hash TEXT    NOT NULL UNIQUE,
-    expires_at TEXT    NOT NULL,
-    created_at TEXT    NOT NULL,
-    revoked_at TEXT
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    token_hash  TEXT    NOT NULL UNIQUE,
+    expires_at  TEXT    NOT NULL,
+    created_at  TEXT    NOT NULL,
+    revoked_at  TEXT,
+    replaced_by INTEGER REFERENCES refresh_tokens (id) ON DELETE SET NULL
 );
 CREATE INDEX IF NOT EXISTS refresh_tokens_user ON refresh_tokens (user_id);
 

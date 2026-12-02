@@ -141,7 +141,7 @@ func TestBootstrapAdminRevokesSessionsOnPasswordChange(t *testing.T) {
 	if err := st.StoreRefreshToken(ctx, rec.ID, tokenHash, timeFarFuture()); err != nil {
 		t.Fatalf("StoreRefreshToken: %v", err)
 	}
-	if _, err := st.ConsumeRefreshToken(ctx, tokenHash); err != nil {
+	if _, err := rotate(ctx, st, tokenHash, "its-successor"); err != nil {
 		t.Fatalf("sanity: the token should be usable before the reset: %v", err)
 	}
 
@@ -152,9 +152,19 @@ func TestBootstrapAdminRevokesSessionsOnPasswordChange(t *testing.T) {
 	if err := bootstrapAdmin(ctx, st, adminCfg("austin", "second-password-24"), quietLogger()); err != nil {
 		t.Fatalf("bootstrapAdmin with a new password: %v", err)
 	}
-	if _, err := st.ConsumeRefreshToken(ctx, tokenHash2); err == nil {
+	if _, err := rotate(ctx, st, tokenHash2, "its-successor-too"); err == nil {
 		t.Error("a refresh token issued before the password change is still usable")
 	}
+}
+
+// rotate exchanges a refresh token with no grace window, which is the plain
+// "is this token still usable?" question these tests are asking.
+func rotate(ctx context.Context, st *store.Store, presented, successor string) (*store.RotateResult, error) {
+	return st.RotateRefreshToken(ctx, store.Rotation{
+		PresentedHash: presented,
+		SuccessorHash: successor,
+		ExpiresAt:     timeFarFuture(),
+	})
 }
 
 // With the variables unset, an existing account is left completely alone.

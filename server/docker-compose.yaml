@@ -51,6 +51,12 @@ services:
 
       MYTUNES_SCAN_INTERVAL: "${MYTUNES_SCAN_INTERVAL:-1h}"
       MYTUNES_POLL_INTERVAL: "${MYTUNES_POLL_INTERVAL:-30s}"
+
+      # Session lifetimes. See docs/API.md 10.11: an hour of access token, and
+      # a few seconds in which a client's concurrent refreshes may present the
+      # same token without it looking like a stolen one.
+      MYTUNES_ACCESS_TOKEN_TTL: "${MYTUNES_ACCESS_TOKEN_TTL:-1h}"
+      MYTUNES_REFRESH_GRACE: "${MYTUNES_REFRESH_GRACE:-10s}"
       MYTUNES_LOG_LEVEL: "${MYTUNES_LOG_LEVEL:-info}"
 
       # Only used when the users table is empty. Remove both once you have

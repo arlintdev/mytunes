@@ -40,6 +40,8 @@ func minimalEnv(t *testing.T) map[string]string {
 		"MYTUNES_LIDARR_ROOT_FOLDER": "",
 		"MYTUNES_LOG_LEVEL":          "",
 		"MYTUNES_SCAN_ON_START":      "",
+		"MYTUNES_ACCESS_TOKEN_TTL":   "",
+		"MYTUNES_REFRESH_GRACE":      "",
 	}
 }
 
@@ -56,8 +58,11 @@ func TestLoadMinimal(t *testing.T) {
 		t.Errorf("ListenAddr = %q, want :8080", cfg.ListenAddr)
 	}
 	// Contract lifetimes (§2, §3).
-	if cfg.AccessTokenTTL != 15*time.Minute {
-		t.Errorf("AccessTokenTTL = %v, want 15m", cfg.AccessTokenTTL)
+	if cfg.AccessTokenTTL != time.Hour {
+		t.Errorf("AccessTokenTTL = %v, want 1h", cfg.AccessTokenTTL)
+	}
+	if cfg.RefreshGrace != 10*time.Second {
+		t.Errorf("RefreshGrace = %v, want 10s", cfg.RefreshGrace)
 	}
 	if cfg.RefreshTokenTTL != 30*24*time.Hour {
 		t.Errorf("RefreshTokenTTL = %v, want 720h", cfg.RefreshTokenTTL)
@@ -384,4 +389,63 @@ func TestYTDLSettings(t *testing.T) {
 	if cfg.YTDLToken != "a-shared-secret" {
 		t.Errorf("YTDLToken = %q", cfg.YTDLToken)
 	}
+}
+
+// The token lifetime and the reuse grace window are both operator settings:
+// the access token lifetime trades blast radius against how often the client
+// has to refresh, and the window trades strictness against logging a racing
+// client out. Zero turns the window off, which a duration setting would
+// normally reject.
+func TestTokenTimingSettings(t *testing.T) {
+	t.Run("overrides", func(t *testing.T) {
+		env := minimalEnv(t)
+		env["MYTUNES_ACCESS_TOKEN_TTL"] = "30m"
+		env["MYTUNES_REFRESH_GRACE"] = "3s"
+		setEnv(t, env)
+
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if cfg.AccessTokenTTL != 30*time.Minute {
+			t.Errorf("AccessTokenTTL = %v, want 30m", cfg.AccessTokenTTL)
+		}
+		if cfg.RefreshGrace != 3*time.Second {
+			t.Errorf("RefreshGrace = %v, want 3s", cfg.RefreshGrace)
+		}
+	})
+
+	t.Run("a zero grace window disables it", func(t *testing.T) {
+		env := minimalEnv(t)
+		env["MYTUNES_REFRESH_GRACE"] = "0s"
+		setEnv(t, env)
+
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatalf("Load with a zero grace window: %v", err)
+		}
+		if cfg.RefreshGrace != 0 {
+			t.Errorf("RefreshGrace = %v, want 0", cfg.RefreshGrace)
+		}
+	})
+
+	t.Run("a negative grace window is rejected", func(t *testing.T) {
+		env := minimalEnv(t)
+		env["MYTUNES_REFRESH_GRACE"] = "-1s"
+		setEnv(t, env)
+
+		if _, err := config.Load(); err == nil {
+			t.Error("Load accepted a negative MYTUNES_REFRESH_GRACE")
+		}
+	})
+
+	t.Run("a zero access token lifetime is still rejected", func(t *testing.T) {
+		env := minimalEnv(t)
+		env["MYTUNES_ACCESS_TOKEN_TTL"] = "0s"
+		setEnv(t, env)
+
+		if _, err := config.Load(); err == nil {
+			t.Error("Load accepted MYTUNES_ACCESS_TOKEN_TTL=0s")
+		}
+	})
 }

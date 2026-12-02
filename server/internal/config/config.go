@@ -37,6 +37,11 @@ type Config struct {
 	RefreshTokenTTL time.Duration
 	StreamTokenTTL  time.Duration
 
+	// RefreshGrace is how long after a refresh token has been rotated its
+	// immediate predecessor may still be presented without being treated as a
+	// replay attack. See store.Rotation.
+	RefreshGrace time.Duration
+
 	// Library scanner
 	ScanInterval time.Duration
 	ScanOnStart  bool
@@ -90,7 +95,6 @@ func Load() (*Config, error) {
 		ListenAddr:       envStr("LISTEN_ADDR", ":8080"),
 		MusicRoot:        envStr("MUSIC_ROOT", "/mnt/media/music"),
 		DataDir:          envStr("DATA_DIR", "/var/lib/mytunes"),
-		AccessTokenTTL:   15 * time.Minute,
 		RefreshTokenTTL:  30 * 24 * time.Hour,
 		StreamTokenTTL:   time.Hour,
 		ProviderNames:    splitProviders(envStr("PROVIDER", "lidarr")),
@@ -125,6 +129,29 @@ func Load() (*Config, error) {
 	}
 
 	var err error
+
+	// An hour, not the 15 minutes the contract first specified. A 15-minute
+	// access token means the iOS app refreshes four times an hour, and every
+	// refresh is a chance for its concurrent on-resume requests to race each
+	// other into the reuse detector (see store.Rotation). An hour cuts that
+	// exposure fourfold; the blast radius of a leaked access token grows to an
+	// hour in exchange, which is bounded by it being read-only-ish bearer
+	// access that cannot change a password or mint refresh tokens.
+	if c.AccessTokenTTL, err = envDur("ACCESS_TOKEN_TTL", time.Hour); err != nil {
+		return nil, err
+	}
+	// Ten seconds. It has to cover one client's burst of concurrent refreshes
+	// — an app resuming on a cold LTE connection can take several seconds to
+	// get all of them answered — while staying far below the minutes-to-days
+	// timescale on which a stolen token is actually replayed. Only the
+	// immediate predecessor of the live token qualifies, and it is answered
+	// with the tokens that already exist rather than new ones, so the window
+	// grants no capability that the racing client did not already have.
+	// "0" is accepted and disables the window entirely, for a deployment that
+	// would rather log its user out than ever answer a replayed token.
+	if c.RefreshGrace, err = envDurAllowZero("REFRESH_GRACE", 10*time.Second); err != nil {
+		return nil, err
+	}
 	if c.ScanInterval, err = envDur("SCAN_INTERVAL", time.Hour); err != nil {
 		return nil, err
 	}
@@ -250,6 +277,23 @@ func envDur(key string, def time.Duration) (time.Duration, error) {
 	}
 	if d <= 0 {
 		return 0, fmt.Errorf("%s%s must be positive", envPrefix, key)
+	}
+	return d, nil
+}
+
+// envDurAllowZero is envDur for a setting where zero is meaningful ("off")
+// rather than a mistake. A negative value is still an error.
+func envDurAllowZero(key string, def time.Duration) (time.Duration, error) {
+	v := envStr(key, "")
+	if v == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return 0, fmt.Errorf("%s%s: %w", envPrefix, key, err)
+	}
+	if d < 0 {
+		return 0, fmt.Errorf("%s%s must not be negative", envPrefix, key)
 	}
 	return d, nil
 }
