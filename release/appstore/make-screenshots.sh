@@ -28,3 +28,11 @@ frame mac "$RAW/mac-window/1-library.png"  "$OUT/mac/1-library.png"  "Your libra
 frame mac "$RAW/mac-window/2-album.png"    "$OUT/mac/2-album.png"    "Every album, up close" "Big artwork, plus the format and bitrate of every track." 1
 frame mac "$RAW/mac-window/3-search.png"   "$OUT/mac/3-search.png"   "Find it in seconds" "Search your library, or find something new to add." 2
 frame mac "$RAW/mac-window/4-requests.png" "$OUT/mac/4-requests.png" "Ask for an album" "Request music and watch it arrive in your library." 3
+
+# The product page header (App Store Connect takes PNG only, not JPEG) and the
+# card GitHub shows when the repository is linked (Settings -> Social preview).
+echo "Header and social card:"
+ICON="$HERE/../../ios/myTunes/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
+frame header "$OUT/header.png" "$RAW/iphone/1-library.png" "$RAW/iphone/3-now-playing.png" "$RAW/iphone/2-album.png"
+frame social "$HERE/../../docs/social-preview.png" "$RAW/iphone/1-library.png" "$RAW/iphone/3-now-playing.png" "$ICON" \
+  "myTunes" "Self-hosted music server with native iPhone and Mac apps" "Free · Open source · GPL-3.0"
