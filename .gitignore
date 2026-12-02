@@ -2,6 +2,11 @@
 /server/mytunes
 /server/bin/
 
+# Secrets. .env.example is committed; .env never is.
+.env
+*.env
+!.env.example
+
 # Local runtime data
 /server/.data/
 *.db

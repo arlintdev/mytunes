@@ -11,10 +11,11 @@ import (
 	"github.com/austinarlint/mytunes/server/internal/model"
 )
 
-// Contract limits from §5: default 50, max 200.
+// Contract limits from §5: default 50, max 200. MaxPageLimit is exported
+// because the HTTP layer asks for a full page of an artist's albums.
 const (
 	libraryDefaultLimit = 50
-	libraryMaxLimit     = 200
+	MaxPageLimit        = 200
 )
 
 // Page is a limit/offset window.
@@ -24,7 +25,7 @@ type Page struct {
 }
 
 func (p Page) clamp() Page {
-	p.Limit = clampLimit(p.Limit, libraryDefaultLimit, libraryMaxLimit)
+	p.Limit = clampLimit(p.Limit, libraryDefaultLimit, MaxPageLimit)
 	if p.Offset < 0 {
 		p.Offset = 0
 	}

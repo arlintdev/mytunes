@@ -14,7 +14,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent  # ios/
 APP = "myTunes"
 BUNDLE_ID = "dev.notdone.mytunes"
-TEAM = "MYQV9JBDG2"
+TEAM = "2S4A4V6TJD"
 DEPLOYMENT_TARGET = "26.0"
 SWIFT_VERSION = "6.0"
 

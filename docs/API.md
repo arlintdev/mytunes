@@ -27,8 +27,22 @@ The underlying files are shared.
 
 ## 2. Authentication
 
-JWT bearer tokens. `Authorization: Bearer <access_token>` on every endpoint
-except `/auth/login` and `/healthz`.
+JWT bearer tokens. `Authorization: Bearer <access_token>` on every JSON
+endpoint except the four below, which cannot require one:
+
+| endpoint | why it is exempt |
+|---|---|
+| `GET /healthz` | unauthenticated by design (§8) |
+| `POST /auth/login` | it establishes the session |
+| `POST /auth/refresh` | the access token has normally *expired* by the time a client refreshes; requiring a valid one would defeat the purpose of refresh tokens. The refresh token is itself the credential. |
+| `POST /auth/logout` | same: it is authenticated by the refresh token it revokes |
+
+Media endpoints (`/tracks/{id}/stream`, `/albums/{id}/art`,
+`/artists/{id}/art`, `/requests/{id}/art`) authenticate with a signed stream
+token in the query string instead — see §3. They also accept a Bearer access
+token, which is a convenience for clients that *can* set headers (curl, a web
+client) and grants nothing extra, since an access token is strictly more
+privileged than a stream token.
 
 - **Access token**: 15 minutes, HS256.
 - **Refresh token**: 30 days, opaque random 32 bytes, stored hashed server-side,
@@ -312,3 +326,93 @@ Lidarr is the only implementation in v1. A poller reconciles open requests
 against provider status on an interval, and the library scanner marks a request
 `available` once matching audio appears on disk — so a request still completes
 even if the provider loses track of it.
+
+---
+
+## 10. Backend amendments (v1 server)
+
+Changes made while implementing the server. Everything above is authoritative;
+this section records what was added or corrected and why, so the client side
+can see it.
+
+### 10.1 §2 corrected: which endpoints are unauthenticated
+
+§2 originally said a Bearer token was required "on every endpoint except
+`/auth/login` and `/healthz`". That could not be implemented as written:
+`/auth/refresh` exists precisely for the case where the access token has
+expired, so demanding a valid one would make refresh tokens useless, and
+`/auth/logout` is authenticated by the refresh token it revokes. The table in
+§2 now lists all four exemptions. No client change is needed — this documents
+what a working client must already do.
+
+### 10.2 Stream token wire format (§3)
+
+§3 said the token is "an HMAC-SHA256 over `user_id|expiry`, base64url-encoded",
+which omits that the signed payload has to travel *with* the signature or there
+would be nothing to verify it against. The exact construction is:
+
+```
+base64url_nopad( "<user_id>|<expiry_unix>|<hex(HMAC_SHA256(key, "<user_id>|<expiry_unix>"))>" )
+```
+
+The result is a single unpadded base64url blob needing no URL escaping. It is
+**opaque to the client**: the app treats it as a bearer string, and the server
+may change the construction without notice. Stream tokens are signed with a key
+derived separately from the JWT secret, so a leaked media URL can never be
+replayed against the JSON API.
+
+### 10.3 `POST /admin/scan` — added
+
+Rescanning the library on demand, rather than waiting for the scan interval.
+Admin only; `403 forbidden` for anyone else.
+
+- `POST /admin/scan` → `202` `{"started": true}`. Scans in the background.
+- `POST /admin/scan?wait=true` → `200` `{"started": true, "result": {...}}`,
+  blocking until the scan finishes. Intended for scripts and tests, not the app.
+- `409 conflict` if a scan is already running.
+
+The `result` object reports `scanned`, `added`, `updated`, `removed`,
+`unchanged`, `errors`, `requests_completed` and `duration_s`.
+
+### 10.4 Response shapes §6 left open
+
+`POST /playlists/{id}/tracks` and `PUT /playlists/{id}/order` had no documented
+response. Both return `200` with the same envelope as `GET /playlists/{id}`
+(`{"playlist": {...}, "tracks": [...]}`), so a client that mutates a playlist
+need not immediately re-fetch it. A client that ignores the body is equally
+correct.
+
+### 10.5 Pagination defaults outside §5
+
+§5 fixed `limit` (default 50, max 200) for the library endpoints. The same
+defaults apply to `GET /requests` and `GET /playlists`, which §4 and §6
+mentioned without giving numbers. `GET /search` keeps its own documented
+default of 25 and cap of 100. An out-of-range `limit` is clamped, not refused;
+a non-numeric or negative one is `400 bad_request`.
+
+### 10.6 `HEAD /tracks/{id}/stream`
+
+Supported, returning the same headers as `GET` with no body, so a player can
+learn the length and confirm `Accept-Ranges` before committing to a download.
+
+### 10.7 Range request behaviour
+
+Beyond the `206`/`Content-Range` requirement in §5, the server:
+
+- answers `416` with `Content-Range: bytes */<size>` for a range starting at or
+  past EOF;
+- clamps an end offset past EOF rather than failing, which is what `AVPlayer`
+  does when it guesses a buffer size;
+- supports suffix (`bytes=-500`) and open-ended (`bytes=1000-`) ranges, and
+  multi-range requests via `multipart/byteranges`;
+- honours `If-Range`, `If-None-Match` and `If-Modified-Since`;
+- ignores a `Range` header whose unit is not `bytes`, per RFC 9110 §14.2.
+
+### 10.8 Request `art_url` for a request with no album yet
+
+A request's `art_url` (`/requests/{id}/art`) serves the album cover once the
+audio is in the library. Before that there is only the provider's own image, so
+the endpoint answers `302` redirecting to it rather than proxying a third-party
+URL through the server. Clients must follow redirects on artwork requests —
+`URLSession` and `AVPlayer` both do by default. `404` when there is no artwork
+at all, per §5.

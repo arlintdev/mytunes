@@ -15,7 +15,7 @@ import (
 var ErrBadInput = errors.New("invalid input")
 
 const playlistSelect = `
-SELECT p.id, p.name, p.created_at, p.updated_at,
+SELECT p.id, p.name, p.user_id, p.created_at, p.updated_at,
        (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id = p.id) AS track_count,
        (SELECT COALESCE(SUM(t.duration_s), 0)
           FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id
@@ -353,7 +353,8 @@ func touchPlaylist(ctx context.Context, tx *sql.Tx, playlistID int64) error {
 func scanPlaylist(sc scanner) (model.Playlist, error) {
 	var pl model.Playlist
 	var created, updated string
-	err := sc.Scan(&pl.ID, &pl.Name, &created, &updated, &pl.TrackCount, &pl.DurationS)
+	err := sc.Scan(&pl.ID, &pl.Name, &pl.OwnerID, &created, &updated,
+		&pl.TrackCount, &pl.DurationS)
 	if err != nil {
 		return pl, err
 	}

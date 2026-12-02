@@ -44,10 +44,8 @@ func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) er
 	if err != nil {
 		return apierr.Internal(err, "creating the playlist failed")
 	}
-	return writeJSON(w, http.StatusCreated, model.PlaylistDetail{
-		Playlist: *pl,
-		Tracks:   []model.Track{},
-	})
+	// §6: POST returns a bare Playlist object, not the detail envelope.
+	return writeJSON(w, http.StatusCreated, pl)
 }
 
 func (s *Server) handleGetPlaylist(w http.ResponseWriter, r *http.Request) error {
@@ -92,12 +90,8 @@ func (s *Server) handlePatchPlaylist(w http.ResponseWriter, r *http.Request) err
 	if err != nil {
 		return storeError(err, "playlist %d", id)
 	}
-	tracks, err := s.Store.PlaylistTracks(r.Context(), user.ID, id)
-	if err != nil {
-		return apierr.Internal(err, "listing playlist %d tracks failed", id)
-	}
-	decorateTracks(tracks)
-	return writeJSON(w, http.StatusOK, model.PlaylistDetail{Playlist: *pl, Tracks: tracks})
+	// §6: PATCH returns the updated Playlist, bare.
+	return writeJSON(w, http.StatusOK, pl)
 }
 
 func (s *Server) handleDeletePlaylist(w http.ResponseWriter, r *http.Request) error {

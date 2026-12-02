@@ -1,0 +1,46 @@
+#!/bin/zsh
+# App Store Connect API helper:  asc METHOD /v1/path [json-body]
+#
+# Signs a short-lived ES256 JWT with the team's API key. The key is never
+# printed and never leaves this machine except in the Authorization header to
+# api.appstoreconnect.apple.com.
+#
+#   ./asc GET  /v1/apps
+#   ./asc GET  "/v1/builds?limit=5&sort=-uploadedDate"
+#   ./asc POST /v1/bundleIds '{"data":{...}}'
+#
+# Adapted from ~/.config/digin-apple/asc, which already worked for Digin.
+set -euo pipefail
+
+KEY_ID=6UQQHVSK6C
+ISSUER_ID=3a991df6-0cf0-4d11-91b3-e3c74463730d
+KEY=$HOME/.appstoreconnect/private_keys/AuthKey_${KEY_ID}.p8
+
+[[ -r $KEY ]] || { print -u2 "asc: cannot read $KEY"; exit 1; }
+[[ -n ${1-} && -n ${2-} ]] || { print -u2 "usage: asc METHOD /v1/path [json-body]"; exit 2; }
+
+b64() { openssl base64 -A | tr '+/' '-_' | tr -d '=' }
+
+now=$(date +%s)
+head=$(printf '{"alg":"ES256","kid":"%s","typ":"JWT"}' "$KEY_ID" | b64)
+body=$(printf '{"iss":"%s","iat":%d,"exp":%d,"aud":"appstoreconnect-v1"}' \
+         "$ISSUER_ID" "$now" "$((now+600))" | b64)
+
+# OpenSSL emits an ASN.1 DER signature; App Store Connect wants raw r||s, each
+# left-padded to 32 bytes. That unpacking is what this python does.
+sig=$(printf '%s.%s' "$head" "$body" \
+      | openssl dgst -sha256 -sign "$KEY" -binary \
+      | python3 -I -c '
+import sys
+d = sys.stdin.buffer.read()
+def part(i):
+    n = d[i+1]; v = d[i+2:i+2+n]
+    return v.lstrip(b"\0").rjust(32, b"\0"), i+2+n
+r, i = part(2)
+s, _ = part(i)
+sys.stdout.buffer.write(r + s)' | b64)
+
+args=(-s -X "$1" -H "Authorization: Bearer $head.$body.$sig")
+[[ -n ${3-} ]] && args+=(-H "Content-Type: application/json" --data "$3")
+
+curl "${args[@]}" "https://api.appstoreconnect.apple.com$2"

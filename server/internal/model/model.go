@@ -70,9 +70,12 @@ type Artist struct {
 	ArtURL     string `json:"art_url"`
 }
 
-// ArtistDetail is an artist plus its albums (GET /library/artists/{id}).
+// ArtistDetail is the GET /library/artists/{id} response.
+//
+// The artist is nested under its own key rather than flattened: §5 specifies
+// {"artist": {...}, "albums": [...]}.
 type ArtistDetail struct {
-	Artist
+	Artist Artist  `json:"artist"`
 	Albums []Album `json:"albums"`
 }
 
@@ -89,9 +92,10 @@ type Album struct {
 	AddedAt    time.Time `json:"added_at"`
 }
 
-// AlbumDetail is an album plus its ordered tracks (GET /library/albums/{id}).
+// AlbumDetail is the GET /library/albums/{id} response: §5 specifies
+// {"album": {...}, "tracks": [...]}.
 type AlbumDetail struct {
-	Album
+	Album  Album   `json:"album"`
 	Tracks []Track `json:"tracks"`
 }
 
@@ -141,19 +145,24 @@ type Request struct {
 }
 
 // Playlist is a per-user playlist (§6).
+//
+// track_count and duration_s are aggregates over the playlist's membership,
+// computed by the store rather than stored.
 type Playlist struct {
 	ID         int64     `json:"id"`
 	Name       string    `json:"name"`
 	TrackCount int       `json:"track_count"`
 	DurationS  int       `json:"duration_s"`
+	OwnerID    int64     `json:"owner_id"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
-// PlaylistDetail is a playlist plus its ordered tracks.
+// PlaylistDetail is the GET /playlists/{id} response: §6 specifies
+// {"playlist": {...}, "tracks": [...]}.
 type PlaylistDetail struct {
-	Playlist
-	Tracks []Track `json:"tracks"`
+	Playlist Playlist `json:"playlist"`
+	Tracks   []Track  `json:"tracks"`
 }
 
 // LibraryStats is the library summary in GET /healthz.

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/austinarlint/mytunes/server/internal/apierr"
@@ -60,10 +61,31 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("ETag", etagFor(fi))
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 
+	dropUnknownRangeUnit(r)
+
 	// ServeContent writes everything from here on, including error statuses,
 	// so there is nothing left to return.
 	http.ServeContent(w, r, filepath.Base(track.Path), fi.ModTime(), f)
 	return nil
+}
+
+// dropUnknownRangeUnit removes a Range header whose unit is not "bytes".
+//
+// RFC 9110 §14.2: "An origin server MUST ignore a Range header field that
+// contains a range unit it does not understand." http.ServeContent instead
+// answers 416 for anything it cannot parse, so a client or proxy that sends,
+// say, `Range: seconds=0-10` would be refused the whole file rather than served
+// it. Stripping the header here restores the required behaviour; a genuine
+// `bytes=` range, valid or not, is left for ServeContent to adjudicate.
+func dropUnknownRangeUnit(r *http.Request) {
+	rng := r.Header.Get("Range")
+	if rng == "" {
+		return
+	}
+	if unit, _, found := strings.Cut(rng, "="); !found ||
+		!strings.EqualFold(strings.TrimSpace(unit), "bytes") {
+		r.Header.Del("Range")
+	}
 }
 
 func (s *Server) handleAlbumArt(w http.ResponseWriter, r *http.Request) error {
@@ -159,6 +181,7 @@ func (s *Server) serveArtwork(w http.ResponseWriter, r *http.Request, srcPath st
 	// source's mtime, so a changed cover yields a different URL-independent
 	// ETag and the long max-age is safe.
 	w.Header().Set("Cache-Control", "private, max-age=604800")
+	dropUnknownRangeUnit(r)
 	http.ServeContent(w, r, filepath.Base(rend.Path), fi.ModTime(), f)
 	return nil
 }

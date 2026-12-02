@@ -78,13 +78,17 @@ func (s *Store) migrate(ctx context.Context) error {
 	return nil
 }
 
-// splitStatements breaks the schema into individual statements. The schema
-// deliberately contains no semicolons inside string literals or triggers, so a
-// naive split is correct and keeps the migration dependency-free.
+// splitStatements breaks the schema into individual statements.
+//
+// Comments are stripped *before* splitting, not after: a `--` comment may
+// contain a semicolon, and splitting first would tear a statement in half.
+// Beyond that the schema deliberately contains no semicolons inside string
+// literals or triggers, so a naive split is correct and keeps the migration
+// dependency-free.
 func splitStatements(s string) []string {
 	var out []string
-	for _, part := range strings.Split(s, ";") {
-		stripped := strings.TrimSpace(stripComments(part))
+	for _, part := range strings.Split(stripComments(s), ";") {
+		stripped := strings.TrimSpace(part)
 		if stripped == "" {
 			continue
 		}

@@ -1,0 +1,101 @@
+# myTunes backend — compose fragment.
+#
+# Merge this into the existing media stack rather than running it standalone, so
+# that myTunes and Lidarr share a bridge network and myTunes can reach Lidarr by
+# container name.
+#
+# Before starting:
+#   1. Put the secrets in a .env file beside this one (see README.md). Never
+#      commit it. MYTUNES_JWT_SECRET has no default and the server refuses to
+#      boot without it.
+#   2. Confirm the music path. The library mount is read-only on purpose:
+#      myTunes only ever reads audio, and Lidarr is what writes to it.
+
+services:
+  mytunes:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: mytunes:latest
+    container_name: mytunes
+    restart: unless-stopped
+
+    # Matches the non-root user baked into the image. Override to the uid/gid
+    # that owns the music directory if that differs.
+    user: "65532:65532"
+
+    environment:
+      MYTUNES_LISTEN_ADDR: ":8080"
+      MYTUNES_MUSIC_ROOT: "/music"
+      MYTUNES_DATA_DIR: "/var/lib/mytunes"
+
+      # Required. No default — see README.md on generating these.
+      MYTUNES_JWT_SECRET: "${MYTUNES_JWT_SECRET:?set MYTUNES_JWT_SECRET in .env}"
+      MYTUNES_STREAM_SECRET: "${MYTUNES_STREAM_SECRET:-}"
+
+      # Acquisition provider. "lidarr" needs the two settings below;
+      # "manual" runs with no acquisition backend at all.
+      MYTUNES_PROVIDER: "${MYTUNES_PROVIDER:-lidarr}"
+      MYTUNES_LIDARR_URL: "${MYTUNES_LIDARR_URL:-http://lidarr:8686}"
+      MYTUNES_LIDARR_API_KEY: "${MYTUNES_LIDARR_API_KEY:-}"
+      # Where Lidarr should file new artists. Leave unset to use Lidarr's own
+      # first configured root folder.
+      MYTUNES_LIDARR_ROOT_FOLDER: "${MYTUNES_LIDARR_ROOT_FOLDER:-}"
+
+      MYTUNES_SCAN_INTERVAL: "${MYTUNES_SCAN_INTERVAL:-1h}"
+      MYTUNES_POLL_INTERVAL: "${MYTUNES_POLL_INTERVAL:-30s}"
+      MYTUNES_LOG_LEVEL: "${MYTUNES_LOG_LEVEL:-info}"
+
+      # Only used when the users table is empty. Remove both once you have
+      # logged in and the first account exists.
+      MYTUNES_ADMIN_USER: "${MYTUNES_ADMIN_USER:-}"
+      MYTUNES_ADMIN_PASSWORD: "${MYTUNES_ADMIN_PASSWORD:-}"
+
+      TZ: "${TZ:-UTC}"
+
+    volumes:
+      # The library. Read-only: myTunes never writes to the music tree.
+      - "${MUSIC_PATH:-/mnt/media/music}:/music:ro"
+      # The database and the artwork cache. This must persist — losing it loses
+      # accounts, playlists and play history. The library itself is rebuilt
+      # from disk by the next scan.
+      - mytunes-data:/var/lib/mytunes
+
+    ports:
+      - "${MYTUNES_PORT:-8080}:8080"
+
+    networks:
+      - media
+
+    # The image is FROM scratch, so the check runs the binary's own probe.
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/mytunes", "-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+    # Nothing in this service needs to write outside the data volume or to
+    # escalate privileges.
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=64m
+
+    # Scanning a large library is I/O heavy but should never starve the box.
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+volumes:
+  mytunes-data:
+
+networks:
+  # Already defined by the existing media stack; `external: true` joins it
+  # rather than creating a second one. Drop that line to let compose create it.
+  media:
+    external: true

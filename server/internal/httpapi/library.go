@@ -35,8 +35,9 @@ func (s *Server) handleGetArtist(w http.ResponseWriter, r *http.Request) error {
 	}
 	artist.ArtURL = artistArtURL(artist.ID)
 
-	albums, _, err := s.Store.ListAlbums(r.Context(), &id, store.SortYear,
-		store.Page{Limit: 200, Offset: 0})
+	// §5: "album objects, newest first".
+	albums, _, err := s.Store.ListAlbums(r.Context(), &id, store.SortAdded,
+		store.Page{Limit: store.MaxPageLimit, Offset: 0})
 	if err != nil {
 		return apierr.Internal(err, "listing albums for artist %d failed", id)
 	}

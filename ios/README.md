@@ -18,7 +18,7 @@ backend in `server/`.
 | Deployment target | iOS 26.0 |
 | Dependencies | none — URLSession and AVFoundation only |
 | Bundle ID | `dev.notdone.mytunes` |
-| Signing | Automatic, `DEVELOPMENT_TEAM = MYQV9JBDG2` |
+| Signing | Automatic, `DEVELOPMENT_TEAM = 2S4A4V6TJD` |
 
 Simulator builds need no signing at all.
 

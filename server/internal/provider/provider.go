@@ -79,6 +79,10 @@ type Result struct {
 	InLibrary bool   `json:"in_library"`
 	Requested bool   `json:"requested"`
 	RequestID *int64 `json:"request_id"`
+	// AlbumID is the library album this result corresponds to. It is non-nil
+	// only when InLibrary is true, so the app can deep-link into the library
+	// instead of showing a dead end (§4).
+	AlbumID *int64 `json:"album_id"`
 }
 
 // Status is a provider's view of one in-flight request.

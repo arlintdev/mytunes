@@ -174,8 +174,14 @@ func (c *Config) EnsureDirs() error {
 	return nil
 }
 
+// envStr reads an optional setting, treating an empty value as absent.
+//
+// That matters in a compose file: `MYTUNES_LISTEN_ADDR=${LISTEN_ADDR}` with
+// LISTEN_ADDR unset expands to an empty string, and letting that override the
+// default would silently bind port 80 instead of 8080. Required settings are
+// checked for emptiness explicitly in Load, so they still fail loudly.
 func envStr(key, def string) string {
-	if v, ok := os.LookupEnv(envPrefix + key); ok {
+	if v := strings.TrimSpace(os.Getenv(envPrefix + key)); v != "" {
 		return v
 	}
 	return def

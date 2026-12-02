@@ -73,9 +73,14 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) error {
 			results[i].Requested = true
 			results[i].RequestID = &id
 		}
+		// §4: album_id is non-null only when in_library is true, so the app
+		// can open the record it already owns rather than showing a dead end.
+		// Artist-type results have no single album and stay null.
 		if results[i].Type == provider.KindAlbum && results[i].Title != "" && results[i].Artist != "" {
-			if _, err := s.Store.FindAlbum(r.Context(), results[i].Artist, results[i].Title); err == nil {
+			if album, err := s.Store.FindAlbum(r.Context(), results[i].Artist, results[i].Title); err == nil {
 				results[i].InLibrary = true
+				id := album.ID
+				results[i].AlbumID = &id
 			}
 		}
 	}

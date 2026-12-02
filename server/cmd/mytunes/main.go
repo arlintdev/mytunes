@@ -7,8 +7,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -32,6 +35,26 @@ import (
 )
 
 func main() {
+	// -healthcheck exists for the container health check: the final image is
+	// built FROM scratch and so has no shell and no curl. It probes the local
+	// /healthz and exits 0 or 1.
+	healthcheck := flag.Bool("healthcheck", false,
+		"probe the local /healthz endpoint and exit 0 if healthy")
+	showVersion := flag.Bool("version", false, "print the version and exit")
+	flag.Parse()
+
+	if *showVersion {
+		fmt.Println(config.Version)
+		return
+	}
+	if *healthcheck {
+		if err := probeHealth(); err != nil {
+			fmt.Fprintf(os.Stderr, "mytunes: unhealthy: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	if err := run(); err != nil {
 		// Configuration errors must be loud: a service that boots with a
 		// default signing key is worse than one that refuses to boot.
@@ -264,6 +287,52 @@ func runHousekeeping(ctx context.Context, st *store.Store, limiter *auth.LoginLi
 			}
 		}
 	}
+}
+
+// probeHealth asks the locally running server whether it is healthy. It reads
+// the listen address from the same environment variable the server uses, so a
+// container with a custom port needs no extra configuration.
+func probeHealth() error {
+	addr := os.Getenv("MYTUNES_LISTEN_ADDR")
+	if addr == "" {
+		addr = ":8080"
+	}
+	// ":8080" and "0.0.0.0:8080" both have to become a dialable host.
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("parsing MYTUNES_LISTEN_ADDR %q: %w", addr, err)
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+
+	url := "http://" + net.JoinHostPort(host, port) + "/healthz"
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s returned HTTP %d", url, resp.StatusCode)
+	}
+	var body struct {
+		Status string `json:"status"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
+		return fmt.Errorf("decoding %s: %w", url, err)
+	}
+	if body.Status != "ok" {
+		return fmt.Errorf("status is %q", body.Status)
+	}
+	return nil
 }
 
 func newLogger(level string) *slog.Logger {
