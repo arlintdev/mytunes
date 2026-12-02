@@ -361,6 +361,36 @@ final class PlayerEngine {
         repeatMode = repeatMode.next
     }
 
+    /// Drops a track that has been deleted from the library out of the queue.
+    ///
+    /// Not cosmetic: a queue entry whose track no longer exists would be
+    /// streamed from an endpoint that now answers `404`, and the user would
+    /// get a playback failure for something they deliberately removed. If it
+    /// is the track playing right now, playback moves on to the next one — or
+    /// stops, if the queue is empty, which is what "I deleted what was
+    /// playing" should do.
+    func forgetDeletedTrack(trackID: Int) {
+        unshuffledQueue.removeAll { $0.id == trackID }
+        guard queue.contains(where: { $0.id == trackID }) else { return }
+
+        let wasCurrent = currentTrack?.id == trackID
+        // Everything before the current index that goes shifts it left.
+        let removedBefore = queue.prefix(currentIndex ?? 0).count(where: { $0.id == trackID })
+        queue.removeAll { $0.id == trackID }
+
+        guard !queue.isEmpty else {
+            Task { await stopAndClear() }
+            return
+        }
+        if wasCurrent {
+            // The entry at this index is now whatever followed it.
+            play(at: min(max((currentIndex ?? 0) - removedBefore, 0), queue.count - 1))
+        } else if let index = currentIndex {
+            currentIndex = min(max(index - removedBefore, 0), queue.count - 1)
+            updateNowPlayingQueueInfo()
+        }
+    }
+
     /// Mirrors a favourite toggle made elsewhere into the queue so Now Playing
     /// does not go stale.
     func updateFavorite(trackID: Int, favorite: Bool) {

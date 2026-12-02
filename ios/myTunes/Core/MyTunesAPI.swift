@@ -41,6 +41,17 @@ protocol MyTunesAPI: AnyObject, Sendable, OfflineSource {
     func tracks(albumID: Int?, artistID: Int?, query: String?, limit: Int, offset: Int) async throws -> Page<Track>
     func favorites(limit: Int, offset: Int) async throws -> Page<Track>
     func setFavorite(trackID: Int, favorite: Bool) async throws
+    /// `DELETE /library/tracks/{id}`. Removes the track from the library for
+    /// everyone, not just this user — the library is the shared layer.
+    ///
+    /// On the server this moves the audio out of the music root into a trash
+    /// directory and keeps it for a retention period, which is why the app can
+    /// offer it on a swipe at all. The app does not know or care where that is:
+    /// what it relies on is that the call is recoverable server-side and that
+    /// a `204` means the track is gone from every list.
+    func deleteTrack(id: Int) async throws
+    /// `DELETE /library/albums/{id}`. The album, its tracks and its artwork.
+    func deleteAlbum(id: Int) async throws
 
     // MARK: Playlists
     func playlists(limit: Int, offset: Int) async throws -> Page<Playlist>

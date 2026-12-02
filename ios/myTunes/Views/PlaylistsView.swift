@@ -213,7 +213,14 @@ struct PlaylistDetailView: View {
                             onPlay: {
                                 app.player.play(model.tracks, startingAt: index, source: playlist.name)
                             },
-                            onToggleFavorite: { Task { await model.toggleFavorite(track) } }
+                            onToggleFavorite: { Task { await model.toggleFavorite(track) } },
+                            onDelete: {
+                                Task {
+                                    if await model.delete(track) {
+                                        app.player.forgetDeletedTrack(trackID: track.id)
+                                    }
+                                }
+                            }
                         )
                         .listRowBackground(Theme.background)
                         .listRowSeparatorTint(Theme.hairline)

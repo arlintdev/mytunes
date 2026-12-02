@@ -64,6 +64,25 @@ final class AlbumDetailViewModel {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
     }
+
+    /// Deletes a track from the library and drops it from this album's list in
+    /// place. The album's own `trackCount` is left as the server last reported
+    /// it rather than decremented locally: the header is a server-side
+    /// aggregate, and guessing at it is how a count and a list start
+    /// disagreeing.
+    ///
+    /// On failure the row stays and the error is shown.
+    func delete(_ track: Track) async -> Bool {
+        do {
+            try await api.deleteTrack(id: track.id)
+        } catch {
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return false
+        }
+        detail?.tracks.removeAll { $0.id == track.id }
+        offline?.forgetDeletedTrack(trackID: track.id)
+        return true
+    }
 }
 
 @MainActor

@@ -637,6 +637,18 @@ final class OfflineManager {
         }
     }
 
+    /// A track that has been deleted from the library.
+    ///
+    /// Separate from `favoriteChanged` because it is not a change of mind
+    /// about keeping something — the track no longer exists to keep. It runs
+    /// whether or not the feature is switched on, because a copy kept while it
+    /// was on is still occupying the phone's storage after it goes off, and a
+    /// deleted track that keeps its megabytes is the one way this feature
+    /// could leak space with nothing in the UI to reclaim it.
+    func forgetDeletedTrack(trackID: Int) {
+        discard(trackID: trackID)
+    }
+
     private func discard(trackID: Int) {
         downloader.cancel(trackID: trackID)
         library.remove(trackID: trackID)

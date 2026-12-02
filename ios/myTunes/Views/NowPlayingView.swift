@@ -285,53 +285,26 @@ struct NowPlayingView: View {
 
 // MARK: - Queue
 
+/// The queue as a sheet, for the Now Playing screen.
+///
+/// The list itself is `QueueList` (Views/QueueTabView.swift), shared with the
+/// Queue tab, so there is one definition of what the queue looks like and one
+/// set of gestures regardless of how it was opened.
 struct QueueView: View {
-    @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
-
-    private var player: PlayerEngine { app.player }
 
     var body: some View {
         NavigationStack {
-            List {
-                if let current = player.currentTrack {
-                    Section("Playing") {
-                        TrackRow(
-                            track: current,
-                            showsArtwork: true,
-                            isCurrent: true,
-                            onPlay: { player.resume() }
-                        )
+            QueueList()
+                .myTunesBackground()
+                .navigationTitle("Queue")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) { EditButton() }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
                     }
                 }
-                Section("Up Next") {
-                    if player.upNext.isEmpty {
-                        Text("Nothing queued.")
-                            .foregroundStyle(Theme.secondaryText)
-                    }
-                    ForEach(Array(player.upNext.enumerated()), id: \.offset) { offset, track in
-                        TrackRow(
-                            track: track,
-                            showsArtwork: true,
-                            onPlay: {
-                                if let index = player.queue.firstIndex(of: track) {
-                                    player.play(at: index)
-                                }
-                            }
-                        )
-                    }
-                    .onDelete { player.removeFromQueue(atOffsets: $0) }
-                    .onMove { player.moveInUpNext(fromOffsets: $0, toOffset: $1) }
-                }
-            }
-            .navigationTitle("Queue")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) { EditButton() }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
         }
     }
 }

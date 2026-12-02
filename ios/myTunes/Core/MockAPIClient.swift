@@ -345,6 +345,75 @@ actor MockAPIClient: MyTunesAPI {
         tracksByID[trackID] = track
     }
 
+    /// The same cascade the server performs, so demo mode and the previews
+    /// show what a real delete looks like rather than a row that reappears:
+    /// the track, then the album when it has no tracks left, then the artist
+    /// when they have no albums left, and every playlist entry.
+    func deleteTrack(id: Int) async throws {
+        guard let track = tracksByID[id] else {
+            throw APIError.server(status: 404, code: .notFound, message: "track \(id) does not exist")
+        }
+        tracksByID[id] = nil
+        trackIDsByAlbum[track.albumID]?.removeAll { $0 == id }
+        for playlistID in playlistTrackIDs.keys {
+            playlistTrackIDs[playlistID]?.removeAll { $0 == id }
+            refreshPlaylistTotals(playlistID)
+        }
+        pruneEmpty(albumID: track.albumID)
+    }
+
+    func deleteAlbum(id: Int) async throws {
+        guard albumsByID[id] != nil else {
+            throw APIError.server(status: 404, code: .notFound, message: "album \(id) does not exist")
+        }
+        for trackID in trackIDsByAlbum[id] ?? [] {
+            tracksByID[trackID] = nil
+            for playlistID in playlistTrackIDs.keys {
+                playlistTrackIDs[playlistID]?.removeAll { $0 == trackID }
+                refreshPlaylistTotals(playlistID)
+            }
+        }
+        trackIDsByAlbum[id] = []
+        pruneEmpty(albumID: id)
+    }
+
+    /// Drops an album with no tracks and then its artist with no albums. The
+    /// server does this so the library cannot grow entries nothing can clear;
+    /// the mock does it so the two behave the same.
+    private func pruneEmpty(albumID: Int) {
+        guard let album = albumsByID[albumID] else { return }
+        guard (trackIDsByAlbum[albumID] ?? []).isEmpty else {
+            refreshAlbumTotals(albumID)
+            return
+        }
+        albumsByID[albumID] = nil
+        trackIDsByAlbum[albumID] = nil
+
+        let artistID = album.artistID
+        if !albumsByID.values.contains(where: { $0.artistID == artistID }) {
+            artistsByID[artistID] = nil
+        } else {
+            refreshArtistTotals(artistID)
+        }
+    }
+
+    private func refreshAlbumTotals(_ id: Int) {
+        guard var album = albumsByID[id] else { return }
+        let ids = trackIDsByAlbum[id] ?? []
+        album.trackCount = ids.count
+        album.durationS = ids.compactMap { tracksByID[$0]?.durationS }.reduce(0, +)
+        albumsByID[id] = album
+        refreshArtistTotals(album.artistID)
+    }
+
+    private func refreshArtistTotals(_ id: Int) {
+        guard var artist = artistsByID[id] else { return }
+        let albums = albumsByID.values.filter { $0.artistID == id }
+        artist.albumCount = albums.count
+        artist.trackCount = albums.map(\.trackCount).reduce(0, +)
+        artistsByID[id] = artist
+    }
+
     // MARK: - Playlists
 
     func playlists(limit: Int, offset: Int) async throws -> Page<Playlist> {

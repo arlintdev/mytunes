@@ -65,10 +65,19 @@ struct SignedInView: View {
     @State private var searchPath = NavigationPath()
     @State private var requestsPath = NavigationPath()
     @State private var playlistsPath = NavigationPath()
+    @State private var queuePath = NavigationPath()
 
     enum TabIdentifier: Hashable {
-        case library, search, requests, playlists
+        case library, search, requests, playlists, queue
     }
+
+    /// The queue is a tab only when there is a queue.
+    ///
+    /// Same rule as Search and Requests above: when there is nothing to show,
+    /// the tab is **not constructed** rather than hidden or disabled. An empty
+    /// Queue tab would be a permanent fifth item in the bottom bar whose only
+    /// content is the words "nothing queued".
+    private var hasQueue: Bool { !app.player.queue.isEmpty }
 
     var body: some View {
         TabView(selection: $selection) {
@@ -95,12 +104,29 @@ struct SignedInView: View {
             Tab("Playlists", systemImage: "music.note.list", value: TabIdentifier.playlists) {
                 PlaylistsView(path: $playlistsPath)
             }
+            if hasQueue {
+                Tab("Queue", systemImage: "list.bullet", value: TabIdentifier.queue) {
+                    QueueTabView(path: $queuePath)
+                }
+            }
         }
-        // A provider going away while the app is open must not leave the user
-        // staring at a tab that no longer exists.
+        // A tab going away while the app is open must not leave the user
+        // staring at one that no longer exists. The queue empties far more
+        // often than a provider disappears — it happens every time playback
+        // runs out — so this is the common case, not the defensive one.
         .onChange(of: app.canSearch) { _, canSearch in
             if !canSearch, selection == .search || selection == .requests {
                 selection = .library
+            }
+        }
+        .onChange(of: hasQueue) { _, queued in
+            if !queued, selection == .queue {
+                selection = .library
+                // The path goes too: a destination pushed from the queue is
+                // reachable from Library, but coming back to a stack that was
+                // built under a tab that no longer exists is not a state
+                // worth keeping.
+                queuePath = NavigationPath()
             }
         }
         // An accessory with empty content still draws its glass capsule, so

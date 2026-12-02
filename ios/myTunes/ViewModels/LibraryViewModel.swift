@@ -250,6 +250,40 @@ final class LibraryViewModel {
         }
     }
 
+    /// Deletes a track from the library.
+    ///
+    /// The lists are updated in place rather than reloaded. A full reload after
+    /// a delete would be several round trips, would scroll the user's position
+    /// out from under them, and would make a one-row change look like the
+    /// library reloading — for a result the app can work out itself. The album
+    /// grid and the artist list are left alone: whether the album survived
+    /// depends on how many tracks it had, which only the server knows, and a
+    /// pull to refresh is the honest way to find out.
+    ///
+    /// On failure the row stays exactly where it was and the error is shown.
+    /// There is no optimistic removal: a row that vanishes and comes back is a
+    /// worse answer than one that never moved, especially for a destructive
+    /// action where "did that work?" is the only question the user has.
+    func delete(_ track: Track) async -> Bool {
+        do {
+            try await api.deleteTrack(id: track.id)
+        } catch {
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return false
+        }
+        forget(trackID: track.id)
+        // The bytes go too: a deleted track that keeps its offline copy is
+        // storage on the phone with nothing left in the app to reclaim it.
+        offline?.forgetDeletedTrack(trackID: track.id)
+        return true
+    }
+
+    /// Removes a track from every list this model holds.
+    func forget(trackID: Int) {
+        tracks.removeAll { $0.id == trackID }
+        favorites.removeAll { $0.id == trackID }
+    }
+
     func toggleFavorite(_ track: Track) async {
         let newValue = !track.favorite
         do {

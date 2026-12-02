@@ -143,6 +143,13 @@ struct AlbumDetailView: View {
                                     await model.toggleFavorite(track)
                                     app.player.updateFavorite(trackID: track.id, favorite: !track.favorite)
                                 }
+                            },
+                            onDelete: {
+                                Task {
+                                    if await model.delete(track) {
+                                        app.player.forgetDeletedTrack(trackID: track.id)
+                                    }
+                                }
                             }
                         )
                         .padding(.horizontal, 16)

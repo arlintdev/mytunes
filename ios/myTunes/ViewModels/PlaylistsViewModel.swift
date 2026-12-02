@@ -163,4 +163,29 @@ final class PlaylistDetailViewModel {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
     }
+
+    /// Deletes a track from the **library**, not from this playlist.
+    ///
+    /// Two different things on rows that look the same, which is why the
+    /// playlist's own "remove" stays on `onDelete`/swipe-to-remove with no
+    /// confirmation while this one is destructive and names the track. The
+    /// server removes the track from every playlist as part of the delete, so
+    /// dropping it from this one locally is reporting what happened and not a
+    /// second request.
+    func delete(_ track: Track) async -> Bool {
+        do {
+            try await api.deleteTrack(id: track.id)
+        } catch {
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return false
+        }
+        detail?.tracks.removeAll { $0.id == track.id }
+        // Read, then write. `detail?.playlist.trackCount = detail?.tracks.count`
+        // reads `detail` inside its own exclusive write and traps at runtime.
+        if let remaining = detail?.tracks.count {
+            detail?.playlist.trackCount = remaining
+        }
+        offline?.forgetDeletedTrack(trackID: track.id)
+        return true
+    }
 }

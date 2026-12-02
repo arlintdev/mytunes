@@ -418,6 +418,14 @@ actor APIClient: MyTunesAPI {
         try await sendNoContent(.put, "tracks/\(trackID)/favorite", body: Payload(favorite: favorite))
     }
 
+    func deleteTrack(id: Int) async throws {
+        try await sendNoContent(.delete, "library/tracks/\(id)")
+    }
+
+    func deleteAlbum(id: Int) async throws {
+        try await sendNoContent(.delete, "library/albums/\(id)")
+    }
+
     // MARK: - MyTunesAPI: playlists
 
     func playlists(limit: Int, offset: Int) async throws -> Page<Playlist> {

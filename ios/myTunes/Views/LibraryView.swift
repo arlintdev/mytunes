@@ -233,7 +233,8 @@ struct LibraryView: View {
                             onPlay: {
                                 app.player.play(tracks, startingAt: index, source: "Songs")
                             },
-                            onToggleFavorite: { Task { await model.toggleFavorite(track) } }
+                            onToggleFavorite: { Task { await model.toggleFavorite(track) } },
+                            onDelete: { Task { await delete(track, in: model) } }
                         )
                         .listRowBackground(Theme.background)
                         .listRowSeparatorTint(Theme.hairline)
@@ -293,7 +294,8 @@ struct LibraryView: View {
                                     )
                                 }
                             },
-                            onToggleFavorite: { Task { await model.toggleFavorite(track) } }
+                            onToggleFavorite: { Task { await model.toggleFavorite(track) } },
+                            onDelete: { Task { await delete(track, in: model) } }
                         )
                         .listRowBackground(Theme.background)
                         .listRowSeparatorTint(Theme.hairline)
@@ -307,6 +309,16 @@ struct LibraryView: View {
     }
 
     // MARK: Actions
+
+    /// Deleting is the one library change the player also has to hear about:
+    /// a queued track whose file is gone would be streamed from an endpoint
+    /// that now answers 404, and the user would get a playback failure for
+    /// something they deliberately removed.
+    private func delete(_ track: Track, in model: LibraryViewModel) async {
+        if await model.delete(track) {
+            app.player.forgetDeletedTrack(trackID: track.id)
+        }
+    }
 
     private func playAlbum(_ album: Album, shuffled: Bool) async {
         guard let detail = try? await app.api.album(id: album.id) else { return }
