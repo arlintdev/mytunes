@@ -153,6 +153,30 @@ struct ArtworkView: View {
     @State private var failed = false
 
     var body: some View {
+        // A square box that the artwork fills and is cropped to, rather than
+        // the image deciding its own size.
+        //
+        // Without this, `scaledToFill` on an unconstrained image lays out at
+        // the image's intrinsic size and `clipShape` clips to *that*. A
+        // caller's `.frame(width: 44, height: 44)` is applied afterwards, so
+        // it only changes the layout slot — the oversized content has already
+        // been drawn and spills over whatever is beside it. Album art is
+        // usually square so the bug stayed hidden; YouTube thumbnails are 4:3
+        // and made every list row overlap its neighbour and its own text.
+        //
+        // Colour.clear takes the proposed size, the overlay fills it, and the
+        // clip happens at the right size. The aspect ratio keeps it square
+        // even where a caller gives only a width.
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay { content }
+            .clipShape(shape.clipShape)
+            .accessibilityHidden(true)
+            .task(id: source) { await resolve() }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         Group {
             if let resolved, !failed {
                 AsyncImage(url: resolved, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
@@ -174,9 +198,6 @@ struct ArtworkView: View {
                 ArtworkPlaceholder(seed: seed, glyph: glyph)
             }
         }
-        .clipShape(shape.clipShape)
-        .accessibilityHidden(true)
-        .task(id: source) { await resolve() }
     }
 
     private func resolve() async {
