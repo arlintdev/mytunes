@@ -1,0 +1,449 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/austinarlint/mytunes/server/internal/model"
+)
+
+// Contract limits from §5: default 50, max 200.
+const (
+	libraryDefaultLimit = 50
+	libraryMaxLimit     = 200
+)
+
+// Page is a limit/offset window.
+type Page struct {
+	Limit  int
+	Offset int
+}
+
+func (p Page) clamp() Page {
+	p.Limit = clampLimit(p.Limit, libraryDefaultLimit, libraryMaxLimit)
+	if p.Offset < 0 {
+		p.Offset = 0
+	}
+	return p
+}
+
+// --- artists ----------------------------------------------------------------
+
+const artistSelect = `
+SELECT a.id, a.name, a.art_path,
+       (SELECT COUNT(*) FROM albums al WHERE al.artist_id = a.id) AS album_count,
+       (SELECT COUNT(*) FROM tracks t
+          JOIN albums al2 ON al2.id = t.album_id
+         WHERE al2.artist_id = a.id) AS track_count
+  FROM artists a`
+
+// ListArtists returns a page of artists ordered by name.
+func (s *Store) ListArtists(ctx context.Context, p Page) ([]model.Artist, int, error) {
+	p = p.clamp()
+
+	var total int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM artists`).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	rows, err := s.db.QueryContext(ctx,
+		artistSelect+` ORDER BY a.name COLLATE NOCASE ASC LIMIT ? OFFSET ?`, p.Limit, p.Offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := []model.Artist{}
+	for rows.Next() {
+		a, _, err := scanArtist(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, a)
+	}
+	return out, total, rows.Err()
+}
+
+// GetArtist loads one artist.
+func (s *Store) GetArtist(ctx context.Context, id int64) (*model.Artist, string, error) {
+	row := s.db.QueryRowContext(ctx, artistSelect+` WHERE a.id = ?`, id)
+	var a model.Artist
+	var artPath string
+	err := row.Scan(&a.ID, &a.Name, &artPath, &a.AlbumCount, &a.TrackCount)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", ErrNotFound
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	return &a, artPath, nil
+}
+
+type scanner interface {
+	Scan(dest ...any) error
+}
+
+func scanArtist(sc scanner) (model.Artist, string, error) {
+	var a model.Artist
+	var artPath string
+	err := sc.Scan(&a.ID, &a.Name, &artPath, &a.AlbumCount, &a.TrackCount)
+	return a, artPath, err
+}
+
+// ArtistArtPath returns the on-disk artwork source for an artist, or "" if none.
+func (s *Store) ArtistArtPath(ctx context.Context, id int64) (string, error) {
+	var p string
+	err := s.db.QueryRowContext(ctx, `SELECT art_path FROM artists WHERE id = ?`, id).Scan(&p)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	if p == "" {
+		// Fall back to any album cover by this artist, which is almost always
+		// a better placeholder than nothing.
+		err = s.db.QueryRowContext(ctx,
+			`SELECT art_path FROM albums
+			  WHERE artist_id = ? AND art_path <> ''
+			  ORDER BY added_at ASC LIMIT 1`, id).Scan(&p)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	return p, nil
+}
+
+// --- albums -----------------------------------------------------------------
+
+const albumSelect = `
+SELECT al.id, al.artist_id, ar.name, al.title, al.year, al.art_path, al.added_at,
+       (SELECT COUNT(*) FROM tracks t WHERE t.album_id = al.id) AS track_count,
+       (SELECT COALESCE(SUM(t.duration_s), 0) FROM tracks t WHERE t.album_id = al.id) AS duration_s
+  FROM albums al
+  JOIN artists ar ON ar.id = al.artist_id`
+
+// AlbumSort is a value of the `sort` query parameter on /library/albums.
+type AlbumSort string
+
+const (
+	SortAdded  AlbumSort = "added"
+	SortTitle  AlbumSort = "title"
+	SortYear   AlbumSort = "year"
+	SortArtist AlbumSort = "artist"
+)
+
+// ParseAlbumSort validates a sort parameter; empty means "added".
+func ParseAlbumSort(s string) (AlbumSort, error) {
+	switch AlbumSort(s) {
+	case "", SortAdded:
+		return SortAdded, nil
+	case SortTitle:
+		return SortTitle, nil
+	case SortYear:
+		return SortYear, nil
+	case SortArtist:
+		return SortArtist, nil
+	}
+	return "", fmt.Errorf("unknown sort %q (want added, title, year or artist)", s)
+}
+
+func (s AlbumSort) orderBy() string {
+	switch s {
+	case SortTitle:
+		return `al.title COLLATE NOCASE ASC, al.id ASC`
+	case SortYear:
+		// Albums with no year sort last rather than first.
+		return `al.year IS NULL ASC, al.year DESC, al.title COLLATE NOCASE ASC`
+	case SortArtist:
+		return `ar.name COLLATE NOCASE ASC, al.year IS NULL ASC, al.year ASC, al.title COLLATE NOCASE ASC`
+	default:
+		return `al.added_at DESC, al.id DESC`
+	}
+}
+
+// ListAlbums returns a page of albums, optionally filtered to one artist.
+func (s *Store) ListAlbums(ctx context.Context, artistID *int64, sort AlbumSort, p Page) ([]model.Album, int, error) {
+	p = p.clamp()
+
+	where := ``
+	var args []any
+	if artistID != nil {
+		where = ` WHERE al.artist_id = ?`
+		args = append(args, *artistID)
+	}
+
+	var total int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM albums al`+strings.Replace(where, "al.artist_id", "al.artist_id", 1),
+		args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	q := albumSelect + where + ` ORDER BY ` + sort.orderBy() + ` LIMIT ? OFFSET ?`
+	rows, err := s.db.QueryContext(ctx, q, append(args, p.Limit, p.Offset)...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := []model.Album{}
+	for rows.Next() {
+		al, _, err := scanAlbum(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, al)
+	}
+	return out, total, rows.Err()
+}
+
+// GetAlbum loads one album and its on-disk artwork path.
+func (s *Store) GetAlbum(ctx context.Context, id int64) (*model.Album, string, error) {
+	row := s.db.QueryRowContext(ctx, albumSelect+` WHERE al.id = ?`, id)
+	al, artPath, err := scanAlbum(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", ErrNotFound
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	return &al, artPath, nil
+}
+
+// AlbumArtPath returns the artwork source for an album, or "" if none.
+func (s *Store) AlbumArtPath(ctx context.Context, id int64) (string, error) {
+	var p string
+	err := s.db.QueryRowContext(ctx, `SELECT art_path FROM albums WHERE id = ?`, id).Scan(&p)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return p, err
+}
+
+func scanAlbum(sc scanner) (model.Album, string, error) {
+	var al model.Album
+	var year sql.NullInt64
+	var artPath, added string
+	err := sc.Scan(&al.ID, &al.ArtistID, &al.Artist, &al.Title, &year, &artPath, &added,
+		&al.TrackCount, &al.DurationS)
+	if err != nil {
+		return al, "", err
+	}
+	al.Year = nullInt(year)
+	al.AddedAt = mustParseTime(added)
+	return al, artPath, nil
+}
+
+// FindAlbum looks an album up by artist and title, both case-insensitively.
+// The reconciling scanner uses this to decide a request is satisfied.
+func (s *Store) FindAlbum(ctx context.Context, artist, title string) (*model.Album, error) {
+	row := s.db.QueryRowContext(ctx,
+		albumSelect+` WHERE ar.name = ? COLLATE NOCASE AND al.title = ? COLLATE NOCASE`,
+		artist, title)
+	al, _, err := scanAlbum(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &al, nil
+}
+
+// --- tracks -----------------------------------------------------------------
+
+// trackSelect takes the viewing user id as its first bind parameter so the
+// per-user `favorite` flag comes back in the same query.
+const trackSelect = `
+SELECT t.id, t.album_id, t.artist, al.title, t.title, t.disc, t.number,
+       t.duration_s, t.format, t.bitrate, t.size, t.path,
+       EXISTS (SELECT 1 FROM favorites f WHERE f.user_id = ? AND f.track_id = t.id) AS favorite
+  FROM tracks t
+  JOIN albums al ON al.id = t.album_id
+  JOIN artists ar ON ar.id = al.artist_id`
+
+// TrackFilter narrows /library/tracks.
+type TrackFilter struct {
+	AlbumID  *int64
+	ArtistID *int64
+	Query    string
+}
+
+// ListTracks returns a page of tracks for the given user's view.
+func (s *Store) ListTracks(ctx context.Context, userID int64, f TrackFilter, p Page) ([]model.Track, int, error) {
+	p = p.clamp()
+
+	var conds []string
+	var args []any
+	if f.AlbumID != nil {
+		conds = append(conds, `t.album_id = ?`)
+		args = append(args, *f.AlbumID)
+	}
+	if f.ArtistID != nil {
+		conds = append(conds, `al.artist_id = ?`)
+		args = append(args, *f.ArtistID)
+	}
+	if q := strings.TrimSpace(f.Query); q != "" {
+		like := "%" + escapeLike(q) + "%"
+		conds = append(conds,
+			`(t.title LIKE ? ESCAPE '\' COLLATE NOCASE
+			  OR al.title LIKE ? ESCAPE '\' COLLATE NOCASE
+			  OR ar.name LIKE ? ESCAPE '\' COLLATE NOCASE
+			  OR t.artist LIKE ? ESCAPE '\' COLLATE NOCASE)`)
+		args = append(args, like, like, like, like)
+	}
+	where := ``
+	if len(conds) > 0 {
+		where = ` WHERE ` + strings.Join(conds, " AND ")
+	}
+
+	countQ := `SELECT COUNT(*) FROM tracks t
+	             JOIN albums al ON al.id = t.album_id
+	             JOIN artists ar ON ar.id = al.artist_id` + where
+	var total int
+	if err := s.db.QueryRowContext(ctx, countQ, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	q := trackSelect + where +
+		` ORDER BY ar.name COLLATE NOCASE, al.title COLLATE NOCASE, t.disc, t.number, t.title COLLATE NOCASE
+		  LIMIT ? OFFSET ?`
+	rows, err := s.db.QueryContext(ctx, q, append(append([]any{userID}, args...), p.Limit, p.Offset)...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	tracks, err := scanTracks(rows)
+	return tracks, total, err
+}
+
+// AlbumTracks returns an album's tracks in disc/number order.
+func (s *Store) AlbumTracks(ctx context.Context, userID, albumID int64) ([]model.Track, error) {
+	rows, err := s.db.QueryContext(ctx,
+		trackSelect+` WHERE t.album_id = ? ORDER BY t.disc ASC, t.number ASC, t.title COLLATE NOCASE ASC`,
+		userID, albumID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	return scanTracks(rows)
+}
+
+// GetTrack loads one track, including its on-disk path.
+func (s *Store) GetTrack(ctx context.Context, userID, id int64) (*model.Track, error) {
+	row := s.db.QueryRowContext(ctx, trackSelect+` WHERE t.id = ?`, userID, id)
+	t, err := scanTrack(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+func scanTracks(rows *sql.Rows) ([]model.Track, error) {
+	out := []model.Track{}
+	for rows.Next() {
+		t, err := scanTrack(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func scanTrack(sc scanner) (model.Track, error) {
+	var t model.Track
+	err := sc.Scan(&t.ID, &t.AlbumID, &t.Artist, &t.Album, &t.Title, &t.Disc, &t.Number,
+		&t.DurationS, &t.Format, &t.Bitrate, &t.Size, &t.Path, &t.Favorite)
+	return t, err
+}
+
+// escapeLike neutralises LIKE wildcards in user input.
+func escapeLike(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `%`, `\%`)
+	s = strings.ReplaceAll(s, `_`, `\_`)
+	return s
+}
+
+// --- favourites -------------------------------------------------------------
+
+// SetFavorite adds or removes a track from a user's favourites.
+func (s *Store) SetFavorite(ctx context.Context, userID, trackID int64, fav bool) error {
+	if !fav {
+		_, err := s.db.ExecContext(ctx,
+			`DELETE FROM favorites WHERE user_id = ? AND track_id = ?`, userID, trackID)
+		return err
+	}
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO favorites (user_id, track_id, created_at) VALUES (?, ?, ?)
+		 ON CONFLICT (user_id, track_id) DO NOTHING`,
+		userID, trackID, formatTime(time.Now()))
+	return err
+}
+
+// ListFavorites returns a user's favourite tracks, most recently added first.
+func (s *Store) ListFavorites(ctx context.Context, userID int64, p Page) ([]model.Track, int, error) {
+	p = p.clamp()
+
+	var total int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM favorites WHERE user_id = ?`, userID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	rows, err := s.db.QueryContext(ctx,
+		trackSelect+`
+		  JOIN favorites fv ON fv.track_id = t.id AND fv.user_id = ?
+		 ORDER BY fv.created_at DESC, t.id DESC
+		 LIMIT ? OFFSET ?`,
+		userID, userID, p.Limit, p.Offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	tracks, err := scanTracks(rows)
+	return tracks, total, err
+}
+
+// --- history ----------------------------------------------------------------
+
+// AddHistory records a play. Fire and forget (§6).
+func (s *Store) AddHistory(ctx context.Context, userID, trackID int64, playedAt time.Time, msPlayed int64) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO history (user_id, track_id, played_at, ms_played) VALUES (?, ?, ?, ?)`,
+		userID, trackID, formatTime(playedAt), msPlayed)
+	return err
+}
+
+// --- stats ------------------------------------------------------------------
+
+// Stats returns library counts for GET /healthz.
+func (s *Store) Stats(ctx context.Context) (model.LibraryStats, error) {
+	var st model.LibraryStats
+	err := s.db.QueryRowContext(ctx,
+		`SELECT (SELECT COUNT(*) FROM artists), (SELECT COUNT(*) FROM albums), (SELECT COUNT(*) FROM tracks)`).
+		Scan(&st.Artists, &st.Albums, &st.Tracks)
+	if err != nil {
+		return st, err
+	}
+	last, err := s.LastScan(ctx)
+	if err != nil {
+		return st, err
+	}
+	st.LastScan = last
+	return st, nil
+}

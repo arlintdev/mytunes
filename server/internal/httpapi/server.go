@@ -1,0 +1,304 @@
+// Package httpapi implements the HTTP surface described in docs/API.md.
+//
+// Nothing in this package knows which acquisition provider is configured. It
+// talks to provider.Registry through the provider.Provider interface, and the
+// only provider-shaped value that reaches a response is the opaque `ref`.
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/austinarlint/mytunes/server/internal/apierr"
+	"github.com/austinarlint/mytunes/server/internal/artwork"
+	"github.com/austinarlint/mytunes/server/internal/auth"
+	"github.com/austinarlint/mytunes/server/internal/config"
+	"github.com/austinarlint/mytunes/server/internal/library"
+	"github.com/austinarlint/mytunes/server/internal/provider"
+	"github.com/austinarlint/mytunes/server/internal/store"
+)
+
+// APIPrefix is the versioned base path for every JSON endpoint.
+const APIPrefix = "/api/v1"
+
+// Deps are the collaborators a Server needs.
+type Deps struct {
+	Store        *store.Store
+	Signer       *auth.Signer
+	StreamSigner *auth.StreamSigner
+	Limiter      *auth.LoginLimiter
+	Registry     *provider.Registry
+	Scanner      *library.Scanner
+	Artwork      *artwork.Cache
+	Config       *config.Config
+	Logger       *slog.Logger
+}
+
+// Server holds the dependencies and builds the router.
+type Server struct {
+	Deps
+	log *slog.Logger
+}
+
+// New validates the dependencies and returns a Server.
+func New(d Deps) (*Server, error) {
+	switch {
+	case d.Store == nil:
+		return nil, errors.New("httpapi: store is required")
+	case d.Signer == nil:
+		return nil, errors.New("httpapi: signer is required")
+	case d.StreamSigner == nil:
+		return nil, errors.New("httpapi: stream signer is required")
+	case d.Registry == nil:
+		return nil, errors.New("httpapi: provider registry is required")
+	case d.Artwork == nil:
+		return nil, errors.New("httpapi: artwork cache is required")
+	case d.Config == nil:
+		return nil, errors.New("httpapi: config is required")
+	}
+	if d.Limiter == nil {
+		d.Limiter = auth.NewLoginLimiter()
+	}
+	if d.Logger == nil {
+		d.Logger = slog.Default()
+	}
+	return &Server{Deps: d, log: d.Logger}, nil
+}
+
+// handler is a handler that may fail; failures become contract error envelopes.
+type handler func(http.ResponseWriter, *http.Request) error
+
+// Handler builds the complete routing tree.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+
+	// --- unauthenticated ---
+	//
+	// /healthz is public by design (§8). The auth endpoints below are
+	// unauthenticated because they *establish* a session: requiring a valid
+	// access token to refresh one would defeat the point of refresh tokens.
+	mux.Handle("GET /healthz", s.wrap(s.handleHealth))
+	mux.Handle("POST "+APIPrefix+"/auth/login", s.wrap(s.handleLogin))
+	mux.Handle("POST "+APIPrefix+"/auth/refresh", s.wrap(s.handleRefresh))
+	mux.Handle("POST "+APIPrefix+"/auth/logout", s.wrap(s.handleLogout))
+
+	// --- authenticated JSON API (Bearer access token) ---
+	api := func(method, path string, h handler) {
+		mux.Handle(method+" "+APIPrefix+path, s.requireUser(s.wrap(h)))
+	}
+
+	api("GET", "/me", s.handleMe)
+	api("POST", "/stream-token", s.handleStreamToken)
+
+	api("GET", "/search", s.handleSearch)
+	api("POST", "/requests", s.handleCreateRequest)
+	api("GET", "/requests", s.handleListRequests)
+	api("DELETE", "/requests/{id}", s.handleCancelRequest)
+
+	api("GET", "/library/artists", s.handleListArtists)
+	api("GET", "/library/artists/{id}", s.handleGetArtist)
+	api("GET", "/library/albums", s.handleListAlbums)
+	api("GET", "/library/albums/{id}", s.handleGetAlbum)
+	api("GET", "/library/tracks", s.handleListTracks)
+	api("GET", "/library/favorites", s.handleListFavorites)
+
+	api("GET", "/playlists", s.handleListPlaylists)
+	api("POST", "/playlists", s.handleCreatePlaylist)
+	api("GET", "/playlists/{id}", s.handleGetPlaylist)
+	api("PATCH", "/playlists/{id}", s.handlePatchPlaylist)
+	api("DELETE", "/playlists/{id}", s.handleDeletePlaylist)
+	api("POST", "/playlists/{id}/tracks", s.handleAddPlaylistTracks)
+	api("DELETE", "/playlists/{id}/tracks/{track_id}", s.handleRemovePlaylistTrack)
+	api("PUT", "/playlists/{id}/order", s.handleReorderPlaylist)
+
+	api("PUT", "/tracks/{id}/favorite", s.handleSetFavorite)
+	api("POST", "/history", s.handleHistory)
+
+	// --- admin ---
+	mux.Handle("POST "+APIPrefix+"/admin/scan", s.requireUser(s.requireAdmin(s.wrap(s.handleAdminScan))))
+
+	// --- media (signed stream token in the query string, or Bearer) ---
+	//
+	// AVPlayer cannot reliably attach headers, so these accept `?token=`.
+	media := func(method, path string, h handler) {
+		mux.Handle(method+" "+APIPrefix+path, s.requireMediaUser(s.wrap(h)))
+	}
+	media("GET", "/tracks/{id}/stream", s.handleStream)
+	media("GET", "/albums/{id}/art", s.handleAlbumArt)
+	media("GET", "/artists/{id}/art", s.handleArtistArt)
+	media("GET", "/requests/{id}/art", s.handleRequestArt)
+	// HEAD on the stream endpoint lets a player learn the length and
+	// Accept-Ranges before committing to a download.
+	media("HEAD", "/tracks/{id}/stream", s.handleStream)
+
+	mux.Handle("/", s.wrap(func(w http.ResponseWriter, r *http.Request) error {
+		return apierr.NotFound("no route for %s %s", r.Method, r.URL.Path)
+	}))
+
+	return s.recoverPanics(s.logRequests(mux))
+}
+
+// wrap adapts a fallible handler to http.Handler.
+func (s *Server) wrap(h handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := h(w, r); err != nil {
+			apierr.Write(w, r, err)
+		}
+	})
+}
+
+// --- JSON helpers -----------------------------------------------------------
+
+// maxBodyBytes caps request bodies. Nothing this API accepts is large, and an
+// unbounded decode is a free denial of service.
+const maxBodyBytes = 1 << 20
+
+func writeJSON(w http.ResponseWriter, status int, v any) error {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	if v == nil {
+		return nil
+	}
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		// The status line is already written, so this can only be logged.
+		return nil
+	}
+	return nil
+}
+
+// decodeJSON reads a JSON body, rejecting unknown fields so that a client typo
+// is an error rather than a silently ignored setting.
+func decodeJSON(r *http.Request, dst any) error {
+	if r.Body == nil {
+		return apierr.BadRequest("a JSON body is required")
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return apierr.BadRequest("malformed JSON body: %v", err)
+	}
+	// Exactly one JSON value, please.
+	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
+		return apierr.BadRequest("body must contain a single JSON object")
+	}
+	return nil
+}
+
+// pathInt reads a {name} path parameter as a positive integer.
+func pathInt(r *http.Request, name string) (int64, error) {
+	raw := r.PathValue(name)
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		return 0, apierr.BadRequest("%s must be a positive integer, got %q", name, raw)
+	}
+	return id, nil
+}
+
+// queryInt reads an optional integer query parameter.
+func queryInt(r *http.Request, name string, def int) (int, error) {
+	raw := strings.TrimSpace(r.URL.Query().Get(name))
+	if raw == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, apierr.BadRequest("%s must be an integer, got %q", name, raw)
+	}
+	return n, nil
+}
+
+// queryID reads an optional positive-integer query parameter as *int64.
+func queryID(r *http.Request, name string) (*int64, error) {
+	raw := strings.TrimSpace(r.URL.Query().Get(name))
+	if raw == "" {
+		return nil, nil
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n <= 0 {
+		return nil, apierr.BadRequest("%s must be a positive integer, got %q", name, raw)
+	}
+	return &n, nil
+}
+
+// queryBool reads an optional boolean query parameter.
+func queryBool(r *http.Request, name string) (bool, error) {
+	raw := strings.TrimSpace(r.URL.Query().Get(name))
+	if raw == "" {
+		return false, nil
+	}
+	b, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, apierr.BadRequest("%s must be true or false, got %q", name, raw)
+	}
+	return b, nil
+}
+
+// page reads limit/offset with the contract's defaults and caps.
+func page(r *http.Request) (store.Page, error) {
+	limit, err := queryInt(r, "limit", 0)
+	if err != nil {
+		return store.Page{}, err
+	}
+	offset, err := queryInt(r, "offset", 0)
+	if err != nil {
+		return store.Page{}, err
+	}
+	if limit < 0 {
+		return store.Page{}, apierr.BadRequest("limit must not be negative")
+	}
+	if offset < 0 {
+		return store.Page{}, apierr.BadRequest("offset must not be negative")
+	}
+	return store.Page{Limit: limit, Offset: offset}, nil
+}
+
+// listResponse is the `{"items": [...], "total": n}` envelope of §5.
+type listResponse struct {
+	Items any `json:"items"`
+	Total int `json:"total"`
+}
+
+// storeError maps store sentinels onto contract error codes so handlers do not
+// each re-derive the mapping.
+func storeError(err error, what string, args ...any) error {
+	subject := fmt.Sprintf(what, args...)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, store.ErrNotFound):
+		return apierr.NotFound("%s does not exist", subject)
+	case errors.Is(err, store.ErrConflict):
+		return apierr.Conflict("%s", err.Error())
+	case errors.Is(err, store.ErrBadInput):
+		return apierr.BadRequest("%s", err.Error())
+	default:
+		return apierr.Internal(err, "loading %s failed", subject)
+	}
+}
+
+// --- URL construction -------------------------------------------------------
+//
+// Media URLs are returned without a token: the client appends the stream token
+// it holds. Embedding one would bake an expiry into cached JSON.
+
+func trackStreamURL(id int64) string {
+	return fmt.Sprintf("%s/tracks/%d/stream", APIPrefix, id)
+}
+
+func albumArtURL(id int64) string {
+	return fmt.Sprintf("%s/albums/%d/art", APIPrefix, id)
+}
+
+func artistArtURL(id int64) string {
+	return fmt.Sprintf("%s/artists/%d/art", APIPrefix, id)
+}
+
+func requestArtURL(id int64) string {
+	return fmt.Sprintf("%s/requests/%d/art", APIPrefix, id)
+}

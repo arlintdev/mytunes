@@ -1,0 +1,320 @@
+package httpapi
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/austinarlint/mytunes/server/internal/apierr"
+	"github.com/austinarlint/mytunes/server/internal/model"
+	"github.com/austinarlint/mytunes/server/internal/provider"
+	"github.com/austinarlint/mytunes/server/internal/store"
+)
+
+// Search limits from §4.
+const (
+	searchDefaultLimit = 25
+	searchMaxLimit     = 100
+)
+
+type searchResponse struct {
+	Results []provider.Result `json:"results"`
+}
+
+func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) error {
+	user := mustUser(r)
+
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		return apierr.BadRequest("q is required")
+	}
+	kind, err := provider.ParseKind(r.URL.Query().Get("type"))
+	if err != nil {
+		return apierr.BadRequest("%s", err.Error())
+	}
+	limit, err := queryInt(r, "limit", searchDefaultLimit)
+	if err != nil {
+		return err
+	}
+	if limit <= 0 {
+		limit = searchDefaultLimit
+	}
+	if limit > searchMaxLimit {
+		limit = searchMaxLimit
+	}
+
+	prov, err := s.Registry.Active()
+	if err != nil {
+		return apierr.ProviderUnavailable(err, "no acquisition provider is configured")
+	}
+
+	results, err := prov.Search(r.Context(), q, kind, limit)
+	if err != nil {
+		return providerError(err, "searching")
+	}
+	if results == nil {
+		results = []provider.Result{}
+	}
+
+	// Annotate with this user's own state. `in_library` and `requested` exist
+	// so the UI can avoid offering a duplicate; both are computed here, never
+	// by the provider.
+	refs := make([]string, 0, len(results))
+	for _, res := range results {
+		refs = append(refs, res.Ref)
+	}
+	requested, err := s.Store.FindOpenRequestsByRef(r.Context(), user.ID, refs)
+	if err != nil {
+		return apierr.Internal(err, "checking existing requests failed")
+	}
+
+	for i := range results {
+		if id, ok := requested[results[i].Ref]; ok {
+			results[i].Requested = true
+			results[i].RequestID = &id
+		}
+		if results[i].Type == provider.KindAlbum && results[i].Title != "" && results[i].Artist != "" {
+			if _, err := s.Store.FindAlbum(r.Context(), results[i].Artist, results[i].Title); err == nil {
+				results[i].InLibrary = true
+			}
+		}
+	}
+
+	return writeJSON(w, http.StatusOK, searchResponse{Results: results})
+}
+
+type createRequestBody struct {
+	Ref  string `json:"ref"`
+	Note string `json:"note"`
+}
+
+func (s *Server) handleCreateRequest(w http.ResponseWriter, r *http.Request) error {
+	user := mustUser(r)
+
+	var body createRequestBody
+	if err := decodeJSON(r, &body); err != nil {
+		return err
+	}
+	body.Ref = strings.TrimSpace(body.Ref)
+	if body.Ref == "" {
+		return apierr.BadRequest("ref is required")
+	}
+	if len(body.Note) > 2000 {
+		return apierr.BadRequest("note must be at most 2000 characters")
+	}
+
+	// The registry is the only thing that reads a ref, and it reads only the
+	// provider name out of it.
+	prov, parsed, err := s.Registry.For(body.Ref)
+	if err != nil {
+		if errors.Is(err, provider.ErrNotFound) {
+			return apierr.BadRequest("no provider is configured for this ref")
+		}
+		return apierr.BadRequest("%s", err.Error())
+	}
+
+	// Look the ref up so the request carries a human-readable artist and title.
+	// Those two fields are what lets the library scanner complete the request
+	// later without the provider's help, so it is worth a round trip.
+	artist, title, year, artURL := s.describeRef(r, prov, parsed, body.Ref)
+
+	created, err := s.Store.CreateRequest(r.Context(), store.NewRequest{
+		UserID:       user.ID,
+		Ref:          body.Ref,
+		Provider:     prov.Name(),
+		Artist:       artist,
+		Title:        title,
+		Year:         year,
+		RemoteArtURL: artURL,
+		Note:         body.Note,
+		Status:       model.StatePending,
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			return apierr.Conflict("you already have an open request for this")
+		}
+		return apierr.Internal(err, "creating the request failed")
+	}
+
+	// Hand it to the provider now. A provider that is down is not an error: the
+	// request stays `pending` and the poller retries, so a request is never
+	// lost to a transient outage.
+	if handle, err := prov.Request(r.Context(), body.Ref); err != nil {
+		switch {
+		case errors.Is(err, provider.ErrUnsupported):
+			s.log.InfoContext(r.Context(), "provider does not submit requests; left pending",
+				"request_id", created.ID, "provider", prov.Name())
+		default:
+			s.log.WarnContext(r.Context(), "handing request to provider failed; will retry",
+				"request_id", created.ID, "provider", prov.Name(), "err", err)
+		}
+	} else if handle != "" {
+		if err := s.Store.SetProviderRequestID(r.Context(), created.ID, handle); err != nil {
+			s.log.ErrorContext(r.Context(), "recording provider handle failed",
+				"request_id", created.ID, "err", err)
+		} else {
+			_ = s.Store.UpdateRequestStatus(r.Context(), created.ID, store.StatusUpdate{
+				Status: model.StateSearching,
+				Detail: "looking for a release",
+			})
+			if refreshed, err := s.Store.GetRequest(r.Context(), created.ID); err == nil {
+				created = refreshed
+			}
+		}
+	}
+
+	s.log.InfoContext(r.Context(), "request created",
+		"request_id", created.ID, "user_id", user.ID, "provider", prov.Name())
+	return writeJSON(w, http.StatusCreated, s.decorateRequest(*created))
+}
+
+// describeRef asks the provider for a human-readable description of a ref. It
+// is best-effort: a provider that cannot search still produces a usable request.
+func (s *Server) describeRef(r *http.Request, prov provider.Provider, parsed provider.Ref, ref string) (artist, title string, year *int, artURL string) {
+	results, err := prov.Search(r.Context(), parsed.ID, parsed.Kind, 10)
+	if err != nil {
+		return "", "", nil, ""
+	}
+	for _, res := range results {
+		if res.Ref == ref {
+			return res.Artist, res.Title, res.Year, res.ArtURL
+		}
+	}
+	return "", "", nil, ""
+}
+
+type requestListResponse struct {
+	Requests []model.Request `json:"requests"`
+	Total    int             `json:"total"`
+}
+
+func (s *Server) handleListRequests(w http.ResponseWriter, r *http.Request) error {
+	user := mustUser(r)
+
+	pg, err := page(r)
+	if err != nil {
+		return err
+	}
+
+	filter := store.RequestFilter{UserID: &user.ID}
+
+	all, err := queryBool(r, "all")
+	if err != nil {
+		return err
+	}
+	otherUser, err := queryID(r, "user_id")
+	if err != nil {
+		return err
+	}
+	if all || otherUser != nil {
+		if !user.IsAdmin {
+			return apierr.Forbidden("only an administrator may list other users' requests")
+		}
+		if all {
+			filter.UserID = nil
+		} else {
+			filter.UserID = otherUser
+		}
+	}
+
+	for _, raw := range splitCSV(r.URL.Query().Get("status")) {
+		st := model.RequestState(raw)
+		if !st.Valid() {
+			return apierr.BadRequest("unknown status %q", raw)
+		}
+		filter.Statuses = append(filter.Statuses, st)
+	}
+
+	reqs, total, err := s.Store.ListRequests(r.Context(), filter, pg)
+	if err != nil {
+		return apierr.Internal(err, "listing requests failed")
+	}
+
+	out := make([]model.Request, 0, len(reqs))
+	for _, req := range reqs {
+		out = append(out, s.decorateRequest(req))
+	}
+	return writeJSON(w, http.StatusOK, requestListResponse{Requests: out, Total: total})
+}
+
+func (s *Server) handleCancelRequest(w http.ResponseWriter, r *http.Request) error {
+	user := mustUser(r)
+
+	id, err := pathInt(r, "id")
+	if err != nil {
+		return err
+	}
+
+	req, err := s.Store.GetRequest(r.Context(), id)
+	if err != nil {
+		return storeError(err, "request %d", id)
+	}
+	if req.UserID != user.ID && !user.IsAdmin {
+		// Report 404 rather than 403 so request ids are not enumerable.
+		return apierr.NotFound("request %d does not exist", id)
+	}
+	if req.Status == model.StateCancelled {
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
+
+	// Tell the provider, but do not let its failure block the cancellation:
+	// the user's intent is recorded either way.
+	if prov, err := s.Registry.Get(req.Provider); err == nil && req.ProviderRequestID != "" {
+		if err := prov.Cancel(r.Context(), req.ProviderRequestID); err != nil &&
+			!errors.Is(err, provider.ErrUnsupported) && !errors.Is(err, provider.ErrNotFound) {
+			s.log.WarnContext(r.Context(), "provider cancel failed", "request_id", id, "err", err)
+		}
+	}
+
+	if err := s.Store.UpdateRequestStatus(r.Context(), id, store.StatusUpdate{
+		Status: model.StateCancelled,
+		Detail: "cancelled",
+	}); err != nil {
+		return apierr.Internal(err, "cancelling the request failed")
+	}
+
+	s.log.InfoContext(r.Context(), "request cancelled", "request_id", id, "user_id", user.ID)
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// decorateRequest fills in the response-only fields.
+func (s *Server) decorateRequest(req model.Request) model.Request {
+	req.ArtURL = requestArtURL(req.ID)
+	// Defend the contract's promise that progress is non-null only while
+	// downloading, even for rows written before that rule existed.
+	if req.Status != model.StateDownloading {
+		req.Progress = nil
+	}
+	return req
+}
+
+// providerError maps provider failures onto contract error codes. Both an
+// unsupported operation and an outage surface as `provider_unavailable`, which
+// §7 defines precisely so the app can say "search is down" without implying the
+// library is broken.
+func providerError(err error, what string) error {
+	switch {
+	case errors.Is(err, provider.ErrUnsupported):
+		return apierr.ProviderUnavailable(err, "the active provider does not support %s", what)
+	case errors.Is(err, provider.ErrNotFound):
+		return apierr.NotFound("the provider has no record of this")
+	default:
+		return apierr.ProviderUnavailable(err, "%s failed: the acquisition provider is unavailable", what)
+	}
+}
+
+func splitCSV(s string) []string {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	parts := strings.Split(s, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}

@@ -1,0 +1,165 @@
+// Package model holds the domain types shared by the store, the HTTP layer, the
+// scanner and the reconciler.
+//
+// These types are provider-agnostic by design: nothing here knows that Lidarr
+// exists. The JSON tags are the wire format from docs/API.md, so changes here
+// are changes to the published contract.
+package model
+
+import "time"
+
+// RequestState is the lifecycle of an acquisition request (§4 of the contract).
+//
+// It deliberately lives outside the provider packages: a provider reports one of
+// these states, but so does the library scanner (which can decide a request is
+// Available without the provider's involvement at all).
+type RequestState string
+
+const (
+	// StatePending means accepted, not yet handed to a provider.
+	StatePending RequestState = "pending"
+	// StateSearching means the provider is looking for a release.
+	StateSearching RequestState = "searching"
+	// StateDownloading means a release was found and is transferring.
+	StateDownloading RequestState = "downloading"
+	// StateImporting means the transfer finished and is being moved/tagged.
+	StateImporting RequestState = "importing"
+	// StateAvailable means it is in the library and playable.
+	StateAvailable RequestState = "available"
+	// StateFailed means the attempt was abandoned.
+	StateFailed RequestState = "failed"
+	// StateCancelled means a user cancelled it.
+	StateCancelled RequestState = "cancelled"
+)
+
+// Valid reports whether s is one of the documented states.
+func (s RequestState) Valid() bool {
+	switch s {
+	case StatePending, StateSearching, StateDownloading, StateImporting,
+		StateAvailable, StateFailed, StateCancelled:
+		return true
+	}
+	return false
+}
+
+// Terminal reports whether no further transitions are expected, so the
+// reconciler can stop polling the provider about it.
+func (s RequestState) Terminal() bool {
+	switch s {
+	case StateAvailable, StateFailed, StateCancelled:
+		return true
+	}
+	return false
+}
+
+// User is the `user` object returned by login, refresh and GET /me.
+// The password hash is never part of this struct.
+type User struct {
+	ID          int64  `json:"id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	IsAdmin     bool   `json:"is_admin"`
+}
+
+// Artist is a library artist.
+type Artist struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	AlbumCount int    `json:"album_count"`
+	TrackCount int    `json:"track_count"`
+	ArtURL     string `json:"art_url"`
+}
+
+// ArtistDetail is an artist plus its albums (GET /library/artists/{id}).
+type ArtistDetail struct {
+	Artist
+	Albums []Album `json:"albums"`
+}
+
+// Album is a library album.
+type Album struct {
+	ID         int64     `json:"id"`
+	ArtistID   int64     `json:"artist_id"`
+	Artist     string    `json:"artist"`
+	Title      string    `json:"title"`
+	Year       *int      `json:"year"`
+	TrackCount int       `json:"track_count"`
+	DurationS  int       `json:"duration_s"`
+	ArtURL     string    `json:"art_url"`
+	AddedAt    time.Time `json:"added_at"`
+}
+
+// AlbumDetail is an album plus its ordered tracks (GET /library/albums/{id}).
+type AlbumDetail struct {
+	Album
+	Tracks []Track `json:"tracks"`
+}
+
+// Track is a library track.
+type Track struct {
+	ID        int64  `json:"id"`
+	AlbumID   int64  `json:"album_id"`
+	Artist    string `json:"artist"`
+	Album     string `json:"album"`
+	Title     string `json:"title"`
+	Disc      int    `json:"disc"`
+	Number    int    `json:"number"`
+	DurationS int    `json:"duration_s"`
+	Format    string `json:"format"`
+	Bitrate   int    `json:"bitrate"`
+	Size      int64  `json:"size"`
+	StreamURL string `json:"stream_url"`
+	Favorite  bool   `json:"favorite"`
+
+	// Path is the on-disk location. It is internal and never serialised: the
+	// filesystem layout is not part of the API.
+	Path string `json:"-"`
+}
+
+// Request is an acquisition request (§4).
+type Request struct {
+	ID           int64        `json:"id"`
+	UserID       int64        `json:"user_id"`
+	Ref          string       `json:"ref"`
+	Artist       string       `json:"artist"`
+	Title        string       `json:"title"`
+	Year         *int         `json:"year"`
+	ArtURL       string       `json:"art_url"`
+	Status       RequestState `json:"status"`
+	Progress     *float64     `json:"progress"`
+	StatusDetail string       `json:"status_detail"`
+	Error        *string      `json:"error"`
+	AlbumID      *int64       `json:"album_id"`
+	CreatedAt    time.Time    `json:"created_at"`
+	UpdatedAt    time.Time    `json:"updated_at"`
+
+	// Internal routing/bookkeeping fields, never serialised. The provider name
+	// and its opaque request id are implementation detail of acquisition.
+	Provider          string `json:"-"`
+	ProviderRequestID string `json:"-"`
+	RemoteArtURL      string `json:"-"`
+}
+
+// Playlist is a per-user playlist (§6).
+type Playlist struct {
+	ID         int64     `json:"id"`
+	Name       string    `json:"name"`
+	TrackCount int       `json:"track_count"`
+	DurationS  int       `json:"duration_s"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// PlaylistDetail is a playlist plus its ordered tracks.
+type PlaylistDetail struct {
+	Playlist
+	Tracks []Track `json:"tracks"`
+}
+
+// LibraryStats is the library summary in GET /healthz.
+type LibraryStats struct {
+	Artists  int        `json:"artists"`
+	Albums   int        `json:"albums"`
+	Tracks   int        `json:"tracks"`
+	LastScan *time.Time `json:"last_scan"`
+}

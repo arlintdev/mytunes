@@ -1,0 +1,379 @@
+// Package library scans the music root into the database.
+//
+// Two things matter here. First, the scanner is the only thing that decides what
+// is playable: audio on disk becomes a track row regardless of how it arrived,
+// so the library survives the provider being uninstalled. Second, the scanner
+// *reconciles* open requests — when audio matching a request appears, the
+// request becomes `available` even if the provider never reported success.
+package library
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dhowden/tag"
+
+	"github.com/austinarlint/mytunes/server/internal/artwork"
+	"github.com/austinarlint/mytunes/server/internal/audio"
+	"github.com/austinarlint/mytunes/server/internal/store"
+)
+
+// Scanner walks the music root and keeps the database in step with it.
+type Scanner struct {
+	store     *store.Store
+	musicRoot string
+	log       *slog.Logger
+
+	// mu makes Scan single-flight: a scheduled scan and an admin-triggered one
+	// must not interleave, or they would fight over the same rows.
+	mu       sync.Mutex
+	scanning bool
+}
+
+// NewScanner builds a Scanner.
+func NewScanner(st *store.Store, musicRoot string, log *slog.Logger) *Scanner {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Scanner{store: st, musicRoot: musicRoot, log: log}
+}
+
+// Result summarises one scan.
+type Result struct {
+	Scanned   int           `json:"scanned"`
+	Added     int           `json:"added"`
+	Updated   int           `json:"updated"`
+	Removed   int           `json:"removed"`
+	Unchanged int           `json:"unchanged"`
+	Errors    int           `json:"errors"`
+	Completed int           `json:"requests_completed"`
+	Duration  time.Duration `json:"-"`
+	DurationS float64       `json:"duration_s"`
+	StartedAt time.Time     `json:"started_at"`
+}
+
+// ErrBusy is returned when a scan is already running.
+var ErrBusy = errors.New("a library scan is already in progress")
+
+// Scanning reports whether a scan is in flight.
+func (s *Scanner) Scanning() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.scanning
+}
+
+// Scan walks the music root, updates the library, prunes vanished files and
+// then reconciles open requests.
+//
+// It returns ErrBusy rather than queueing if another scan is running.
+func (s *Scanner) Scan(ctx context.Context) (Result, error) {
+	s.mu.Lock()
+	if s.scanning {
+		s.mu.Unlock()
+		return Result{}, ErrBusy
+	}
+	s.scanning = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.scanning = false
+		s.mu.Unlock()
+	}()
+
+	start := time.Now()
+	res := Result{StartedAt: start}
+	log := s.log.With("music_root", s.musicRoot)
+	log.InfoContext(ctx, "library scan starting")
+
+	known, err := s.store.ScanIndex(ctx)
+	if err != nil {
+		return res, fmt.Errorf("loading scan index: %w", err)
+	}
+	seen := make(map[string]bool, len(known))
+
+	// Album artwork is decided per directory: the first track in a folder
+	// settles where that folder's cover comes from.
+	dirArt := make(map[string]string)
+
+	walkErr := filepath.WalkDir(s.musicRoot, func(path string, d fs.DirEntry, err error) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if err != nil {
+			// An unreadable directory should not abort the whole scan.
+			log.WarnContext(ctx, "skipping unreadable path", "path", path, "err", err)
+			res.Errors++
+			if d != nil && d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			if shouldSkipDir(d.Name()) && path != s.musicRoot {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		if !audio.Supported(filepath.Ext(path)) {
+			return nil
+		}
+
+		res.Scanned++
+
+		info, err := d.Info()
+		if err != nil {
+			res.Errors++
+			return nil
+		}
+		seen[path] = true
+
+		// Skip files whose mtime and size are unchanged since the last scan.
+		if prev, ok := known[path]; ok &&
+			prev.Size == info.Size() &&
+			prev.MTime != "" &&
+			sameTime(prev.MTime, info.ModTime()) {
+			res.Unchanged++
+			return nil
+		}
+
+		dir := filepath.Dir(path)
+		art, ok := dirArt[dir]
+		if !ok {
+			art = artwork.FindSidecar(dir)
+			dirArt[dir] = art
+		}
+
+		tf, perr := s.parseFile(path, info)
+		if perr != nil {
+			log.WarnContext(ctx, "skipping unreadable audio file", "path", path, "err", perr)
+			res.Errors++
+			return nil
+		}
+		// Prefer a sidecar image; fall back to art embedded in this file.
+		if art != "" {
+			tf.ArtPath = art
+		} else if artwork.HasEmbedded(path) {
+			tf.ArtPath = path
+			dirArt[dir] = path
+		}
+
+		if _, err := s.store.UpsertTrack(ctx, tf); err != nil {
+			log.ErrorContext(ctx, "storing track failed", "path", path, "err", err)
+			res.Errors++
+			return nil
+		}
+		if _, existed := known[path]; existed {
+			res.Updated++
+		} else {
+			res.Added++
+		}
+		return nil
+	})
+	if walkErr != nil && ctx.Err() != nil {
+		return res, ctx.Err()
+	}
+	if walkErr != nil {
+		return res, fmt.Errorf("walking %s: %w", s.musicRoot, walkErr)
+	}
+
+	// Anything in the index we did not see has left the disk.
+	var gone []int64
+	for path, entry := range known {
+		if !seen[path] {
+			gone = append(gone, entry.ID)
+		}
+	}
+	if len(gone) > 0 {
+		n, err := s.store.DeleteTracks(ctx, gone)
+		if err != nil {
+			return res, fmt.Errorf("removing vanished tracks: %w", err)
+		}
+		res.Removed = int(n)
+	}
+	if _, _, err := s.store.PruneEmpty(ctx); err != nil {
+		return res, fmt.Errorf("pruning empty albums: %w", err)
+	}
+
+	if err := s.store.SetLastScan(ctx, time.Now()); err != nil {
+		return res, fmt.Errorf("recording scan time: %w", err)
+	}
+
+	completed, err := s.Reconcile(ctx)
+	if err != nil {
+		log.ErrorContext(ctx, "reconciling requests after scan failed", "err", err)
+	}
+	res.Completed = completed
+
+	res.Duration = time.Since(start)
+	res.DurationS = res.Duration.Seconds()
+	log.InfoContext(ctx, "library scan finished",
+		"scanned", res.Scanned, "added", res.Added, "updated", res.Updated,
+		"unchanged", res.Unchanged, "removed", res.Removed, "errors", res.Errors,
+		"requests_completed", res.Completed, "duration", res.Duration)
+	return res, nil
+}
+
+// parseFile reads tags and technical properties for one audio file.
+func (s *Scanner) parseFile(path string, info fs.FileInfo) (store.TrackFile, error) {
+	format := audio.FormatForExt(filepath.Ext(path))
+
+	tf := store.TrackFile{
+		Path:    path,
+		Format:  string(format),
+		Size:    info.Size(),
+		ModTime: info.ModTime(),
+	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		return tf, err
+	}
+	defer func() { _ = f.Close() }()
+
+	// Tags first. A file with unreadable tags is still worth indexing from its
+	// path, so a tag error is not fatal.
+	if m, err := tag.ReadFrom(f); err == nil {
+		tf.Title = strings.TrimSpace(m.Title())
+		tf.Artist = strings.TrimSpace(m.Artist())
+		tf.AlbumArt = strings.TrimSpace(m.AlbumArtist())
+		tf.Album = strings.TrimSpace(m.Album())
+		if n, _ := m.Track(); n > 0 {
+			tf.Number = n
+		}
+		if d, _ := m.Disc(); d > 0 {
+			tf.Disc = d
+		}
+		if y := m.Year(); y > 0 {
+			year := y
+			tf.Year = &year
+		}
+	}
+
+	if props, err := audio.ReadFrom(f, info.Size(), format); err == nil {
+		tf.DurationS = props.DurationS
+		tf.Bitrate = props.Bitrate
+	} else {
+		// A duration we cannot read is cosmetic; keep the track.
+		s.log.Debug("could not read audio properties", "path", path, "err", err)
+	}
+
+	// Fall back to the directory layout when tags are missing entirely:
+	// .../Artist/Album/01 Title.flac is the near-universal convention.
+	if tf.Album == "" || tf.AlbumArt == "" {
+		albumDir := filepath.Base(filepath.Dir(path))
+		artistDir := filepath.Base(filepath.Dir(filepath.Dir(path)))
+		if tf.Album == "" && albumDir != "." && albumDir != string(filepath.Separator) {
+			tf.Album = albumDir
+		}
+		if tf.AlbumArt == "" && tf.Artist == "" && artistDir != "." &&
+			filepath.Dir(filepath.Dir(path)) != filepath.Dir(s.musicRoot) {
+			tf.AlbumArt = artistDir
+		}
+	}
+	if tf.Title == "" {
+		base := filepath.Base(path)
+		tf.Title = strings.TrimSuffix(base, filepath.Ext(base))
+	}
+
+	return tf, nil
+}
+
+// Reconcile completes open requests whose audio has appeared in the library.
+//
+// This is what makes a request independent of its provider: nothing here asks
+// the provider anything. If the files are present, the request is done.
+func (s *Scanner) Reconcile(ctx context.Context) (int, error) {
+	open, err := s.store.OpenRequests(ctx)
+	if err != nil {
+		return 0, err
+	}
+
+	completed := 0
+	for _, req := range open {
+		if req.Title == "" || req.Artist == "" {
+			// Nothing to match on; the provider poller is this request's only
+			// route to completion.
+			continue
+		}
+		album, err := s.store.FindAlbum(ctx, req.Artist, req.Title)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return completed, err
+		}
+		if album.TrackCount == 0 {
+			continue
+		}
+		detail := fmt.Sprintf("%d tracks in the library", album.TrackCount)
+		if err := s.store.MarkRequestAvailable(ctx, req.ID, album.ID, detail); err != nil {
+			return completed, err
+		}
+		completed++
+		s.log.InfoContext(ctx, "request satisfied by library scan",
+			"request_id", req.ID, "album_id", album.ID,
+			"artist", req.Artist, "title", req.Title)
+	}
+	return completed, nil
+}
+
+// Run scans once at startup (when scanOnStart) and then on every tick until ctx
+// is cancelled.
+func (s *Scanner) Run(ctx context.Context, interval time.Duration, scanOnStart bool) {
+	if scanOnStart {
+		if _, err := s.Scan(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			s.log.ErrorContext(ctx, "initial library scan failed", "err", err)
+		}
+	}
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if _, err := s.Scan(ctx); err != nil &&
+				!errors.Is(err, ErrBusy) && !errors.Is(err, context.Canceled) {
+				s.log.ErrorContext(ctx, "scheduled library scan failed", "err", err)
+			}
+		}
+	}
+}
+
+// shouldSkipDir filters out directories that never hold a user's music.
+func shouldSkipDir(name string) bool {
+	if strings.HasPrefix(name, ".") {
+		return true
+	}
+	switch strings.ToLower(name) {
+	case "@eadir", "lost+found", "#recycle", "$recycle.bin",
+		"incomplete", ".incomplete", "unpack", "_unpack":
+		return true
+	}
+	return false
+}
+
+// sameTime compares a stored RFC3339 timestamp with a filesystem mtime to the
+// second. Sub-second precision is not preserved across every filesystem, so
+// comparing finer than that would re-parse every file on every scan.
+func sameTime(stored string, mod time.Time) bool {
+	t, err := time.Parse(time.RFC3339Nano, stored)
+	if err != nil {
+		if t, err = time.Parse(time.RFC3339, stored); err != nil {
+			return false
+		}
+	}
+	return t.Unix() == mod.Unix()
+}

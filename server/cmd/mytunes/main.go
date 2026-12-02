@@ -1,0 +1,282 @@
+// Command mytunes is the myTunes backend: a personal music service that
+// searches for music through a pluggable acquisition provider, watches it land
+// on disk, scans it into a library and serves it back for playback.
+//
+// Configuration is entirely by environment variable; see README.md.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/austinarlint/mytunes/server/internal/artwork"
+	"github.com/austinarlint/mytunes/server/internal/auth"
+	"github.com/austinarlint/mytunes/server/internal/config"
+	"github.com/austinarlint/mytunes/server/internal/httpapi"
+	"github.com/austinarlint/mytunes/server/internal/library"
+	"github.com/austinarlint/mytunes/server/internal/provider"
+	"github.com/austinarlint/mytunes/server/internal/provider/lidarr"
+	"github.com/austinarlint/mytunes/server/internal/provider/manual"
+	"github.com/austinarlint/mytunes/server/internal/reconcile"
+	"github.com/austinarlint/mytunes/server/internal/store"
+)
+
+func main() {
+	if err := run(); err != nil {
+		// Configuration errors must be loud: a service that boots with a
+		// default signing key is worse than one that refuses to boot.
+		slog.Error("mytunes failed to start", "err", err)
+		fmt.Fprintf(os.Stderr, "\nmytunes: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+
+	log := newLogger(cfg.LogLevel)
+	slog.SetDefault(log)
+
+	if err := cfg.EnsureDirs(); err != nil {
+		return err
+	}
+
+	// Signals cancel the root context; everything else hangs off it.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	st, err := store.Open(ctx, cfg.DBPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = st.Close() }()
+
+	if err := bootstrapAdmin(ctx, st, cfg, log); err != nil {
+		return err
+	}
+
+	signer, err := auth.NewSigner(cfg.JWTSecret, cfg.AccessTokenTTL)
+	if err != nil {
+		return err
+	}
+	streamSigner, err := auth.NewStreamSigner(cfg.StreamSecret, cfg.StreamTokenTTL)
+	if err != nil {
+		return err
+	}
+
+	registry, err := buildRegistry(cfg)
+	if err != nil {
+		return err
+	}
+
+	artCache, err := artwork.NewCache(cfg.ArtworkCache)
+	if err != nil {
+		return err
+	}
+
+	scanner := library.NewScanner(st, cfg.MusicRoot, log)
+	poller := reconcile.New(st, registry, log)
+	limiter := auth.NewLoginLimiter()
+
+	srv, err := httpapi.New(httpapi.Deps{
+		Store:        st,
+		Signer:       signer,
+		StreamSigner: streamSigner,
+		Limiter:      limiter,
+		Registry:     registry,
+		Scanner:      scanner,
+		Artwork:      artCache,
+		Config:       cfg,
+		Logger:       log,
+	})
+	if err != nil {
+		return err
+	}
+
+	httpServer := &http.Server{
+		Addr:    cfg.ListenAddr,
+		Handler: srv.Handler(),
+		// No WriteTimeout: a client streaming a long FLAC over a slow
+		// connection is a legitimate, long-lived write, and a write deadline
+		// would cut it off mid-track.
+		ReadHeaderTimeout: 15 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
+
+	// Background workers. Each takes the root context, so a signal stops them.
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		scanner.Run(ctx, cfg.ScanInterval, cfg.ScanOnStart)
+	}()
+	go func() {
+		defer wg.Done()
+		poller.Run(ctx, cfg.PollInterval)
+	}()
+	go func() {
+		defer wg.Done()
+		runHousekeeping(ctx, st, limiter, log)
+	}()
+
+	log.Info("mytunes starting",
+		"version", config.Version,
+		"listen", cfg.ListenAddr,
+		"music_root", cfg.MusicRoot,
+		"data_dir", cfg.DataDir,
+		"provider", cfg.ProviderName,
+		"providers", strings.Join(registry.Names(), ","),
+		"scan_interval", cfg.ScanInterval.String(),
+		"poll_interval", cfg.PollInterval.String())
+
+	serveErr := make(chan error, 1)
+	go func() {
+		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serveErr <- err
+			return
+		}
+		serveErr <- nil
+	}()
+
+	select {
+	case err := <-serveErr:
+		if err != nil {
+			return fmt.Errorf("http server: %w", err)
+		}
+	case <-ctx.Done():
+		log.Info("shutdown signal received; draining connections")
+	}
+
+	// Give in-flight requests — including a track someone is mid-way through
+	// streaming — a chance to finish.
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := httpServer.Shutdown(shutdownCtx); err != nil {
+		log.Warn("graceful shutdown timed out", "err", err)
+		_ = httpServer.Close()
+	}
+
+	stop() // release the signal handler so a second Ctrl-C kills us outright
+	wg.Wait()
+	log.Info("mytunes stopped")
+	return nil
+}
+
+// buildRegistry wires up the providers.
+//
+// Adding a provider is one import and one Register call. Nothing else in the
+// service needs to change — that is the whole bargain of the abstraction.
+func buildRegistry(cfg *config.Config) (*provider.Registry, error) {
+	reg := provider.NewRegistry()
+
+	if cfg.LidarrURL != "" && cfg.LidarrAPIKey != "" {
+		p, err := lidarr.New(lidarr.Options{
+			BaseURL:           cfg.LidarrURL,
+			APIKey:            cfg.LidarrAPIKey,
+			RootFolder:        cfg.LidarrRootFolder,
+			QualityProfileID:  cfg.LidarrQualityID,
+			MetadataProfileID: cfg.LidarrMetadataID,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if err := reg.Register(p); err != nil {
+			return nil, err
+		}
+	}
+
+	// The manual provider is always registered: it costs nothing and it means a
+	// deployment with no acquisition backend still accepts requests that the
+	// scanner can satisfy.
+	if err := reg.Register(manual.New()); err != nil {
+		return nil, err
+	}
+
+	if err := reg.SetActive(cfg.ProviderName); err != nil {
+		return nil, err
+	}
+	return reg, nil
+}
+
+// bootstrapAdmin creates the first account from the environment when the users
+// table is empty, and says so loudly in the log.
+func bootstrapAdmin(ctx context.Context, st *store.Store, cfg *config.Config, log *slog.Logger) error {
+	n, err := st.CountUsers(ctx)
+	if err != nil {
+		return fmt.Errorf("counting users: %w", err)
+	}
+	if n > 0 {
+		return nil
+	}
+
+	if cfg.AdminUser == "" || cfg.AdminPassword == "" {
+		log.Warn("no users exist and MYTUNES_ADMIN_USER / MYTUNES_ADMIN_PASSWORD are not set; " +
+			"nobody can log in until an account is created")
+		return nil
+	}
+
+	hash, err := auth.HashPassword(cfg.AdminPassword)
+	if err != nil {
+		return fmt.Errorf("MYTUNES_ADMIN_PASSWORD rejected: %w", err)
+	}
+	user, err := st.CreateUser(ctx, cfg.AdminUser, hash, cfg.AdminUser, true)
+	if err != nil {
+		return fmt.Errorf("creating the bootstrap admin: %w", err)
+	}
+	log.Warn("bootstrapped the first administrator account from the environment",
+		"user_id", user.ID, "username", user.Username,
+		"hint", "unset MYTUNES_ADMIN_PASSWORD once you have logged in")
+	return nil
+}
+
+// runHousekeeping periodically drops expired refresh tokens and stale rate
+// limit counters.
+func runHousekeeping(ctx context.Context, st *store.Store, limiter *auth.LoginLimiter, log *slog.Logger) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			limiter.Sweep()
+			n, err := st.PurgeExpiredRefreshTokens(ctx, time.Now().Add(-7*24*time.Hour))
+			if err != nil {
+				log.WarnContext(ctx, "purging refresh tokens failed", "err", err)
+				continue
+			}
+			if n > 0 {
+				log.InfoContext(ctx, "purged expired refresh tokens", "count", n)
+			}
+		}
+	}
+}
+
+func newLogger(level string) *slog.Logger {
+	var lvl slog.Level
+	switch strings.ToLower(level) {
+	case "debug":
+		lvl = slog.LevelDebug
+	case "warn", "warning":
+		lvl = slog.LevelWarn
+	case "error":
+		lvl = slog.LevelError
+	default:
+		lvl = slog.LevelInfo
+	}
+	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: lvl}))
+}

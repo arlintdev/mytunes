@@ -1,0 +1,327 @@
+//
+//  NowPlayingView.swift
+//  myTunes
+//
+//  Full-screen player: artwork, scrubber, transport, queue.
+//
+
+import AVKit
+import SwiftUI
+
+struct NowPlayingView: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var showingQueue = false
+
+    private var player: PlayerEngine { app.player }
+
+    var body: some View {
+        ZStack {
+            background
+            if let track = player.currentTrack {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 8)
+                    artwork(track)
+                    Spacer(minLength: 16)
+                    titleBlock(track)
+                        .padding(.horizontal, 32)
+                    scrubber
+                        .padding(.horizontal, 32)
+                        .padding(.top, 18)
+                    transport
+                        .padding(.top, 14)
+                    secondaryControls
+                        .padding(.top, 20)
+                        .padding(.horizontal, 36)
+                    Spacer(minLength: 16)
+                }
+                .padding(.bottom, 12)
+            } else {
+                EmptyStateView(
+                    icon: "music.note",
+                    title: "Nothing playing",
+                    message: "Pick something from your library."
+                )
+            }
+        }
+        .presentationDragIndicator(.visible)
+        .sheet(isPresented: $showingQueue) { QueueView() }
+        .overlay(alignment: .top) {
+            if let error = player.lastError {
+                Text(error)
+                    .font(.caption)
+                    .padding(10)
+                    .background(Color.red.opacity(0.2), in: .rect(cornerRadius: 10))
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+            }
+        }
+    }
+
+    // MARK: Pieces
+
+    private var background: some View {
+        ZStack {
+            Theme.background
+            if let track = player.currentTrack {
+                Theme.placeholderGradient(for: "\(track.artist) \(track.album)")
+                    .opacity(0.5)
+                    .blur(radius: 70)
+                    .ignoresSafeArea()
+            }
+        }
+        .ignoresSafeArea()
+    }
+
+    private func artwork(_ track: Track) -> some View {
+        ArtworkView(
+            source: .album(id: track.albumID),
+            seed: "\(track.artist) \(track.album)",
+            size: .lg,
+            cornerRadius: 16
+        )
+        .aspectRatio(1, contentMode: .fit)
+        .frame(maxWidth: 340)
+        .padding(.horizontal, 32)
+        .shadow(color: .black.opacity(0.6), radius: 28, y: 14)
+        .scaleEffect(player.isPlaying ? 1 : 0.94)
+        .animation(.spring(response: 0.45, dampingFraction: 0.8), value: player.isPlaying)
+        .overlay {
+            if player.isBuffering {
+                ProgressView()
+                    .controlSize(.large)
+                    .tint(.white)
+                    .padding(18)
+                    .background(.black.opacity(0.35), in: .circle)
+            }
+        }
+    }
+
+    private func titleBlock(_ track: Track) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(track.title)
+                    .font(.title3.bold())
+                    .foregroundStyle(Theme.primaryText)
+                    .lineLimit(2)
+                Text(track.artist)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.secondaryText)
+                    .lineLimit(1)
+                if let source = player.queueSource {
+                    Text(source)
+                        .font(.caption2)
+                        .foregroundStyle(Theme.tertiaryText)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            Button {
+                Task { await toggleFavorite(track) }
+            } label: {
+                Image(systemName: track.favorite ? "heart.fill" : "heart")
+                    .font(.title3)
+                    .foregroundStyle(track.favorite ? Theme.accent : Theme.secondaryText)
+                    .frame(width: 40, height: 40)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(track.favorite ? "Remove from favourites" : "Add to favourites")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var scrubber: some View {
+        VStack(spacing: 4) {
+            Slider(
+                value: Binding(
+                    get: { player.displayTime },
+                    set: { player.scrubTime = $0 }
+                ),
+                in: 0...max(player.duration, 1),
+                onEditingChanged: { editing in
+                    if editing {
+                        player.scrubTime = player.currentTime
+                        player.isScrubbing = true
+                    } else {
+                        let target = player.scrubTime
+                        player.isScrubbing = false
+                        player.seek(to: target)
+                    }
+                }
+            )
+            .tint(Theme.accent)
+            .accessibilityLabel("Playback position")
+            .accessibilityValue(
+                "\(Int(player.displayTime)) seconds of \(Int(player.duration)) seconds"
+            )
+
+            HStack {
+                Text(player.displayTime.asPlaybackDuration)
+                Spacer()
+                Text("-" + max(0, player.duration - player.displayTime).asPlaybackDuration)
+            }
+            .font(.caption2.monospacedDigit())
+            .foregroundStyle(Theme.tertiaryText)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private var transport: some View {
+        HStack(spacing: 28) {
+            Button { player.previous() } label: {
+                Image(systemName: "backward.fill")
+                    .font(.title)
+                    .frame(width: 54, height: 54)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Theme.primaryText)
+            .accessibilityLabel("Previous track")
+
+            Button { player.togglePlayPause() } label: {
+                ZStack {
+                    Circle().fill(Theme.accentGradient)
+                        .frame(width: 76, height: 76)
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 30, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                .shadow(color: Theme.accent.opacity(0.4), radius: 14, y: 6)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
+
+            Button { player.next() } label: {
+                Image(systemName: "forward.fill")
+                    .font(.title)
+                    .frame(width: 54, height: 54)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(player.hasNext ? Theme.primaryText : Theme.tertiaryText)
+            .disabled(!player.hasNext)
+            .accessibilityLabel("Next track")
+        }
+    }
+
+    private var secondaryControls: some View {
+        HStack {
+            Button { player.toggleShuffle() } label: {
+                Image(systemName: "shuffle")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(player.isShuffled ? Theme.accent : Theme.secondaryText)
+            .accessibilityLabel("Shuffle")
+            .accessibilityValue(player.isShuffled ? "On" : "Off")
+
+            Spacer()
+
+            AirPlayButton()
+                .frame(width: 44, height: 44)
+                .accessibilityLabel("AirPlay and output device")
+
+            Spacer()
+
+            Button { showingQueue = true } label: {
+                Image(systemName: "list.bullet")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Theme.secondaryText)
+            .accessibilityLabel("Up next")
+            .accessibilityHint("\(player.upNext.count) tracks queued")
+
+            Spacer()
+
+            Button { player.cycleRepeatMode() } label: {
+                Image(systemName: player.repeatMode.systemImage)
+                    .font(.subheadline.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(player.repeatMode == .off ? Theme.secondaryText : Theme.accent)
+            .accessibilityLabel(player.repeatMode.accessibilityLabel)
+        }
+    }
+
+    private func toggleFavorite(_ track: Track) async {
+        let newValue = !track.favorite
+        try? await app.api.setFavorite(trackID: track.id, favorite: newValue)
+        player.updateFavorite(trackID: track.id, favorite: newValue)
+    }
+}
+
+// MARK: - Queue
+
+struct QueueView: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    private var player: PlayerEngine { app.player }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let current = player.currentTrack {
+                    Section("Playing") {
+                        TrackRow(
+                            track: current,
+                            showsArtwork: true,
+                            isCurrent: true,
+                            onPlay: { player.resume() }
+                        )
+                    }
+                }
+                Section("Up Next") {
+                    if player.upNext.isEmpty {
+                        Text("Nothing queued.")
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+                    ForEach(Array(player.upNext.enumerated()), id: \.offset) { offset, track in
+                        TrackRow(
+                            track: track,
+                            showsArtwork: true,
+                            onPlay: {
+                                if let index = player.queue.firstIndex(of: track) {
+                                    player.play(at: index)
+                                }
+                            }
+                        )
+                    }
+                    .onDelete { player.removeFromQueue(atOffsets: $0) }
+                    .onMove { player.moveInUpNext(fromOffsets: $0, toOffset: $1) }
+                }
+            }
+            .navigationTitle("Queue")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { EditButton() }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - AirPlay
+
+/// `AVRoutePickerView` has no SwiftUI equivalent.
+struct AirPlayButton: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.activeTintColor = UIColor(Theme.accent)
+        view.tintColor = UIColor(Theme.secondaryText)
+        view.prioritizesVideoDevices = false
+        return view
+    }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}

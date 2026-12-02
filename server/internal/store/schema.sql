@@ -1,0 +1,131 @@
+-- myTunes schema.
+--
+-- Note what is NOT here: no Lidarr ids, no provider-specific columns beyond an
+-- opaque provider name and an opaque handle string. The library tables know
+-- nothing about how audio arrived, which is what makes the library playable
+-- when the provider is gone.
+
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS users (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    username      TEXT    NOT NULL,
+    password_hash TEXT    NOT NULL,
+    display_name  TEXT    NOT NULL DEFAULT '',
+    is_admin      INTEGER NOT NULL DEFAULT 0,
+    created_at    TEXT    NOT NULL
+);
+-- Usernames are case-insensitively unique: "Austin" and "austin" are one account.
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_unique ON users (username COLLATE NOCASE);
+
+CREATE TABLE IF NOT EXISTS refresh_tokens (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    token_hash TEXT    NOT NULL UNIQUE,
+    expires_at TEXT    NOT NULL,
+    created_at TEXT    NOT NULL,
+    revoked_at TEXT
+);
+CREATE INDEX IF NOT EXISTS refresh_tokens_user ON refresh_tokens (user_id);
+
+CREATE TABLE IF NOT EXISTS artists (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL,
+    art_path   TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS artists_name_unique ON artists (name COLLATE NOCASE);
+
+CREATE TABLE IF NOT EXISTS albums (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    artist_id INTEGER NOT NULL REFERENCES artists (id) ON DELETE CASCADE,
+    title     TEXT    NOT NULL,
+    year      INTEGER,
+    art_path  TEXT    NOT NULL DEFAULT '',
+    added_at  TEXT    NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS albums_artist_title_unique
+    ON albums (artist_id, title COLLATE NOCASE);
+
+CREATE TABLE IF NOT EXISTS tracks (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    album_id   INTEGER NOT NULL REFERENCES albums (id) ON DELETE CASCADE,
+    title      TEXT    NOT NULL,
+    artist     TEXT    NOT NULL DEFAULT '',
+    disc       INTEGER NOT NULL DEFAULT 1,
+    number     INTEGER NOT NULL DEFAULT 0,
+    duration_s INTEGER NOT NULL DEFAULT 0,
+    format     TEXT    NOT NULL DEFAULT '',
+    bitrate    INTEGER NOT NULL DEFAULT 0,
+    size       INTEGER NOT NULL DEFAULT 0,
+    path       TEXT    NOT NULL UNIQUE,
+    mtime      TEXT    NOT NULL DEFAULT '',
+    scanned_at TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS tracks_album ON tracks (album_id, disc, number, title);
+CREATE INDEX IF NOT EXISTS tracks_title ON tracks (title COLLATE NOCASE);
+
+CREATE TABLE IF NOT EXISTS requests (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id             INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    ref                 TEXT    NOT NULL,
+    provider            TEXT    NOT NULL,
+    provider_request_id TEXT    NOT NULL DEFAULT '',
+    artist              TEXT    NOT NULL DEFAULT '',
+    title               TEXT    NOT NULL DEFAULT '',
+    year                INTEGER,
+    remote_art_url      TEXT    NOT NULL DEFAULT '',
+    note                TEXT    NOT NULL DEFAULT '',
+    status              TEXT    NOT NULL,
+    progress            REAL,
+    status_detail        TEXT   NOT NULL DEFAULT '',
+    error               TEXT,
+    album_id            INTEGER REFERENCES albums (id) ON DELETE SET NULL,
+    created_at          TEXT    NOT NULL,
+    updated_at          TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS requests_user_status ON requests (user_id, status);
+-- One *open* request per (user, ref); closed ones may repeat, so the partial
+-- index is what enforces the 409 in §4 without blocking a retry after failure.
+CREATE UNIQUE INDEX IF NOT EXISTS requests_open_unique
+    ON requests (user_id, ref)
+    WHERE status NOT IN ('available', 'failed', 'cancelled');
+
+CREATE TABLE IF NOT EXISTS playlists (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    name       TEXT    NOT NULL,
+    created_at TEXT    NOT NULL,
+    updated_at TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS playlists_user ON playlists (user_id, name COLLATE NOCASE);
+
+CREATE TABLE IF NOT EXISTS playlist_tracks (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    playlist_id INTEGER NOT NULL REFERENCES playlists (id) ON DELETE CASCADE,
+    track_id    INTEGER NOT NULL REFERENCES tracks (id) ON DELETE CASCADE,
+    position    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS playlist_tracks_order ON playlist_tracks (playlist_id, position);
+
+CREATE TABLE IF NOT EXISTS favorites (
+    user_id    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    track_id   INTEGER NOT NULL REFERENCES tracks (id) ON DELETE CASCADE,
+    created_at TEXT    NOT NULL,
+    PRIMARY KEY (user_id, track_id)
+);
+
+CREATE TABLE IF NOT EXISTS history (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id   INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    track_id  INTEGER NOT NULL REFERENCES tracks (id) ON DELETE CASCADE,
+    played_at TEXT    NOT NULL,
+    ms_played INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS history_user_time ON history (user_id, played_at DESC);
+
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);

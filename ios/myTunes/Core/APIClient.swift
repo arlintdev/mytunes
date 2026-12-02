@@ -1,0 +1,524 @@
+//
+//  APIClient.swift
+//  myTunes
+//
+//  The one place in the app that knows about HTTP, bearer tokens, JSON and the
+//  stream-token query parameter. An actor, so the token-refresh and
+//  stream-token caches need no locks.
+//
+//  Implements docs/API.md v1.
+//
+
+import Foundation
+import OSLog
+
+private let log = Logger(subsystem: "dev.notdone.mytunes", category: "api")
+
+actor APIClient: MyTunesAPI {
+
+    // MARK: Stored state
+
+    private let serverURL: URL
+    private let apiBase: URL
+    private let session: URLSession
+    private let keychain: KeychainStore
+
+    private var credentials: StoredCredentials?
+    /// De-duplicates concurrent refreshes: twenty requests that all 401 at once
+    /// must produce one `/auth/refresh` call, not twenty.
+    private var refreshTask: Task<StoredCredentials, Error>?
+
+    private var streamToken: String?
+    private var streamTokenExpiry: Date?
+    private var streamTokenTask: Task<String, Error>?
+
+    // MARK: Init
+
+    init(serverURL: URL, keychain: KeychainStore = KeychainStore(), session: URLSession? = nil) {
+        self.serverURL = serverURL
+        self.apiBase = serverURL.apiBase
+        self.keychain = keychain
+        if let session {
+            self.session = session
+        } else {
+            let config = URLSessionConfiguration.default
+            config.waitsForConnectivity = true
+            config.timeoutIntervalForRequest = 30
+            config.httpAdditionalHeaders = ["Accept": "application/json"]
+            self.session = URLSession(configuration: config)
+        }
+        self.credentials = keychain.load(for: serverURL)
+    }
+
+    // MARK: - Coders
+
+    private static let decoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .custom { decoder in
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            if let date = ISO8601DateFormatter.withFractionalSeconds.date(from: raw) { return date }
+            if let date = ISO8601DateFormatter.plain.date(from: raw) { return date }
+            throw DecodingError.dataCorruptedError(
+                in: try decoder.singleValueContainer(),
+                debugDescription: "Not an RFC 3339 timestamp: \(raw)"
+            )
+        }
+        return d
+    }()
+
+    private static let encoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.dateEncodingStrategy = .custom { date, encoder in
+            var c = encoder.singleValueContainer()
+            try c.encode(ISO8601DateFormatter.withFractionalSeconds.string(from: date))
+        }
+        return e
+    }()
+
+    // MARK: - Request plumbing
+
+    private enum Method: String {
+        case get = "GET", post = "POST", put = "PUT", patch = "PATCH", delete = "DELETE"
+    }
+
+    private func makeURL(_ path: String, query: [URLQueryItem] = []) -> URL {
+        var url = apiBase.appending(path: path)
+        let items = query.filter { $0.value?.isEmpty == false }
+        if !items.isEmpty { url = url.appending(queryItems: items) }
+        return url
+    }
+
+    /// Performs the request, refreshing the access token and retrying exactly
+    /// once on a 401.
+    private func perform(
+        _ method: Method,
+        _ path: String,
+        query: [URLQueryItem] = [],
+        body: (any Encodable & Sendable)? = nil,
+        authorized: Bool = true,
+        allowRetry: Bool = true
+    ) async throws -> (Data, HTTPURLResponse) {
+
+        var request = URLRequest(url: makeURL(path, query: query))
+        request.httpMethod = method.rawValue
+        if let body {
+            request.httpBody = try Self.encoder.encode(body)
+            request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        }
+        if authorized {
+            let token = try await validAccessToken()
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch let error as URLError where error.code == .cancelled {
+            throw APIError.cancelled
+        } catch {
+            throw APIError.transport(error.localizedDescription)
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.transport("Non-HTTP response")
+        }
+
+        if http.statusCode == 401, authorized, allowRetry {
+            log.debug("401 on \(path, privacy: .public); refreshing access token")
+            _ = try await refreshCredentials()
+            return try await perform(
+                method, path, query: query, body: body,
+                authorized: authorized, allowRetry: false
+            )
+        }
+
+        guard (200..<300).contains(http.statusCode) else {
+            throw Self.error(from: data, status: http.statusCode)
+        }
+        return (data, http)
+    }
+
+    private static func error(from data: Data, status: Int) -> APIError {
+        if let envelope = try? decoder.decode(ServerErrorEnvelope.self, from: data) {
+            return .server(
+                status: status,
+                code: APIErrorCode(rawValue: envelope.error.code) ?? .unknown,
+                message: envelope.error.message
+            )
+        }
+        return .unexpectedStatus(status)
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        do {
+            return try Self.decoder.decode(type, from: data)
+        } catch {
+            log.error("Decode failure for \(String(describing: type), privacy: .public): \(error)")
+            throw APIError.decoding(String(describing: error))
+        }
+    }
+
+    private func send<T: Decodable>(
+        _ method: Method,
+        _ path: String,
+        query: [URLQueryItem] = [],
+        body: (any Encodable & Sendable)? = nil,
+        authorized: Bool = true,
+        as type: T.Type
+    ) async throws -> T {
+        let (data, _) = try await perform(method, path, query: query, body: body, authorized: authorized)
+        return try decode(type, from: data)
+    }
+
+    @discardableResult
+    private func sendNoContent(
+        _ method: Method,
+        _ path: String,
+        query: [URLQueryItem] = [],
+        body: (any Encodable & Sendable)? = nil
+    ) async throws -> HTTPURLResponse {
+        let (_, http) = try await perform(method, path, query: query, body: body)
+        return http
+    }
+
+    // MARK: - Token lifecycle
+
+    private func validAccessToken() async throws -> String {
+        guard let credentials else { throw APIError.notAuthenticated }
+        if credentials.isAccessTokenFresh { return credentials.accessToken }
+        return try await refreshCredentials().accessToken
+    }
+
+    private func refreshCredentials() async throws -> StoredCredentials {
+        if let refreshTask { return try await refreshTask.value }
+
+        guard let refreshToken = credentials?.refreshToken else {
+            throw APIError.notAuthenticated
+        }
+
+        let task = Task<StoredCredentials, Error> { [apiBase, session] in
+            struct Payload: Encodable, Sendable { let refresh_token: String }
+            var request = URLRequest(url: apiBase.appending(path: "auth/refresh"))
+            request.httpMethod = "POST"
+            request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try Self.encoder.encode(Payload(refresh_token: refreshToken))
+
+            let data: Data
+            let response: URLResponse
+            do {
+                (data, response) = try await session.data(for: request)
+            } catch {
+                throw APIError.transport(error.localizedDescription)
+            }
+            guard let http = response as? HTTPURLResponse else {
+                throw APIError.transport("Non-HTTP response")
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                // A rejected refresh token is terminal: the user must log in.
+                throw http.statusCode == 401 || http.statusCode == 403
+                    ? APIError.sessionExpired
+                    : Self.error(from: data, status: http.statusCode)
+            }
+            let session = try Self.decoder.decode(AuthSession.self, from: data)
+            return StoredCredentials(session: session)
+        }
+        refreshTask = task
+
+        defer { refreshTask = nil }
+        do {
+            let fresh = try await task.value
+            store(fresh)
+            return fresh
+        } catch {
+            if (error as? APIError)?.isUnauthorized == true { clearCredentials() }
+            throw error
+        }
+    }
+
+    private func store(_ credentials: StoredCredentials) {
+        self.credentials = credentials
+        keychain.save(credentials, for: serverURL)
+    }
+
+    private func clearCredentials() {
+        credentials = nil
+        streamToken = nil
+        streamTokenExpiry = nil
+        keychain.delete(for: serverURL)
+    }
+
+    // MARK: - MyTunesAPI: auth
+
+    func login(username: String, password: String) async throws -> User {
+        struct Payload: Encodable, Sendable {
+            let username: String
+            let password: String
+        }
+        let (data, _) = try await perform(
+            .post, "auth/login",
+            body: Payload(username: username, password: password),
+            authorized: false
+        )
+        let session = try decode(AuthSession.self, from: data)
+        store(StoredCredentials(session: session))
+        // Warm the stream token so the first tap on a track plays immediately.
+        Task { [weak self] in _ = try? await self?.currentStreamToken() }
+        return session.user
+    }
+
+    func logout() async {
+        if let refreshToken = credentials?.refreshToken {
+            struct Payload: Encodable, Sendable { let refresh_token: String }
+            _ = try? await perform(
+                .post, "auth/logout",
+                body: Payload(refresh_token: refreshToken),
+                authorized: true, allowRetry: false
+            )
+        }
+        clearCredentials()
+    }
+
+    func currentUser() async -> User? { credentials?.user }
+
+    func restoreSession() async throws -> User? {
+        guard credentials != nil else { return nil }
+        let user = try await send(.get, "me", as: User.self)
+        if var credentials {
+            credentials.user = user
+            store(credentials)
+        }
+        return user
+    }
+
+    func health() async throws -> Health {
+        try await send(.get, "healthz", authorized: false, as: Health.self)
+    }
+
+    // MARK: - MyTunesAPI: search & requests
+
+    func search(query: String, scope: SearchScope, limit: Int) async throws -> [SearchResult] {
+        let items = [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "type", value: scope.rawValue),
+            URLQueryItem(name: "limit", value: String(min(max(limit, 1), 100))),
+        ]
+        return try await send(.get, "search", query: items, as: SearchEnvelope.self).results
+    }
+
+    func createRequest(ref: String, note: String?) async throws -> MusicRequest {
+        struct Payload: Encodable, Sendable {
+            let ref: String
+            let note: String?
+        }
+        return try await send(
+            .post, "requests",
+            body: Payload(ref: ref, note: note),
+            as: MusicRequest.self
+        )
+    }
+
+    func requests(status: RequestStatus?, limit: Int, offset: Int) async throws -> Page<MusicRequest> {
+        let items = [
+            URLQueryItem(name: "status", value: status?.rawValue),
+            URLQueryItem(name: "limit", value: String(limit)),
+            URLQueryItem(name: "offset", value: String(offset)),
+        ]
+        let envelope = try await send(.get, "requests", query: items, as: RequestsEnvelope.self)
+        return Page(items: envelope.requests, total: envelope.total)
+    }
+
+    func cancelRequest(id: Int) async throws {
+        try await sendNoContent(.delete, "requests/\(id)")
+    }
+
+    // MARK: - MyTunesAPI: library
+
+    func artists(limit: Int, offset: Int) async throws -> Page<Artist> {
+        try await send(.get, "library/artists", query: paging(limit, offset), as: Page<Artist>.self)
+    }
+
+    func artist(id: Int) async throws -> ArtistDetail {
+        try await send(.get, "library/artists/\(id)", as: ArtistDetail.self)
+    }
+
+    func albums(artistID: Int?, sort: AlbumSort, limit: Int, offset: Int) async throws -> Page<Album> {
+        var items = paging(limit, offset)
+        items.append(URLQueryItem(name: "sort", value: sort.rawValue))
+        if let artistID { items.append(URLQueryItem(name: "artist_id", value: String(artistID))) }
+        return try await send(.get, "library/albums", query: items, as: Page<Album>.self)
+    }
+
+    func album(id: Int) async throws -> AlbumDetail {
+        try await send(.get, "library/albums/\(id)", as: AlbumDetail.self)
+    }
+
+    func tracks(
+        albumID: Int?, artistID: Int?, query: String?, limit: Int, offset: Int
+    ) async throws -> Page<Track> {
+        var items = paging(limit, offset)
+        if let albumID { items.append(URLQueryItem(name: "album_id", value: String(albumID))) }
+        if let artistID { items.append(URLQueryItem(name: "artist_id", value: String(artistID))) }
+        if let query, !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
+        return try await send(.get, "library/tracks", query: items, as: Page<Track>.self)
+    }
+
+    func favorites(limit: Int, offset: Int) async throws -> Page<Track> {
+        try await send(.get, "library/favorites", query: paging(limit, offset), as: Page<Track>.self)
+    }
+
+    func setFavorite(trackID: Int, favorite: Bool) async throws {
+        struct Payload: Encodable, Sendable { let favorite: Bool }
+        try await sendNoContent(.put, "tracks/\(trackID)/favorite", body: Payload(favorite: favorite))
+    }
+
+    // MARK: - MyTunesAPI: playlists
+
+    func playlists(limit: Int, offset: Int) async throws -> Page<Playlist> {
+        try await send(.get, "playlists", query: paging(limit, offset), as: Page<Playlist>.self)
+    }
+
+    func playlist(id: Int) async throws -> PlaylistDetail {
+        try await send(.get, "playlists/\(id)", as: PlaylistDetail.self)
+    }
+
+    func createPlaylist(name: String) async throws -> Playlist {
+        struct Payload: Encodable, Sendable { let name: String }
+        return try await send(.post, "playlists", body: Payload(name: name), as: Playlist.self)
+    }
+
+    func renamePlaylist(id: Int, name: String) async throws -> Playlist {
+        struct Payload: Encodable, Sendable { let name: String }
+        return try await send(.patch, "playlists/\(id)", body: Payload(name: name), as: Playlist.self)
+    }
+
+    func deletePlaylist(id: Int) async throws {
+        try await sendNoContent(.delete, "playlists/\(id)")
+    }
+
+    func addTracks(playlistID: Int, trackIDs: [Int], position: Int?) async throws {
+        struct Payload: Encodable, Sendable {
+            let track_ids: [Int]
+            let position: Int?
+        }
+        try await sendNoContent(
+            .post, "playlists/\(playlistID)/tracks",
+            body: Payload(track_ids: trackIDs, position: position)
+        )
+    }
+
+    func removeTrack(playlistID: Int, trackID: Int) async throws {
+        try await sendNoContent(.delete, "playlists/\(playlistID)/tracks/\(trackID)")
+    }
+
+    func reorderPlaylist(id: Int, trackIDs: [Int]) async throws {
+        struct Payload: Encodable, Sendable { let track_ids: [Int] }
+        try await sendNoContent(.put, "playlists/\(id)/order", body: Payload(track_ids: trackIDs))
+    }
+
+    // MARK: - MyTunesAPI: history
+
+    func recordPlay(trackID: Int, playedAt: Date, msPlayed: Int) async {
+        struct Payload: Encodable, Sendable {
+            let track_id: Int
+            let played_at: Date
+            let ms_played: Int
+        }
+        // Fire and forget by contract; a dropped scrobble must never surface.
+        _ = try? await perform(
+            .post, "history",
+            body: Payload(track_id: trackID, played_at: playedAt, ms_played: msPlayed)
+        )
+    }
+
+    // MARK: - MyTunesAPI: media URLs
+
+    /// `POST /stream-token`, cached until shortly before expiry.
+    private func currentStreamToken() async throws -> String {
+        if let streamToken, let streamTokenExpiry, streamTokenExpiry.timeIntervalSinceNow > 60 {
+            return streamToken
+        }
+        if let streamTokenTask { return try await streamTokenTask.value }
+
+        let task = Task<String, Error> { [weak self] in
+            guard let self else { throw APIError.cancelled }
+            let response = try await self.send(.post, "stream-token", as: StreamTokenResponse.self)
+            return await self.adopt(response)
+        }
+        streamTokenTask = task
+        defer { streamTokenTask = nil }
+        return try await task.value
+    }
+
+    private func adopt(_ response: StreamTokenResponse) -> String {
+        streamToken = response.token
+        streamTokenExpiry = Date().addingTimeInterval(TimeInterval(response.expiresIn))
+        return response.token
+    }
+
+    func invalidateStreamToken() async {
+        streamToken = nil
+        streamTokenExpiry = nil
+    }
+
+    func streamURL(for track: Track) async throws -> URL {
+        let token = try await currentStreamToken()
+        guard let url = mediaURL(forPath: track.streamURL, token: token, size: nil) else {
+            throw APIError.transport("Could not build a stream URL for track \(track.id)")
+        }
+        return url
+    }
+
+    func artworkURL(albumID: Int, size: ArtSize) async -> URL? {
+        guard let token = try? await currentStreamToken() else { return nil }
+        return mediaURL(forPath: "/api/v1/albums/\(albumID)/art", token: token, size: size)
+    }
+
+    func artworkURL(path: String?, size: ArtSize) async -> URL? {
+        guard let path, !path.isEmpty else { return nil }
+        // Provider artwork (search results) is an absolute third-party URL and
+        // takes no myTunes token.
+        if path.hasPrefix("http://") || path.hasPrefix("https://") {
+            return URL(string: path)
+        }
+        guard let token = try? await currentStreamToken() else { return nil }
+        return mediaURL(forPath: path, token: token, size: size)
+    }
+
+    /// Media paths in the contract are server-root relative (they already carry
+    /// `/api/v1`), so they hang off the server URL rather than the API base.
+    private func mediaURL(forPath path: String, token: String, size: ArtSize?) -> URL? {
+        guard var components = URLComponents(
+            url: serverURL.appending(path: path.hasPrefix("/") ? String(path.dropFirst()) : path),
+            resolvingAgainstBaseURL: false
+        ) else { return nil }
+        var query = components.queryItems ?? []
+        query.append(URLQueryItem(name: "token", value: token))
+        if let size { query.append(URLQueryItem(name: "size", value: size.rawValue)) }
+        components.queryItems = query
+        return components.url
+    }
+
+    private func paging(_ limit: Int, _ offset: Int) -> [URLQueryItem] {
+        [
+            URLQueryItem(name: "limit", value: String(limit)),
+            URLQueryItem(name: "offset", value: String(offset)),
+        ]
+    }
+}
+
+// MARK: - Date formatters
+
+extension ISO8601DateFormatter {
+    static let withFractionalSeconds: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    static let plain: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+}

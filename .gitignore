@@ -1,0 +1,12 @@
+# Build output
+/server/mytunes
+/server/bin/
+
+# Local runtime data
+/server/.data/
+*.db
+*.db-wal
+*.db-shm
+
+# macOS
+.DS_Store

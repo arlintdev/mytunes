@@ -1,0 +1,230 @@
+// Package config loads myTunes configuration from the environment.
+//
+// Required values have no defaults and cause a loud failure at startup; in
+// particular there is deliberately no fallback JWT secret, because booting with
+// a well-known signing key would silently let anyone mint access tokens.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Config is the fully resolved runtime configuration.
+type Config struct {
+	// HTTP
+	ListenAddr string
+
+	// Storage
+	MusicRoot string
+	DataDir   string
+
+	// Derived from DataDir.
+	DBPath       string
+	ArtworkCache string
+
+	// Secrets
+	JWTSecret    []byte
+	StreamSecret []byte
+
+	// Token lifetimes
+	AccessTokenTTL  time.Duration
+	RefreshTokenTTL time.Duration
+	StreamTokenTTL  time.Duration
+
+	// Library scanner
+	ScanInterval time.Duration
+	ScanOnStart  bool
+
+	// Provider reconciliation
+	PollInterval time.Duration
+
+	// Active acquisition provider ("lidarr" or "manual").
+	ProviderName string
+
+	// Lidarr provider
+	LidarrURL        string
+	LidarrAPIKey     string
+	LidarrRootFolder string
+	LidarrQualityID  int
+	LidarrMetadataID int
+
+	// Admin bootstrap (optional; only used when the users table is empty).
+	AdminUser     string
+	AdminPassword string
+
+	LogLevel string
+}
+
+// Version is the service version reported by GET /healthz.
+const Version = "0.1.0"
+
+const envPrefix = "MYTUNES_"
+
+// Load reads configuration from the process environment.
+//
+// Every variable is prefixed MYTUNES_ except the Lidarr credentials, which also
+// accept the unprefixed LIDARR_URL / LIDARR_API_KEY spellings commonly used in
+// *arr docker-compose stacks.
+func Load() (*Config, error) {
+	var missing []string
+
+	c := &Config{
+		ListenAddr:       envStr("LISTEN_ADDR", ":8080"),
+		MusicRoot:        envStr("MUSIC_ROOT", "/mnt/media/music"),
+		DataDir:          envStr("DATA_DIR", "/var/lib/mytunes"),
+		AccessTokenTTL:   15 * time.Minute,
+		RefreshTokenTTL:  30 * 24 * time.Hour,
+		StreamTokenTTL:   time.Hour,
+		ProviderName:     envStr("PROVIDER", "lidarr"),
+		LidarrRootFolder: envStr("LIDARR_ROOT_FOLDER", ""),
+		AdminUser:        envStr("ADMIN_USER", ""),
+		AdminPassword:    envStr("ADMIN_PASSWORD", ""),
+		LogLevel:         envStr("LOG_LEVEL", "info"),
+		ScanOnStart:      envBool("SCAN_ON_START", true),
+	}
+
+	// Lidarr credentials accept both spellings.
+	c.LidarrURL = strings.TrimRight(firstNonEmpty(envStr("LIDARR_URL", ""), os.Getenv("LIDARR_URL")), "/")
+	c.LidarrAPIKey = firstNonEmpty(envStr("LIDARR_API_KEY", ""), os.Getenv("LIDARR_API_KEY"))
+
+	secret := envStr("JWT_SECRET", "")
+	if secret == "" {
+		missing = append(missing, envPrefix+"JWT_SECRET")
+	} else if len(secret) < 16 {
+		return nil, fmt.Errorf("%sJWT_SECRET must be at least 16 characters", envPrefix)
+	}
+	c.JWTSecret = []byte(secret)
+
+	// Stream tokens get their own key by default so that a leaked media URL can
+	// never be reused against the JSON API, even if the HMAC construction is
+	// ever found to be malleable.
+	if s := envStr("STREAM_SECRET", ""); s != "" {
+		c.StreamSecret = []byte(s)
+	} else {
+		c.StreamSecret = []byte(secret + "|stream")
+	}
+
+	var err error
+	if c.ScanInterval, err = envDur("SCAN_INTERVAL", time.Hour); err != nil {
+		return nil, err
+	}
+	if c.PollInterval, err = envDur("POLL_INTERVAL", 30*time.Second); err != nil {
+		return nil, err
+	}
+	if c.LidarrQualityID, err = envInt("LIDARR_QUALITY_PROFILE_ID", 1); err != nil {
+		return nil, err
+	}
+	if c.LidarrMetadataID, err = envInt("LIDARR_METADATA_PROFILE_ID", 1); err != nil {
+		return nil, err
+	}
+
+	if c.MusicRoot == "" {
+		missing = append(missing, envPrefix+"MUSIC_ROOT")
+	}
+	if c.DataDir == "" {
+		missing = append(missing, envPrefix+"DATA_DIR")
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("missing required configuration: %s", strings.Join(missing, ", "))
+	}
+
+	switch c.ProviderName {
+	case "lidarr":
+		if c.LidarrURL == "" || c.LidarrAPIKey == "" {
+			return nil, errors.New("provider \"lidarr\" requires " + envPrefix + "LIDARR_URL and " + envPrefix + "LIDARR_API_KEY (set " + envPrefix + "PROVIDER=manual to run without it)")
+		}
+	case "manual":
+	default:
+		return nil, fmt.Errorf("unknown %sPROVIDER %q (known: lidarr, manual)", envPrefix, c.ProviderName)
+	}
+
+	if c.MusicRoot, err = filepath.Abs(c.MusicRoot); err != nil {
+		return nil, fmt.Errorf("resolving music root: %w", err)
+	}
+	if c.DataDir, err = filepath.Abs(c.DataDir); err != nil {
+		return nil, fmt.Errorf("resolving data dir: %w", err)
+	}
+	c.DBPath = filepath.Join(c.DataDir, "mytunes.db")
+	c.ArtworkCache = filepath.Join(c.DataDir, "artwork")
+
+	return c, nil
+}
+
+// EnsureDirs creates the data directory tree and verifies the music root is
+// readable. The music root is only required to be readable, never writable.
+func (c *Config) EnsureDirs() error {
+	for _, d := range []string{c.DataDir, c.ArtworkCache} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return fmt.Errorf("creating %s: %w", d, err)
+		}
+	}
+	fi, err := os.Stat(c.MusicRoot)
+	if err != nil {
+		return fmt.Errorf("music root %s: %w", c.MusicRoot, err)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("music root %s is not a directory", c.MusicRoot)
+	}
+	return nil
+}
+
+func envStr(key, def string) string {
+	if v, ok := os.LookupEnv(envPrefix + key); ok {
+		return v
+	}
+	return def
+}
+
+func envInt(key string, def int) (int, error) {
+	v := envStr(key, "")
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, fmt.Errorf("%s%s: %w", envPrefix, key, err)
+	}
+	return n, nil
+}
+
+func envBool(key string, def bool) bool {
+	v := envStr(key, "")
+	if v == "" {
+		return def
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return def
+	}
+	return b
+}
+
+func envDur(key string, def time.Duration) (time.Duration, error) {
+	v := envStr(key, "")
+	if v == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return 0, fmt.Errorf("%s%s: %w", envPrefix, key, err)
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("%s%s must be positive", envPrefix, key)
+	}
+	return d, nil
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
