@@ -24,6 +24,26 @@
 	<true/>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<!--
+	  A myTunes server on the LAN is reached over plain http at an address like
+	  http://192.168.1.10:8097. App Transport Security blocks cleartext to a
+	  private IP by default, so a LAN server would fail with no useful error.
+	  (The simulator does not show this: loopback is exempt from ATS, so
+	  http://localhost works even without this key.)
+
+	  NSAllowsLocalNetworking relaxes ATS for local addresses only. Connections
+	  to the public internet still require HTTPS, so a server reached through a
+	  tunnel or reverse proxy keeps full transport security. This is the narrow
+	  exception, NOT NSAllowsArbitraryLoads.
+	-->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<!-- iOS prompts before an app may talk to devices on the local network. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>myTunes connects to your music server on this network.</string>
 	<!-- Playback must survive the screen locking. -->
 	<key>UIBackgroundModes</key>
 	<array>
