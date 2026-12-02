@@ -123,6 +123,10 @@ func (s *Server) Handler() http.Handler {
 	}
 
 	api("GET", "/me", s.handleMe)
+	// What changed since the client last looked, per area. Polled cheaply by
+	// the apps so a list edited elsewhere — by an agent, another device, a
+	// finishing download — updates without being reopened. See sync.go.
+	api("GET", "/sync", s.handleSync)
 	api("POST", "/stream-token", s.handleStreamToken)
 
 	// Provider discovery. The client reads this after login and on resume and

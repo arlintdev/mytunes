@@ -316,6 +316,10 @@ actor APIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
         }
     }
 
+    func syncState() async throws -> SyncState {
+        try await send(.get, "sync", as: SyncState.self)
+    }
+
     func exchangeOIDC(code: String, verifier: String) async throws -> User {
         struct Payload: Encodable, Sendable {
             let code: String

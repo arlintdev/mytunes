@@ -42,6 +42,7 @@ struct MacRootView: View {
         // The heartbeat, for as long as this window is up. On iOS this hangs
         // off the signed-in view; the Mac has one window that is the app.
         .task { app.handoff.start() }
+        .task { app.live.start() }
         .onChange(of: app.player.currentTrack?.id) { _, _ in app.handoff.reportNow() }
         .onChange(of: app.player.isPlaying) { _, _ in app.handoff.reportNow() }
         // The phone re-reads the provider list when the app returns to the
@@ -51,6 +52,7 @@ struct MacRootView: View {
         .onChange(of: activeState) { _, state in
             guard state == .key else { return }
             Task { await app.applicationDidBecomeActive() }
+            app.live.checkNow()
         }
     }
 }

@@ -210,3 +210,13 @@ func decorateTracks(tracks []model.Track) {
 		tracks[i].StreamURL = trackStreamURL(tracks[i].ID)
 	}
 }
+
+func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) error {
+	state, err := s.Store.SyncState(r.Context(), mustUser(r).ID)
+	if err != nil {
+		return apierr.Internal(err, "reading the sync state failed")
+	}
+	// Never cached: the whole point is a fresh answer every time it is asked.
+	w.Header().Set("Cache-Control", "no-store")
+	return writeJSON(w, http.StatusOK, state)
+}

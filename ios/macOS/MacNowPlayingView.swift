@@ -114,6 +114,10 @@ struct MacNowPlayingView: View {
                     }
                 }
                 Spacer(minLength: 0)
+                MacAirPlayButton(player: player.routingPlayer)
+                    .frame(width: 32, height: 32)
+                    .help("AirPlay")
+                    .accessibilityLabel("AirPlay and output device")
                 Button {
                     Task { await app.setFavorite(track, to: !track.favorite) }
                 } label: {

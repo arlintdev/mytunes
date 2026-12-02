@@ -95,6 +95,10 @@ struct AlbumDetailView: View {
             }
             await model?.load()
         }
+        // Changed elsewhere — an agent, another device, a finished request —
+        // while this screen is open: show it. See LiveUpdates.
+        .onChange(of: app.live.library) { _, _ in Task { await model?.reload() } }
+        .onChange(of: app.live.favorites) { _, _ in Task { await model?.reload() } }
     }
 
     private var header: some View {

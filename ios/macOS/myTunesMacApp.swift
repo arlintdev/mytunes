@@ -48,6 +48,13 @@ struct myTunesMacApp: App {
             // offered rather than offered and broken.
             CommandGroup(replacing: .newItem) {}
             CommandGroup(replacing: .appSettings) { MacSettingsCommand() }
+            // A Mac list has no pull-to-refresh. Lists already update on their
+            // own when something changes (LiveUpdates); this is for being sure.
+            CommandGroup(before: .toolbar) {
+                Button("Refresh") { app.live.refreshAll() }
+                    .keyboardShortcut("r", modifiers: .command)
+                Divider()
+            }
             PlaybackCommands(app: app)
         }
 

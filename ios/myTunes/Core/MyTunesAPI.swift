@@ -21,6 +21,8 @@ protocol MyTunesAPI: AnyObject, Sendable, OfflineSource {
     /// Completes an OIDC sign-in: trades the one-time code the server sent
     /// back, with the PKCE verifier only this process has, for a session.
     func exchangeOIDC(code: String, verifier: String) async throws -> User
+    /// A fingerprint per area, for noticing changes made elsewhere (§17).
+    func syncState() async throws -> SyncState
     func logout() async
     func currentUser() async -> User?
     func restoreSession() async throws -> User?
@@ -204,6 +206,12 @@ extension MyTunesAPI {
     /// A client that cannot ask — or a server from before OIDC — signs in by
     /// password only, which is exactly what such a server supports.
     func authMethods() async throws -> AuthMethods { AuthMethods() }
+
+    /// A client that cannot ask never sees a change, which is what every
+    /// client did before §17: lists update when reopened or refreshed.
+    func syncState() async throws -> SyncState {
+        throw APIError.server(status: 404, code: .notFound, message: "No change feed.")
+    }
 
     func exchangeOIDC(code: String, verifier: String) async throws -> User {
         throw APIError.server(

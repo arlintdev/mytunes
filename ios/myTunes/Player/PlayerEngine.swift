@@ -168,23 +168,21 @@ final class PlayerEngine {
         player.volume = Float(max(0, min(1, volume * multiplier)))
     }
 
+    #if os(macOS)
+    /// The player itself, for the Mac's AirPlay button.
+    ///
+    /// macOS has no audio session to route through: on a Mac, AirPlay is per
+    /// player, and the route picker has to be handed the very AVPlayer whose
+    /// audio it should send to the HomePod. On iOS the system route covers
+    /// every player and this is not needed.
+    var routingPlayer: AVPlayer { player }
+    #endif
+
     // MARK: Private state
 
     private var api: any MyTunesAPI
     private let player: AVPlayer = {
         let p = AVPlayer()
-        // AVPlayer's "external playback" is a *video* feature: it hands the
-        // whole presentation to an AirPlay screen. It defaults to true, and
-        // combined with the session's `.longFormAudio` policy — which makes
-        // iOS remember and prefer the last long-form audio route chosen on
-        // this device — the player can route audio to that remembered route
-        // instead of the one actually in use. The result is a player that
-        // reports .playing, a lock screen that agrees, and a connected
-        // Bluetooth device that receives nothing.
-        //
-        // Audio-only apps want the audio *session* to own routing. AirPlay
-        // still works: it goes through the session's route, not through this.
-        p.allowsExternalPlayback = false
         return p
     }()
     private var timeObserver: Any?
@@ -213,7 +211,6 @@ final class PlayerEngine {
     /// has been re-activated because one moved our output. Both are read by
     /// the tests, and both are worth having in a bug report.
     private(set) var lastRouteChangeAction: RouteChangeAction?
-    private(set) var audioSessionReactivations = 0
     #endif
 
     /// For `POST /history`.
@@ -843,7 +840,7 @@ final class PlayerEngine {
             }
         })
 
-        // Headphones unplugged, Bluetooth disconnected.
+        // Headphones unplugged, Bluetooth out of range: pause.
         notificationTokens.append(center.addObserver(
             forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
         ) { [weak self] notification in
@@ -875,8 +872,8 @@ final class PlayerEngine {
             player.pause()
             isPlaying = false
             // iOS deactivates our session for the duration of an interruption.
-            // Record that, or `isActive` stays true while the session is not
-            // ours, and the reactivate-on-route-change guard reads backwards.
+            // Record that, or `isActive` stays true and the guarded activate()
+            // below would skip re-activating when the interruption ends.
             session.markInactive()
             updateNowPlayingPlaybackState()
         case .ended:
@@ -894,151 +891,32 @@ final class PlayerEngine {
     // MARK: - Route changes
 
     /// What a route change does.
-    ///
-    /// A value decided by a pure function, rather than a `switch` buried in the
-    /// handler, because this is the part that was wrong and the part that
-    /// cannot be tried for real: the Simulator has no Bluetooth.
     enum RouteChangeAction: String, Equatable, Sendable {
-        /// The output we were using has gone. Stop, rather than carry on into
-        /// whatever iOS fell back to.
+        /// The output we were using has gone — headphones pulled out, a
+        /// Bluetooth device out of range. Stop, rather than carry on into
+        /// whatever iOS fell back to, which is usually the speaker.
         case pausePlayback
-        /// The output moved underneath a session that is already ours. The
-        /// session has to be re-activated against the new route or playback
-        /// continues, silently, into the old one.
-        case reactivateSession
-        /// Nothing to do: either we do not hold the session, or the change
-        /// cannot have moved our output.
+        /// Everything else. iOS moves the output itself when a device
+        /// connects; there is nothing for the app to do.
         case ignore
     }
 
-    /// The whole decision, as a function of the reason and whether the session
-    /// is ours.
-    ///
-    /// `sessionIsActive` is what keeps this honest. Re-activating is only right
-    /// when we already hold the session; when we do not, activating would take
-    /// audio focus from whatever else is playing, which is exactly what the
-    /// lazy activation in `AudioSession.activate()` exists to avoid.
-    nonisolated static func routeChangeAction(
-        for reason: AVAudioSession.RouteChangeReason,
-        sessionIsActive: Bool
-    ) -> RouteChangeAction {
-        switch reason {
-        case .oldDeviceUnavailable:
-            // Headphones pulled out, Bluetooth walked away from: never blast
-            // the speaker. Unconditional — this one does not care who owns the
-            // session, and it is the behaviour that was already here.
-            return .pausePlayback
-
-        case .newDeviceAvailable:
-            // The reported bug. A Bluetooth device *connecting* posts this.
-            // AVPlayer keeps `timeControlStatus == .playing`, so the UI and the
-            // lock screen both say playing, but the session is still activated
-            // against the route it was activated against, so nothing is
-            // audible — until the user disconnects, which forces another route
-            // change back to a route the session *was* activated against, and
-            // the sound comes back. That is the workaround they found.
-            return sessionIsActive ? .reactivateSession : .ignore
-
-        case .routeConfigurationChange:
-            // An already-connected device changing its own configuration: an
-            // AirPod going back in the case, a car head unit switching between
-            // its own inputs, a speaker renegotiating its codec. Same silence,
-            // same cure.
-            return sessionIsActive ? .reactivateSession : .ignore
-
-        case .override:
-            // Something re-pointed the output deliberately
-            // (`overrideOutputAudioPort`, or the route picker). The route moved
-            // under an active session, so it needs the same reactivation.
-            // Reactivating never touches play/pause state, so this cannot
-            // start audio the user did not ask for.
-            return sessionIsActive ? .reactivateSession : .ignore
-
-        case .categoryChange:
-            // This one fires for our own `setCategory` too — at launch, and
-            // again after `mediaServicesWereReset`. Reactivating on it is only
-            // safe because of the `sessionIsActive` test: at launch the session
-            // is not ours yet, so this is `.ignore` and starting the app still
-            // does not duck another app's audio. Mid-playback it means the
-            // category we are playing under was re-set, which does re-negotiate
-            // the route.
-            return sessionIsActive ? .reactivateSession : .ignore
-
-        case .noSuitableRouteForCategory:
-            // There is no output to reactivate against: the last one left and
-            // nothing replaced it. iOS has already stopped us, and pausing here
-            // would fight its own resumption when a route reappears.
-            return .ignore
-
-        case .wakeFromSleep, .unknown:
-            return .ignore
-
-        @unknown default:
-            return .ignore
-        }
+    /// The decision, as a pure function so it can be tested for every reason
+    /// without a real route to change.
+    nonisolated static func routeChangeAction(for reason: AVAudioSession.RouteChangeReason) -> RouteChangeAction {
+        reason == .oldDeviceUnavailable ? .pausePlayback : .ignore
     }
 
     /// Internal rather than private so the tests can call it directly; it is
     /// otherwise only ever called by the `routeChangeNotification` observer.
     func handleRouteChange(reasonRaw: UInt?) {
         guard let reasonRaw, let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRaw) else { return }
-        let action = Self.routeChangeAction(for: reason, sessionIsActive: session.isActive)
+        let action = Self.routeChangeAction(for: reason)
         lastRouteChangeAction = action
-
-        // Evidence, if this ever comes back: every route change, what we
-        // decided, and what the player thought it was doing at the time. Port
-        // types are constants and go in at `.public`; a port name is the name
-        // of the user's own device, so it does not.
-        let output = session.currentOutput()
-        log.notice("""
-            Route change: reason=\(Self.name(for: reason), privacy: .public) \
-            action=\(action.rawValue, privacy: .public) \
-            sessionActive=\(self.session.isActive, privacy: .public) \
-            isPlaying=\(self.isPlaying, privacy: .public) \
-            outputs=\(output.types, privacy: .public) \
-            names=\(output.names, privacy: .private)
-            """)
-
-        switch action {
-        case .pausePlayback:
+        if action == .pausePlayback {
             player.pause()
             isPlaying = false
             updateNowPlayingPlaybackState()
-
-        case .reactivateSession:
-            audioSessionReactivations += 1
-            // Whether to resume is decided *now*, before the session work: if
-            // the player is paused (because a device just disappeared, say)
-            // then a device appearing must not start playing music at someone.
-            let wasPlaying = player.timeControlStatus != .paused
-            session.reactivate { [weak self] in
-                guard let self, wasPlaying else { return }
-                // AVPlayer can sit at `.playing`, rate 1, with no audible
-                // output after its session's route moved. Re-issuing play()
-                // re-attaches it to the live route; it resumes at the same
-                // playhead, so the user sees nothing happen and hears
-                // everything start working.
-                self.player.pause()
-                self.player.play()
-                self.updateNowPlayingPlaybackState()
-            }
-
-        case .ignore:
-            break
-        }
-    }
-
-    private static func name(for reason: AVAudioSession.RouteChangeReason) -> String {
-        switch reason {
-        case .unknown: "unknown"
-        case .newDeviceAvailable: "newDeviceAvailable"
-        case .oldDeviceUnavailable: "oldDeviceUnavailable"
-        case .categoryChange: "categoryChange"
-        case .override: "override"
-        case .wakeFromSleep: "wakeFromSleep"
-        case .noSuitableRouteForCategory: "noSuitableRouteForCategory"
-        case .routeConfigurationChange: "routeConfigurationChange"
-        @unknown default: "reason(\(reason.rawValue))"
         }
     }
 

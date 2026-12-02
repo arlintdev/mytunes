@@ -54,9 +54,17 @@ struct MacPlaybackBar: View {
                         value: nil
                     ) { player.cycleRepeatMode() }
 
+                    // AirPlay, next to the volume it competes with: once the
+                    // music is on a HomePod, that speaker's own volume is the
+                    // one that matters.
+                    MacAirPlayButton(player: player.routingPlayer)
+                        .frame(width: 24, height: 22)
+                        .help("AirPlay")
+                        .accessibilityLabel("AirPlay and output device")
+
                     volume
                 }
-                .frame(width: 232)
+                .frame(width: 262)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 10)

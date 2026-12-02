@@ -51,6 +51,9 @@ final class AppModel {
     /// indicator, and moving playback between them. Not load-bearing — every
     /// call it makes can fail without affecting playback. See PlaybackSync.
     let handoff: PlaybackSync
+
+    /// Reloads lists that changed somewhere else. See LiveUpdates.
+    let live: LiveUpdates
     /// Offline copies of favourites. Owned here because it outlives every
     /// view: a download has to keep going while the user is somewhere else in
     /// the app, or in another app entirely.
@@ -123,7 +126,9 @@ final class AppModel {
         let engine = PlayerEngine(api: client)
         player = engine
         handoff = PlaybackSync(api: client, player: engine)
+        live = LiveUpdates(api: client)
         tabs = TabViewModels(api: client, offline: offline)
+        live.onChange = { [weak self] area in self?.reloadAfterRemoteChange(area) }
     }
 
     private static func launchArgumentsRequestMock() -> Bool {
@@ -336,6 +341,7 @@ final class AppModel {
         player.replaceAPI(client)
         offline.replaceAPI(client)
         handoff.replaceAPI(client)
+        live.replaceAPI(client)
         isHandlingExpiry = false
         await installSessionExpiryHandler()
         // Honour an already-on preference for the item login just wrote.
@@ -357,6 +363,7 @@ final class AppModel {
         player.replaceAPI(mock)
         offline.replaceAPI(mock)
         handoff.replaceAPI(mock)
+        live.replaceAPI(mock)
         phase = .signedIn(User(id: 1, username: "demo", displayName: "Demo", isAdmin: true))
         await refreshServerState()
     }
@@ -380,6 +387,7 @@ final class AppModel {
         player.replaceAPI(mock)
         offline.replaceAPI(mock)
         handoff.replaceAPI(mock)
+        live.replaceAPI(mock)
         phase = .signedOut
     }
 
@@ -446,6 +454,25 @@ final class AppModel {
     func handle(_ error: any Error) {
         guard let apiError = error as? APIError else { return }
         if case .sessionExpired = apiError { sessionDidExpire() }
+    }
+
+    // MARK: Changes made elsewhere
+
+    /// Reloads the long-lived lists for an area that changed elsewhere. Only
+    /// ones that have loaded: a screen never opened will load fresh when it
+    /// is, and fetching it now would be work nobody asked for.
+    private func reloadAfterRemoteChange(_ area: LiveUpdates.Area) {
+        let tabs = self.tabs
+        Task {
+            switch area {
+            case .library, .favorites:
+                if tabs.library.hasLoadedOnce { await tabs.library.reload() }
+            case .playlists:
+                if tabs.playlists.hasLoadedOnce { await tabs.playlists.reload() }
+            case .requests:
+                if tabs.requests.hasLoadedOnce { await tabs.requests.reload() }
+            }
+        }
     }
 
     // MARK: What this account may do

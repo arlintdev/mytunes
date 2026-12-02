@@ -1442,3 +1442,25 @@ second. Deleting an account disconnects all its agents.
 
 `/mcp` and its OAuth endpoints exist only when `MYTUNES_PUBLIC_URL` is set,
 because the issuer and the resource are named by it.
+
+---
+
+## 17. Noticing changes
+
+`GET /api/v1/sync` → `{"library": "…", "playlists": "…", "favorites": "…", "requests": "…"}`
+
+An opaque fingerprint per area, as the caller sees it. Clients poll it — the
+apps every 15 seconds and on returning to the foreground — and reload only the
+areas whose fingerprint moved. A quiet library costs one tiny request a
+quarter-minute; nothing reloads that did not change.
+
+The fingerprints are **derived from the data, not kept as counters**. A
+counter has to be bumped by every write that matters, and the write added next
+year is the one that forgets — leaving a list that silently stops updating.
+Computed from the rows there is nothing to forget: an agent editing a playlist
+over MCP, another device favouriting a song, a request finishing on the
+poller, an admin sharing an album with a child all move a fingerprint because
+they change the data. A child's library fingerprint is of their shared music,
+so sharing something with them is a change they are told about.
+
+Compare fingerprints only for equality; their contents mean nothing.

@@ -36,6 +36,9 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
             Task { await app.applicationDidBecomeActive() }
+            // Anything that changed while the app was away shows up now, not
+            // up to 15 seconds after the person is already looking at it.
+            app.live.checkNow()
         }
     }
 }
@@ -159,6 +162,7 @@ struct SignedInView: View {
         // one. `.task` cancels on disappear, so signing out stops it.
         .task {
             app.handoff.start()
+            app.live.start()
         }
         // Reported immediately on the transitions that matter, not just on the
         // loop's rhythm. Waiting up to five seconds to report a track change
