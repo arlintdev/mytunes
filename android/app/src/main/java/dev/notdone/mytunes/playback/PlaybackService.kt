@@ -10,6 +10,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -45,7 +46,10 @@ class PlaybackService : MediaSessionService(), PlaybackHost {
         // Queue items carry the stream URL without a token. The token is
         // attached when each track is opened, so a queue that plays for longer
         // than one token lasts keeps working.
-        val dataSource = ResolvingDataSource.Factory(OkHttpDataSource.Factory(app.http)) { spec ->
+        // A favourite kept offline plays from its copy, with no network at all.
+        val upstream = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(app.http))
+        val dataSource = ResolvingDataSource.Factory(upstream) { spec ->
+            trackIdIn(spec.uri)?.let { id -> app.offline.fileFor(id) }?.let { return@Factory spec.withUri(Uri.fromFile(it)) }
             val api = app.api ?: return@Factory spec
             val token = runBlocking { runCatching { api.ensureStreamToken() }.getOrNull() } ?: return@Factory spec
             spec.withUri(spec.uri.buildUpon().appendQueryParameter("token", token).build())
@@ -153,5 +157,8 @@ class PlaybackService : MediaSessionService(), PlaybackHost {
         }
 
         fun streamUri(server: String, path: String): Uri = (server.trimEnd('/') + path).toUri()
+
+        private val trackPath = Regex("/tracks/(\\d+)/stream")
+        fun trackIdIn(uri: Uri): Long? = uri.path?.let { trackPath.find(it)?.groupValues?.get(1)?.toLongOrNull() }
     }
 }

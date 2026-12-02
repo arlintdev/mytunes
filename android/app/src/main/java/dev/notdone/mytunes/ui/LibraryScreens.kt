@@ -67,6 +67,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.notdone.mytunes.data.Album
+import dev.notdone.mytunes.data.ApiException
+import dev.notdone.mytunes.MyTunesApp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.outlined.MusicNote
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import dev.notdone.mytunes.data.ArtSize
 import dev.notdone.mytunes.data.Role
 import dev.notdone.mytunes.data.ShareKind
@@ -74,7 +82,24 @@ import dev.notdone.mytunes.data.Track
 import androidx.compose.material.icons.outlined.PersonAddAlt
 import kotlinx.coroutines.launch
 
-private enum class LibrarySection(val label: String) { Albums("Albums"), Artists("Artists"), Favourites("Favourites") }
+private enum class LibrarySection(val label: String) { Albums("Albums"), Artists("Artists"), Songs("Songs"), Favourites("Favourites") }
+
+private enum class SongSort(val label: String) { Title("Title"), Artist("Artist"), Album("Album"), Added("Recently Added") }
+
+private class Songs(val tracks: List<Track>, val truncated: Boolean, val addedAt: Map<Long, String?>)
+
+private fun inAlbumOrder(a: Track, b: Track): Int =
+    compareValuesBy(a, b, { it.album.lowercase() }, { it.disc ?: 0 }, { it.number ?: 0 }, { it.title.lowercase() })
+
+private fun Songs.sorted(by: SongSort): List<Track> = when (by) {
+    SongSort.Title -> tracks.sortedWith(compareBy<Track> { it.title.lowercase() }.thenComparator(::inAlbumOrder))
+    SongSort.Artist -> tracks.sortedWith(compareBy<Track> { it.artist.lowercase() }.thenComparator(::inAlbumOrder))
+    SongSort.Album -> tracks.sortedWith(Comparator(::inAlbumOrder))
+    // A song has no date of its own; it arrived with its album. Newest first.
+    SongSort.Added -> tracks.sortedWith(
+        compareByDescending<Track> { addedAt[it.albumId ?: -1] ?: "" }.thenComparator(::inAlbumOrder),
+    )
+}
 
 @Composable
 fun LibraryScreen(onAlbum: (Long) -> Unit, onArtist: (Long) -> Unit, onSettings: () -> Unit) {
@@ -108,7 +133,8 @@ fun LibraryScreen(onAlbum: (Long) -> Unit, onArtist: (Long) -> Unit, onSettings:
                 SegmentedButton(
                     selected = section == s, onClick = { section = s },
                     shape = SegmentedButtonDefaults.itemShape(i, LibrarySection.entries.size),
-                ) { Text(s.label) }
+                    icon = {},
+                ) { Text(s.label, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
             }
         }
         val q = filter.trim()
@@ -144,8 +170,26 @@ fun LibraryScreen(onAlbum: (Long) -> Unit, onArtist: (Long) -> Unit, onSettings:
                     }
                 }
             }
+            LibrarySection.Songs -> {
+                val songs = rememberLoad(api) {
+                    coroutineScope {
+                        val albums = async { runCatching { api.albums() }.getOrDefault(emptyList()) }
+                        val (tracks, truncated) = api.allTracks()
+                        Songs(tracks, truncated, albums.await().associate { it.id to it.addedAt })
+                    }
+                }
+                LoadView(songs) { data -> SongsList(data, q, onAlbum) }
+            }
             LibrarySection.Favourites -> {
-                val favorites = rememberLoad(api) { api.favorites() }
+                val offline = (LocalContext.current.applicationContext as MyTunesApp).offline
+                val favorites = rememberLoad(api) {
+                    try {
+                        api.favorites()
+                    } catch (e: ApiException) {
+                        // No server: the favourites kept offline still play.
+                        if (e.status == 0) offline.cachedFavorites() ?: throw e else throw e
+                    }
+                }
                 LoadView(favorites) { all ->
                     val shown = if (q.isEmpty()) all else all.filter { it.title.contains(q, true) || it.artist.contains(q, true) }
                     if (all.isEmpty()) Message(Icons.Outlined.FavoriteBorder, "No favourites yet", "Tap the heart on any song to keep it here.")
@@ -154,6 +198,77 @@ fun LibraryScreen(onAlbum: (Long) -> Unit, onArtist: (Long) -> Unit, onSettings:
             }
         }
     }
+}
+
+@Composable
+private fun SongsList(data: Songs, q: String, onAlbum: (Long) -> Unit) {
+    val api = LocalApi.current
+    val player = LocalPlayer.current
+    val prefs = LocalContext.current.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+    var sort by remember { mutableStateOf(SongSort.entries.firstOrNull { it.name == prefs.getString("song_sort", null) } ?: SongSort.Title) }
+    var sortMenu by remember { mutableStateOf(false) }
+    val shown = remember(data, q, sort) {
+        val all = data.sorted(sort)
+        if (q.isEmpty()) all else all.filter { it.title.contains(q, true) || it.artist.contains(q, true) || it.album.contains(q, true) }
+    }
+    if (data.tracks.isEmpty()) {
+        Message(Icons.Outlined.MusicNote, "No songs yet", "Anything the server scans into the library shows up here.")
+        return
+    }
+    if (shown.isEmpty()) {
+        Message(Icons.Outlined.MusicNote, "No matches", "No song matches “$q”.")
+        return
+    }
+    // Tapping a song plays it and queues the rest of the list below it, in the order shown.
+    TrackList(
+        shown, showArt = true, onAlbum = onAlbum,
+        header = {
+            Column(Modifier.padding(16.dp, 0.dp, 16.dp, 8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(
+                        onClick = { player.play(api, shown) }, modifier = Modifier.weight(1f).height(44.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Palette.accent),
+                    ) { Icon(Icons.Filled.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Play") }
+                    FilledTonalButton(
+                        onClick = { player.play(api, shown, shuffle = true) }, modifier = Modifier.weight(1f).height(44.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = Palette.surfaceRaised, contentColor = Palette.accent),
+                    ) { Icon(Icons.Filled.Shuffle, null); Spacer(Modifier.width(6.dp)); Text("Shuffle") }
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "${shown.size} song${if (shown.size == 1) "" else "s"}",
+                        style = MaterialTheme.typography.bodySmall, color = Palette.tertiaryText, modifier = Modifier.weight(1f),
+                    )
+                    Box {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(8.dp)).clickable { sortMenu = true }.padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Sort, null, tint = Palette.secondaryText, modifier = Modifier.size(18.dp))
+                            Text(sort.label, style = MaterialTheme.typography.labelLarge, color = Palette.secondaryText, modifier = Modifier.padding(start = 6.dp))
+                        }
+                        DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                            SongSort.entries.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option.label, color = if (option == sort) Palette.accent else Palette.primaryText) },
+                                    onClick = {
+                                        sort = option; sortMenu = false
+                                        prefs.edit().putString("song_sort", option.name).apply()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                if (data.truncated) {
+                    Text(
+                        "Showing the first ${data.tracks.size} songs. Filter to narrow the list.",
+                        style = MaterialTheme.typography.bodySmall, color = Palette.tertiaryText,
+                    )
+                }
+            }
+        },
+    )
 }
 
 @Composable
@@ -228,6 +343,7 @@ fun TrackRow(
     var sharing by remember { mutableStateOf(false) }
     val me by api.me.collectAsState()
     val isAdmin = me?.role == Role.Admin
+    val offlineIds by (LocalContext.current.applicationContext as MyTunesApp).offline.stored.collectAsState()
 
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
@@ -243,6 +359,9 @@ fun TrackRow(
             if (subtitle.isNotEmpty()) {
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.tertiaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+        }
+        if (track.id in offlineIds) {
+            Icon(Icons.Filled.DownloadDone, "On this phone", tint = Palette.tertiaryText, modifier = Modifier.padding(end = 6.dp).size(16.dp))
         }
         if (favorite) Icon(Icons.Filled.Favorite, "Favourite", tint = Palette.accent, modifier = Modifier.size(16.dp))
         Text(formatDuration(track.durationS), style = MaterialTheme.typography.bodySmall, color = Palette.tertiaryText, modifier = Modifier.padding(start = 10.dp))

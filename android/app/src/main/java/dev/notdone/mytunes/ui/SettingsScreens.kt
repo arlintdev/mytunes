@@ -20,6 +20,9 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.DownloadForOffline
+import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.PersonRemove
 import androidx.compose.material.icons.outlined.Refresh
@@ -176,6 +179,9 @@ fun SettingsScreen(onBack: () -> Unit, onFamily: () -> Unit, onAgents: () -> Uni
                     "Evens out the jumps between tracks by turning loud ones down; quiet ones are never turned up. " +
                         "Tracks the server has not measured yet play at their own level.",
                 )
+
+                OfflineSection(app)
+                SecuritySection(app, onLocked = onBack)
 
                 SectionLabel("Server", Modifier.padding(top = 12.dp))
                 serverError?.let { Footnote(it) }
@@ -339,4 +345,78 @@ fun ConnectedAgentsScreen(onBack: () -> Unit) {
             dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } },
         )
     }
+}
+
+@Composable
+private fun OfflineSection(app: MyTunesApp) {
+    val enabled by app.offline.enabled.collectAsState()
+    val stored by app.offline.stored.collectAsState()
+    val remaining by app.offline.remaining.collectAsState()
+    val error by app.offline.lastError.collectAsState()
+    SectionLabel("Offline", Modifier.padding(top = 12.dp))
+    Row(
+        Modifier.fillMaxWidth().clickable { app.offline.setEnabled(!enabled) }.padding(16.dp, 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Outlined.DownloadForOffline, null, tint = Palette.accent, modifier = Modifier.padding(end = 16.dp))
+        Text("Keep Favourites Offline", Modifier.weight(1f))
+        Switch(checked = enabled, onCheckedChange = { app.offline.setEnabled(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Palette.accent))
+    }
+    if (enabled) {
+        Row2("Kept", "${stored.size} ${if (stored.size == 1) "song" else "songs"}")
+        Row2("Space Used", remember(stored) { android.text.format.Formatter.formatShortFileSize(app, app.offline.bytesUsed) })
+        if (remaining > 0) {
+            Row(Modifier.fillMaxWidth().padding(16.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Downloading", Modifier.weight(1f))
+                Text("$remaining left", color = Palette.secondaryText, modifier = Modifier.padding(end = 10.dp))
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Palette.accent)
+            }
+        }
+        error?.let { Footnote(it) }
+    }
+    Footnote(
+        if (enabled) "Every song you favourite is downloaded to this phone and played from here instead of the network. " +
+            "Unfavouriting a song gives the space back, and turning this off deletes all of it."
+        else "Favourite a song and myTunes will keep a copy on this phone, so it plays with no network at all. " +
+            "Off by default; nothing is downloaded until you turn it on.",
+    )
+}
+
+@Composable
+private fun SecuritySection(app: MyTunesApp, onLocked: () -> Unit) {
+    val activity = androidx.activity.compose.LocalActivity.current as androidx.fragment.app.FragmentActivity
+    val enabled by app.lock.enabled.collectAsState()
+    val method = remember { app.lock.method }
+    var error by remember { mutableStateOf<String?>(null) }
+    SectionLabel("Security", Modifier.padding(top = 12.dp))
+    if (method == dev.notdone.mytunes.ui.AppLock.Method.Unavailable && !enabled) {
+        Footnote("This phone has no fingerprint, face or screen lock set up, so there is nothing to lock myTunes with. Set one up in the phone's settings first.")
+        return
+    }
+    val title = if (method == dev.notdone.mytunes.ui.AppLock.Method.Biometric) "Require Fingerprint or Face Unlock" else "Require Screen Lock"
+    fun toggle(on: Boolean) {
+        error = null
+        if (!on) { app.lock.setEnabled(false); return }
+        // Proved once before it is turned on, so it can't lock you out.
+        app.lock.authenticate(activity, "Turn on the app lock") { ok, message ->
+            if (ok) app.lock.setEnabled(true) else error = message
+        }
+    }
+    Row(Modifier.fillMaxWidth().clickable { toggle(!enabled) }.padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            if (method == dev.notdone.mytunes.ui.AppLock.Method.Biometric) Icons.Outlined.Fingerprint else Icons.Outlined.Lock, null,
+            tint = Palette.accent, modifier = Modifier.padding(end = 16.dp),
+        )
+        Text(title, Modifier.weight(1f))
+        Switch(checked = enabled, onCheckedChange = ::toggle, colors = SwitchDefaults.colors(checkedTrackColor = Palette.accent))
+    }
+    if (enabled) {
+        LinkRow(Icons.Outlined.Lock, "Lock Now", chevron = false) { app.lock.lockNow(); onLocked() }
+    }
+    error?.let { Footnote(it) }
+    Footnote(
+        "myTunes asks for your " + (if (method == dev.notdone.mytunes.ui.AppLock.Method.Biometric) "fingerprint or face — or this phone's screen lock — " else "screen lock ") +
+            "when it opens, and again after five minutes away. Music that is playing keeps playing. This is a lock on the app: " +
+            "your sign-in stays in myTunes's private storage either way, and your password is never stored.",
+    )
 }

@@ -180,11 +180,41 @@ class Api(
     suspend fun albums(): List<Album> = all("library/albums", mapOf("sort" to "added"))
     suspend fun artists(): List<Artist> = all("library/artists")
     suspend fun favorites(): List<Track> = all("library/favorites")
+
+    /**
+     * Every song, for the Songs list. The server pages at 200 and has no sort,
+     * so this fetches pages until it has them all (sorting needs the whole
+     * list), stopping at [TRACK_CEILING] rather than loading forever.
+     */
+    suspend fun allTracks(): Pair<List<Track>, Boolean> {
+        val out = mutableListOf<Track>()
+        while (true) {
+            val page: Page<Track> = json.decodeFromString(
+                Page.serializer(Track.serializer()),
+                call("GET", "library/tracks", mapOf("limit" to "200", "offset" to out.size.toString())),
+            )
+            out += page.items
+            if (page.items.isEmpty() || out.size >= page.total) return out to false
+            if (out.size >= TRACK_CEILING) return out to true
+        }
+    }
+
+    /** Called after a favourite changes, so offline copies can follow. */
+    @Volatile var onFavoritesChanged: (() -> Unit)? = null
     suspend fun album(id: Long): AlbumDetail = get("library/albums/$id")
     suspend fun artist(id: Long): ArtistDetail = get("library/artists/$id")
 
     suspend fun setFavorite(trackId: Long, favorite: Boolean) {
         call("PUT", "tracks/$trackId/favorite", body = buildJsonObject { put("favorite", favorite) })
+        onFavoritesChanged?.invoke()
+    }
+
+    /** A URL for downloading a track's file, with a stream token in it. */
+    suspend fun downloadUrl(track: Track): String {
+        val token = ensureStreamToken()
+        val path = track.streamUrl ?: streamPath(track.id)
+        return server.newBuilder().encodedPath("/").addPathSegments(path.trimStart('/'))
+            .addQueryParameter("token", token).build().toString()
     }
 
     suspend fun recordPlay(trackId: Long, msPlayed: Long) {
@@ -348,6 +378,8 @@ class Api(
     }
 
     companion object {
+        const val TRACK_CEILING = 5_000
+
         fun httpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)

@@ -63,6 +63,7 @@ data class Album(
     @SerialName("track_count") val trackCount: Int = 0,
     @SerialName("duration_s") val durationS: Int = 0,
     @SerialName("art_url") val artUrl: String? = null,
+    @SerialName("added_at") val addedAt: String? = null,
 )
 
 @Serializable

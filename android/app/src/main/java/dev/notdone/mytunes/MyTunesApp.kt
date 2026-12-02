@@ -7,7 +7,9 @@ import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import dev.notdone.mytunes.data.Api
+import dev.notdone.mytunes.data.OfflineStore
 import dev.notdone.mytunes.data.Preferences
+import dev.notdone.mytunes.ui.AppLock
 import dev.notdone.mytunes.data.SessionStore
 import dev.notdone.mytunes.playback.Handoff
 import dev.notdone.mytunes.data.StoredSession
@@ -35,6 +37,8 @@ class MyTunesApp : Application(), SingletonImageLoader.Factory {
     val sessions by lazy { SessionStore(this) }
     val preferences by lazy { Preferences(this) }
     val handoff by lazy { Handoff(this) }
+    val offline by lazy { OfflineStore(this) }
+    val lock by lazy { AppLock(this) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private val _phase = MutableStateFlow<Phase>(Phase.Launching)
@@ -61,8 +65,10 @@ class MyTunesApp : Application(), SingletonImageLoader.Factory {
             persist = { sessions.save(it) },
             onSessionExpired = { scope.launch { signOut() } },
         )
+        api.onFavoritesChanged = { offline.requestSync() }
         // Media URLs need a stream token; fetch it before the first screen asks.
         scope.launch { runCatching { api.ensureStreamToken() } }
+        offline.requestSync()
         return Phase.SignedIn(api)
     }
 
@@ -76,6 +82,9 @@ class MyTunesApp : Application(), SingletonImageLoader.Factory {
     suspend fun signOut() {
         val api = api
         _phase.value = Phase.SignedOut
+        lock.unlocked()
+        // The next account must not inherit this one's offline music.
+        offline.clear()
         sessions.clearTokens()
         api?.logout()
     }
