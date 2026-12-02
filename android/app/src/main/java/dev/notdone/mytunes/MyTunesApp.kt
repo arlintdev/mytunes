@@ -7,7 +7,9 @@ import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import dev.notdone.mytunes.data.Api
+import dev.notdone.mytunes.data.Preferences
 import dev.notdone.mytunes.data.SessionStore
+import dev.notdone.mytunes.playback.Handoff
 import dev.notdone.mytunes.data.StoredSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +33,8 @@ sealed interface Phase {
 class MyTunesApp : Application(), SingletonImageLoader.Factory {
     val http by lazy { Api.httpClient() }
     val sessions by lazy { SessionStore(this) }
+    val preferences by lazy { Preferences(this) }
+    val handoff by lazy { Handoff(this) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private val _phase = MutableStateFlow<Phase>(Phase.Launching)

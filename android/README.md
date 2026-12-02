@@ -3,8 +3,13 @@
 A native Android client for a myTunes server: Kotlin, Jetpack Compose and
 Media3. It covers the library (albums, artists, favourites), album and artist
 pages, playback in the background with lock-screen and notification controls,
-search and requests (when the server has a provider that can search), and
-playlists. Volume equalisation applies the server's per-track gain.
+search and requests (when the server has a provider that can search),
+playlists, handoff between your devices, and Settings with Family accounts
+(create accounts, share albums, songs and playlists with children), Connected
+Agents and the server's status. Volume equalisation, when turned on in
+Settings, applies the server's per-track gain.
+
+Not here yet, unlike the iPhone: offline favourites and the app lock.
 
 It talks to the server only through the HTTP API in [docs/API.md](../docs/API.md).
 

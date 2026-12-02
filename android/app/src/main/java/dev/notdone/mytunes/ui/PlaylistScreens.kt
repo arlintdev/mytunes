@@ -39,6 +39,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +53,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.notdone.mytunes.data.Playlist
+import dev.notdone.mytunes.data.Role
+import dev.notdone.mytunes.data.ShareKind
+import androidx.compose.material.icons.outlined.PersonAddAlt
 import kotlinx.coroutines.launch
 
 @Composable
@@ -88,7 +92,11 @@ private fun PlaylistRow(p: Playlist, onClick: () -> Unit) {
         Column(Modifier.padding(start = 14.dp)) {
             Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                "${p.trackCount} song${if (p.trackCount == 1) "" else "s"}" + if (p.durationS > 0) " · ${formatMinutes(p.durationS)}" else "",
+                listOfNotNull(
+                    "${p.trackCount} song${if (p.trackCount == 1) "" else "s"}",
+                    formatMinutes(p.durationS).takeIf { p.durationS > 0 },
+                    "Shared with you".takeIf { p.shared },
+                ).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall, color = Palette.secondaryText,
             )
         }
@@ -102,11 +110,21 @@ fun PlaylistScreen(playlistId: Long, onBack: () -> Unit, onAlbum: (Long) -> Unit
     val scope = rememberCoroutineScope()
     val loader = rememberLoad(playlistId) { api.playlist(playlistId) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf(false) }
+    val me by api.me.collectAsState()
+    val playlist = (loader.state as? Load.Ready)?.value?.playlist
+    // Shared with this account by an admin: play it, don't change it.
+    val readOnly = playlist?.shared == true
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { (loader.state as? Load.Ready)?.value?.playlist?.name?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-            actions = { IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Filled.Delete, "Delete playlist") } },
+            actions = {
+                if (playlist != null && !readOnly) {
+                    if (me?.role == Role.Admin) IconButton(onClick = { sharing = true }) { Icon(Icons.Outlined.PersonAddAlt, "Share with…") }
+                    IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Filled.Delete, "Delete playlist") }
+                }
+            },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Palette.background),
         )
         LoadView(loader) { (_, tracks) ->
@@ -127,7 +145,7 @@ fun PlaylistScreen(playlistId: Long, onBack: () -> Unit, onAlbum: (Long) -> Unit
                             ) { Icon(Icons.Filled.Shuffle, null); Spacer(Modifier.width(6.dp)); Text("Shuffle") }
                         }
                     },
-                    extraMenu = { track, close ->
+                    extraMenu = if (readOnly) null else { track, close ->
                         DropdownMenuItem(text = { Text("Remove from playlist") }, onClick = {
                             close()
                             scope.launch { runCatching { api.removeFromPlaylist(playlistId, track.id) }; loader.reload() }
@@ -137,6 +155,7 @@ fun PlaylistScreen(playlistId: Long, onBack: () -> Unit, onAlbum: (Long) -> Unit
             }
         }
     }
+    if (sharing && playlist != null) ShareDialog(ShareKind.Playlist, playlist.id, playlist.name) { sharing = false }
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -211,7 +230,7 @@ fun AddToPlaylistDialog(trackIds: List<Long>, onDismiss: () -> Unit) {
                 }
                 when (val s = loader.state) {
                     is Load.Ready -> LazyColumn {
-                        items(s.value, key = { it.id }) { p ->
+                        items(s.value.filter { !it.shared }, key = { it.id }) { p ->
                             Text(
                                 p.name, style = MaterialTheme.typography.bodyLarge,
                                 modifier = Modifier.fillMaxWidth().clickable { add(p) }.padding(12.dp, 12.dp),

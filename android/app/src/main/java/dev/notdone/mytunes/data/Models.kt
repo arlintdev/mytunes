@@ -13,7 +13,22 @@ data class User(
     val username: String,
     @SerialName("display_name") val displayName: String? = null,
     @SerialName("is_admin") val isAdmin: Boolean = false,
-)
+    /** `admin`, `member` or `child` (§14). Older servers send only `is_admin`. */
+    @SerialName("role") val rawRole: String? = null,
+) {
+    val role: Role get() = Role.from(rawRole) ?: if (isAdmin) Role.Admin else Role.Member
+    val name: String get() = displayName?.takeIf { it.isNotBlank() } ?: username
+}
+
+enum class Role(val wire: String, val title: String, val summary: String) {
+    Admin("admin", "Admin", "Everything, plus creating accounts and sharing music."),
+    Member("member", "Adult", "The whole library. Can search, request and delete."),
+    Child("child", "Child", "Only music you share with them. Cannot search, request or delete.");
+
+    companion object {
+        fun from(wire: String?) = entries.firstOrNull { it.wire == wire }
+    }
+}
 
 @Serializable
 data class AuthSession(
@@ -80,6 +95,8 @@ data class Playlist(
     val name: String,
     @SerialName("track_count") val trackCount: Int = 0,
     @SerialName("duration_s") val durationS: Int = 0,
+    /** Shared with this account by an admin: playable, not editable (§14). */
+    val shared: Boolean = false,
 )
 
 @Serializable
@@ -143,3 +160,102 @@ data class ServerErrorEnvelope(val error: ServerErrorBody)
 data class ServerErrorBody(val code: String = "internal", val message: String = "")
 
 enum class ArtSize(val wire: String) { Small("sm"), Medium("md"), Large("lg") }
+
+// MARK: Server, account and family (§8, §14, §16)
+
+@Serializable
+data class LibraryStats(
+    val artists: Int = 0,
+    val albums: Int = 0,
+    val tracks: Int = 0,
+    @SerialName("last_scan") val lastScan: String? = null,
+)
+
+@Serializable
+data class Health(val status: String = "", val version: String = "", val library: LibraryStats = LibraryStats())
+
+@Serializable
+data class ConnectedAgent(
+    val id: Long,
+    val name: String = "Agent",
+    @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("last_used_at") val lastUsedAt: String? = null,
+)
+
+@Serializable
+data class AgentsResponse(val agents: List<ConnectedAgent> = emptyList())
+
+@Serializable
+data class Account(
+    val id: Long,
+    val username: String = "",
+    @SerialName("display_name") val displayName: String? = null,
+    @SerialName("is_admin") val isAdmin: Boolean = false,
+    @SerialName("role") val rawRole: String? = null,
+    val email: String? = null,
+    @SerialName("has_password") val hasPassword: Boolean = true,
+    val identities: List<String> = emptyList(),
+    val shares: Int = 0,
+) {
+    val role: Role get() = Role.from(rawRole) ?: if (isAdmin) Role.Admin else Role.Member
+    val name: String get() = displayName?.takeIf { it.isNotBlank() } ?: username
+}
+
+@Serializable
+data class AccountsResponse(val accounts: List<Account> = emptyList())
+
+enum class ShareKind(val wire: String, val noun: String) { Track("track", "song"), Album("album", "album"), Playlist("playlist", "playlist") }
+
+@Serializable
+data class AccountShare(
+    val kind: String,
+    val id: Long,
+    val title: String = "",
+    val subtitle: String? = null,
+    @SerialName("album_id") val albumId: Long? = null,
+)
+
+@Serializable
+data class SharesResponse(val shares: List<AccountShare> = emptyList())
+
+@Serializable
+data class SharedWithResponse(@SerialName("user_ids") val userIds: List<Long> = emptyList())
+
+// MARK: Playback handoff (§12)
+
+@Serializable
+data class PlaybackDevice(
+    @SerialName("device_id") val deviceId: String,
+    @SerialName("device_name") val name: String = "Unknown Device",
+    @SerialName("device_kind") val kind: String = "",
+    @SerialName("track_id") val trackId: Long? = null,
+    @SerialName("position_ms") val positionMs: Long = 0,
+    @SerialName("is_playing") val isPlaying: Boolean = false,
+    val source: String? = null,
+    @SerialName("is_active") val isActive: Boolean = false,
+    val stale: Boolean = false,
+    @SerialName("is_this_device") val isThisDevice: Boolean = false,
+    @SerialName("last_seen") val lastSeen: String? = null,
+    val track: Track? = null,
+)
+
+@Serializable
+data class PlaybackResume(val track: Track, @SerialName("position_ms") val positionMs: Long = 0)
+
+@Serializable
+data class PlaybackState(
+    @SerialName("is_active") val isActive: Boolean = true,
+    val devices: List<PlaybackDevice> = emptyList(),
+    @SerialName("active_device") val activeDevice: PlaybackDevice? = null,
+    val resume: PlaybackResume? = null,
+)
+
+@Serializable
+data class PlaybackTransfer(
+    @SerialName("is_active") val isActive: Boolean = false,
+    val track: Track? = null,
+    @SerialName("position_ms") val positionMs: Long = 0,
+)
+
+@Serializable
+data class DevicesResponse(val devices: List<PlaybackDevice> = emptyList())

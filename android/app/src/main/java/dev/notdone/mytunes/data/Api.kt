@@ -238,6 +238,106 @@ class Api(
         call("DELETE", "playlists/$id/tracks/$trackId")
     }
 
+    // MARK: Account and server
+
+    private val _me = MutableStateFlow<User?>(null)
+    /** Who is signed in, with their role; null until `/me` has answered. */
+    val me: StateFlow<User?> = _me
+
+    suspend fun refreshMe(): User = get<User>("me").also { _me.value = it }
+
+    /** Deletes the signed-in account (§16). The tokens die with it. */
+    suspend fun deleteMe() {
+        call("DELETE", "me")
+    }
+
+    suspend fun health(): Health = get("healthz")
+
+    suspend fun agents(): List<ConnectedAgent> = get<AgentsResponse>("me/agents").agents
+
+    suspend fun disconnectAgent(id: Long) {
+        call("DELETE", "me/agents/$id")
+    }
+
+    /** What to paste into an agent's "add connector" box. */
+    val mcpUrl: String get() = server.newBuilder().encodedPath("/").addPathSegment("mcp").build().toString()
+
+    // MARK: Family (admin, §14)
+
+    suspend fun accounts(): List<Account> = get<AccountsResponse>("admin/users").accounts
+
+    suspend fun createAccount(username: String, displayName: String, password: String, role: Role, email: String) {
+        call("POST", "admin/users", body = buildJsonObject {
+            put("username", username)
+            if (displayName.isNotBlank()) put("display_name", displayName)
+            if (password.isNotEmpty()) put("password", password)
+            put("role", role.wire)
+            if (email.isNotBlank()) put("email", email)
+        })
+    }
+
+    suspend fun updateAccount(id: Long, role: Role? = null, displayName: String? = null, password: String? = null) {
+        call("PATCH", "admin/users/$id", body = buildJsonObject {
+            role?.let { put("role", it.wire) }
+            displayName?.let { put("display_name", it) }
+            password?.let { put("password", it) }
+        })
+    }
+
+    suspend fun deleteAccount(id: Long) {
+        call("DELETE", "admin/users/$id")
+    }
+
+    suspend fun unlinkIdentity(id: Long, provider: String) {
+        call("DELETE", "admin/users/$id/identities/$provider")
+    }
+
+    suspend fun shares(accountId: Long): List<AccountShare> = get<SharesResponse>("admin/users/$accountId/shares").shares
+
+    suspend fun share(kind: ShareKind, id: Long, with: Long) {
+        call("POST", "admin/users/$with/shares", body = buildJsonObject { put("kind", kind.wire); put("id", id) })
+    }
+
+    suspend fun unshare(kind: String, id: Long, from: Long) {
+        call("DELETE", "admin/users/$from/shares/$kind/$id")
+    }
+
+    suspend fun sharedWith(kind: ShareKind, id: Long): Set<Long> =
+        get<SharedWithResponse>("admin/shares", mapOf("kind" to kind.wire, "id" to id.toString())).userIds.toSet()
+
+    // MARK: Playback handoff (§12)
+
+    suspend fun reportPlayback(device: DeviceIdentity, trackId: Long?, positionMs: Long, isPlaying: Boolean, source: String?): PlaybackState =
+        json.decodeFromString(PlaybackState.serializer(), call("PUT", "playback/state", body = buildJsonObject {
+            put("device_id", device.id)
+            put("device_name", device.name)
+            put("device_kind", device.kind)
+            trackId?.let { put("track_id", it) }
+            put("position_ms", positionMs)
+            put("is_playing", isPlaying)
+            source?.let { put("source", it) }
+        }))
+
+    suspend fun playbackDevices(device: DeviceIdentity): List<PlaybackDevice> =
+        get<DevicesResponse>("playback/devices", mapOf("device_id" to device.id)).devices
+
+    /** Brings playback here, at the position the other device is at. */
+    suspend fun takePlayback(device: DeviceIdentity): PlaybackTransfer = transfer(buildJsonObject {
+        put("to_device_id", device.id); put("from_device_id", device.id)
+    })
+
+    suspend fun sendPlayback(device: DeviceIdentity, to: String, trackId: Long, positionMs: Long): PlaybackTransfer = transfer(buildJsonObject {
+        put("to_device_id", to); put("from_device_id", device.id)
+        put("track_id", trackId); put("position_ms", positionMs)
+    })
+
+    private suspend fun transfer(body: JsonObject): PlaybackTransfer =
+        json.decodeFromString(PlaybackTransfer.serializer(), call("POST", "playback/transfer", body = body))
+
+    suspend fun forgetDevice(id: String) {
+        call("DELETE", "playback/devices/$id")
+    }
+
     // MARK: Session
 
     suspend fun logout() {

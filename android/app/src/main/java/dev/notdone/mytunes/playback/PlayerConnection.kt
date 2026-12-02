@@ -160,7 +160,7 @@ class PlayerConnection(context: Context) {
     }
 }
 
-private fun Track.toMediaItem(api: Api): MediaItem {
+internal fun Track.toMediaItem(api: Api): MediaItem {
     val extras = Bundle().apply {
         gainDb?.let { putDouble(PlaybackService.EXTRA_GAIN_DB, it) }
         albumId?.let { putLong(PlaybackService.EXTRA_ALBUM_ID, it) }

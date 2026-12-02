@@ -33,6 +33,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -92,7 +94,7 @@ fun MiniPlayer(onExpand: () -> Unit) {
 }
 
 @Composable
-fun NowPlayingSheet(onDismiss: () -> Unit, onAlbum: (Long) -> Unit) {
+fun NowPlayingSheet(onDismiss: () -> Unit, onAlbum: (Long) -> Unit, onDevices: () -> Unit) {
     val api = LocalApi.current
     val player = LocalPlayer.current
     val scope = rememberCoroutineScope()
@@ -198,6 +200,11 @@ fun NowPlayingSheet(onDismiss: () -> Unit, onAlbum: (Long) -> Unit) {
                         tint = if (repeat == Player.REPEAT_MODE_OFF) Palette.secondaryText else Palette.accent,
                     )
                 }
+            }
+            // Handoff: send this to another of your devices.
+            TextButton(onClick = onDevices, modifier = Modifier.padding(top = 8.dp)) {
+                Icon(Icons.Outlined.Devices, null, tint = Palette.secondaryText, modifier = Modifier.size(20.dp))
+                Text("Devices", color = Palette.secondaryText, modifier = Modifier.padding(start = 8.dp))
             }
         }
     }

@@ -32,7 +32,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.Button
@@ -68,13 +68,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.notdone.mytunes.data.Album
 import dev.notdone.mytunes.data.ArtSize
+import dev.notdone.mytunes.data.Role
+import dev.notdone.mytunes.data.ShareKind
 import dev.notdone.mytunes.data.Track
+import androidx.compose.material.icons.outlined.PersonAddAlt
 import kotlinx.coroutines.launch
 
 private enum class LibrarySection(val label: String) { Albums("Albums"), Artists("Artists"), Favourites("Favourites") }
 
 @Composable
-fun LibraryScreen(onAlbum: (Long) -> Unit, onArtist: (Long) -> Unit, onSignOut: () -> Unit) {
+fun LibraryScreen(onAlbum: (Long) -> Unit, onArtist: (Long) -> Unit, onSettings: () -> Unit) {
     val api = LocalApi.current
     var section by rememberSaveable { mutableStateOf(LibrarySection.Albums) }
     var filter by rememberSaveable { mutableStateOf("") }
@@ -84,23 +87,7 @@ fun LibraryScreen(onAlbum: (Long) -> Unit, onArtist: (Long) -> Unit, onSignOut: 
         TopAppBar(
             title = { Text("Library", fontWeight = FontWeight.Bold) },
             actions = {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.AccountCircle, "Account") }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(
-                        text = {
-                            Column {
-                                Text(api.username)
-                                Text(api.server.host, style = MaterialTheme.typography.bodySmall, color = Palette.secondaryText)
-                            }
-                        },
-                        onClick = {}, enabled = false,
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Sign out") },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.Logout, null) },
-                        onClick = { menu = false; onSignOut() },
-                    )
-                }
+                IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "Settings") }
             },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Palette.background),
         )
@@ -238,6 +225,9 @@ fun TrackRow(
     val isCurrent = current?.trackId == track.id
     var menu by remember { mutableStateOf(false) }
     var addTo by remember { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf(false) }
+    val me by api.me.collectAsState()
+    val isAdmin = me?.role == Role.Admin
 
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
@@ -274,11 +264,13 @@ fun TrackRow(
                 if (onAlbum != null && track.albumId != null) {
                     DropdownMenuItem(text = { Text("Go to album") }, onClick = { menu = false; onAlbum(track.albumId) })
                 }
+                if (isAdmin) DropdownMenuItem(text = { Text("Share with…") }, onClick = { menu = false; sharing = true })
                 extraMenu?.invoke(track) { menu = false }
             }
         }
     }
     if (addTo) AddToPlaylistDialog(listOf(track.id)) { addTo = false }
+    if (sharing) ShareDialog(ShareKind.Track, track.id, track.title) { sharing = false }
 }
 
 @Composable
@@ -287,11 +279,18 @@ fun AlbumScreen(albumId: Long, onBack: () -> Unit, onArtist: (Long) -> Unit) {
     val player = LocalPlayer.current
     val detail = rememberLoad(albumId) { api.album(albumId) }
     var addAll by remember { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf(false) }
+    val me by api.me.collectAsState()
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = {},
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            actions = {
+                if (me?.role == Role.Admin && detail.state is Load.Ready) {
+                    IconButton(onClick = { sharing = true }) { Icon(Icons.Outlined.PersonAddAlt, "Share with…") }
+                }
+            },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Palette.background),
         )
         LoadView(detail) { (album, tracks) ->
@@ -333,6 +332,7 @@ fun AlbumScreen(albumId: Long, onBack: () -> Unit, onArtist: (Long) -> Unit) {
                 },
             )
             if (addAll) AddToPlaylistDialog(tracks.map { it.id }) { addAll = false }
+            if (sharing) ShareDialog(ShareKind.Album, album.id, album.title) { sharing = false }
         }
     }
 }

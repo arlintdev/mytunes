@@ -18,6 +18,8 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import dev.notdone.mytunes.MainActivity
 import dev.notdone.mytunes.MyTunesApp
+import dev.notdone.mytunes.data.Api
+import dev.notdone.mytunes.data.Track
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,8 +33,9 @@ import kotlin.math.pow
  * lock-screen controls and headset buttons, through a Media3 session.
  */
 @OptIn(UnstableApi::class)
-class PlaybackService : MediaSessionService() {
+class PlaybackService : MediaSessionService(), PlaybackHost {
     private var session: MediaSession? = null
+    private lateinit var player: ExoPlayer
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onCreate() {
@@ -48,7 +51,7 @@ class PlaybackService : MediaSessionService() {
             spec.withUri(spec.uri.buildUpon().appendQueryParameter("token", token).build())
         }
 
-        val player = ExoPlayer.Builder(this)
+        player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(dataSource))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
@@ -60,11 +63,18 @@ class PlaybackService : MediaSessionService() {
 
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                player.volume = volumeFor(mediaItem)
+                applyVolume()
+                app.handoff.reportNow()
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                // Buffering flips this too; only a real play or pause is news.
+                if (isPlaying || !player.playWhenReady) app.handoff.reportNow()
             }
 
             override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
                 // A track that played to its end goes into the history.
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) app.handoff.reportNow()
                 if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
                     val finished = old.mediaItem?.mediaId?.toLongOrNull() ?: return
                     val ms = old.positionMs
@@ -79,6 +89,29 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         session = MediaSession.Builder(this, player).setSessionActivity(openApp).build()
+
+        scope.launch { app.preferences.volumeEqualization.collect { applyVolume() } }
+        app.handoff.attach(this)
+    }
+
+    private fun applyVolume() {
+        val app = application as MyTunesApp
+        player.volume = if (app.preferences.volumeEqualization.value) volumeFor(player.currentMediaItem) else 1f
+    }
+
+    // MARK: PlaybackHost, for handoff
+
+    override val trackId: Long? get() = player.currentMediaItem?.mediaId?.toLongOrNull()
+    override val positionMs: Long get() = player.currentPosition
+    override val isPlaying: Boolean
+        get() = player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
+
+    override fun pause() = player.pause()
+
+    override fun playHere(api: Api, track: Track, positionMs: Long) {
+        player.setMediaItem(track.toMediaItem(api), positionMs)
+        player.prepare()
+        player.play()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -91,6 +124,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        (application as MyTunesApp).handoff.detach(this)
         session?.run {
             player.release()
             release()

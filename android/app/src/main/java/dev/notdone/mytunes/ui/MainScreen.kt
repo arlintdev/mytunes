@@ -63,6 +63,11 @@ fun MainScreen(api: Api, player: PlayerConnection) {
     LaunchedEffect(api) {
         canSearch = runCatching { api.providers().any { it.capabilities.search } }.getOrDefault(false)
     }
+    // The role decides Family, Share with… and Delete Account.
+    LaunchedEffect(api) { runCatching { api.refreshMe() } }
+    val elsewhere by app.handoff.elsewhere.collectAsState()
+    val remote = app.handoff.playingElsewhere(elsewhere)
+    var showDevices by rememberSaveable { mutableStateOf(false) }
     // Keep the stream token fresh so artwork keeps loading in a long session.
     LaunchedEffect(api) {
         while (true) { delay(10 * 60_000L); runCatching { api.ensureStreamToken() } }
@@ -86,12 +91,14 @@ fun MainScreen(api: Api, player: PlayerConnection) {
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 Column {
-                    if (hasQueue) MiniPlayer { showNowPlaying = true }
+                    if (remote != null) RemotePlayBar(remote) { showDevices = true }
+                    else if (hasQueue) MiniPlayer { showNowPlaying = true }
                     NavigationBar(containerColor = Palette.surface) {
                         tabs.forEach { tab ->
                             NavigationBarItem(
                                 selected = selectedTab == tab.route,
-                                onClick = { nav.switchTo(tab.route) },
+                                // Tapping the tab you're on goes back to its first screen.
+                                onClick = { if (selectedTab == tab.route) nav.popBackStack(tab.route, inclusive = false) else nav.switchTo(tab.route) },
                                 icon = { Icon(tab.icon, null) },
                                 label = { Text(tab.label) },
                                 colors = NavigationBarItemDefaults.colors(
@@ -108,11 +115,24 @@ fun MainScreen(api: Api, player: PlayerConnection) {
                 val openAlbum: (Long) -> Unit = { nav.navigate("album/$it") }
                 val openArtist: (Long) -> Unit = { nav.navigate("artist/$it") }
                 composable(libraryTab.route) {
-                    LibraryScreen(openAlbum, openArtist, onSignOut = {
-                        player.stop()
-                        scope.launch { app.signOut() }
-                    })
+                    LibraryScreen(openAlbum, openArtist, onSettings = { nav.navigate("settings") })
                 }
+                composable("settings") {
+                    SettingsScreen(
+                        onBack = { nav.popBackStack() },
+                        onFamily = { nav.navigate("family") },
+                        onAgents = { nav.navigate("agents") },
+                        onSignOut = {
+                            player.stop()
+                            scope.launch { app.signOut() }
+                        },
+                    )
+                }
+                composable("family") { FamilyScreen(onBack = { nav.popBackStack() }, onAccount = { nav.navigate("account/$it") }) }
+                composable("account/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
+                    AccountScreen(it.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onAlbum = openAlbum)
+                }
+                composable("agents") { ConnectedAgentsScreen(onBack = { nav.popBackStack() }) }
                 composable(searchTab.route) { SearchScreen(openAlbum, onRequested = { nav.switchTo(requestsTab.route) }) }
                 composable(requestsTab.route) { RequestsScreen(openAlbum) }
                 composable(playlistsTab.route) { PlaylistsScreen(onPlaylist = { nav.navigate("playlist/$it") }) }
@@ -128,8 +148,12 @@ fun MainScreen(api: Api, player: PlayerConnection) {
             }
         }
         if (showNowPlaying) {
-            NowPlayingSheet(onDismiss = { showNowPlaying = false }, onAlbum = { nav.navigate("album/$it") })
+            NowPlayingSheet(
+                onDismiss = { showNowPlaying = false }, onAlbum = { nav.navigate("album/$it") },
+                onDevices = { showNowPlaying = false; showDevices = true },
+            )
         }
+        if (showDevices) DevicesSheet(onDismiss = { showDevices = false })
     }
 }
 
