@@ -182,7 +182,8 @@ falls back to the default instead of binding port 80.
 | `MYTUNES_REFRESH_GRACE` | `10s` | How long after rotation a refresh token's immediate predecessor may still be presented without being treated as a replay. `0` disables it. Protects a client whose concurrent refreshes race; genuine reuse still revokes every session. |
 | `MYTUNES_SCAN_INTERVAL` | `1h` | Go duration. Must be positive. |
 | `MYTUNES_SCAN_ON_START` | `true` | Scan once at startup. |
-| `MYTUNES_POLL_INTERVAL` | `30s` | How often open requests are reconciled. |
+| `MYTUNES_SCAN_DEBOUNCE` | `2s` | How long a scan triggered by a finished download waits for further completions, so a batch costs one scan. |
+| `MYTUNES_POLL_INTERVAL` | `30s` | How often open requests are reconciled, and so how quickly a finished download is noticed. |
 | `MYTUNES_ADMIN_USER` | — | See [bootstrap](#first-run-and-the-admin-bootstrap). |
 | `MYTUNES_ADMIN_PASSWORD` | — | Min 8 chars. |
 | `MYTUNES_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`. |

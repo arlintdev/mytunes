@@ -224,6 +224,248 @@ func (s *Scanner) Scan(ctx context.Context) (Result, error) {
 	return res, nil
 }
 
+// ScanPath indexes one directory of the music root and then reconciles open
+// requests, without walking the rest of the library.
+//
+// This is the fast path for "a download just finished": the audio is in one
+// directory, and a full sweep of a large library to find it is both slow and
+// unnecessary. dir is relative to the music root; a file path is accepted and
+// its directory is used, which is what a provider reports.
+//
+// Two deliberate differences from Scan:
+//
+//   - Pruning is confined to this directory. A targeted scan has not looked at
+//     the rest of the library, so it must never conclude that anything outside
+//     dir has vanished.
+//   - It does not record a last-scan time. /healthz reports when the library
+//     was last swept in full, and a directory scan is not that.
+//
+// It returns ErrBusy if a full scan is already running — that scan will index
+// the directory anyway.
+func (s *Scanner) ScanPath(ctx context.Context, dir string) (Result, error) {
+	abs, err := s.resolveInRoot(dir)
+	if err != nil {
+		return Result{}, err
+	}
+
+	s.mu.Lock()
+	if s.scanning {
+		s.mu.Unlock()
+		return Result{}, ErrBusy
+	}
+	s.scanning = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.scanning = false
+		s.mu.Unlock()
+	}()
+
+	start := time.Now()
+	res := Result{StartedAt: start}
+	log := s.log.With("dir", abs)
+
+	// The whole index, filtered to this directory. Loading it all is a single
+	// cheap query and keeps one definition of the index in the store; the
+	// alternative is a LIKE with path escaping for no measurable gain.
+	all, err := s.store.ScanIndex(ctx)
+	if err != nil {
+		return res, fmt.Errorf("loading scan index: %w", err)
+	}
+	prefix := abs + string(filepath.Separator)
+	known := make(map[string]store.ScanIndexEntry)
+	for path, entry := range all {
+		if strings.HasPrefix(path, prefix) {
+			known[path] = entry
+		}
+	}
+	seen := make(map[string]bool, len(known))
+
+	art := artwork.FindSidecar(abs)
+	entries, err := os.ReadDir(abs)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			// The provider reported a path that is not there: nothing to do,
+			// and not an error worth propagating — the scheduled scan is still
+			// the backstop.
+			log.InfoContext(ctx, "nothing to scan at the reported path")
+			return res, nil
+		}
+		return res, fmt.Errorf("reading %s: %w", abs, err)
+	}
+
+	for _, d := range entries {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return res, ctxErr
+		}
+		if d.IsDir() || !d.Type().IsRegular() || !audio.Supported(filepath.Ext(d.Name())) {
+			continue
+		}
+		path := filepath.Join(abs, d.Name())
+		res.Scanned++
+
+		info, err := d.Info()
+		if err != nil {
+			res.Errors++
+			continue
+		}
+		seen[path] = true
+
+		if prev, ok := known[path]; ok &&
+			prev.Size == info.Size() &&
+			prev.MTime != "" &&
+			sameTime(prev.MTime, info.ModTime()) {
+			res.Unchanged++
+			continue
+		}
+
+		tf, perr := s.parseFile(path, info)
+		if perr != nil {
+			log.WarnContext(ctx, "skipping unreadable audio file", "path", path, "err", perr)
+			res.Errors++
+			continue
+		}
+		if art != "" {
+			tf.ArtPath = art
+		} else if artwork.HasEmbedded(path) {
+			tf.ArtPath = path
+		}
+
+		if _, err := s.store.UpsertTrack(ctx, tf); err != nil {
+			log.ErrorContext(ctx, "storing track failed", "path", path, "err", err)
+			res.Errors++
+			continue
+		}
+		if _, existed := known[path]; existed {
+			res.Updated++
+		} else {
+			res.Added++
+		}
+	}
+
+	// Only files in this directory may be concluded gone.
+	var gone []int64
+	for path, entry := range known {
+		if !seen[path] && filepath.Dir(path) == abs {
+			gone = append(gone, entry.ID)
+		}
+	}
+	if len(gone) > 0 {
+		n, err := s.store.DeleteTracks(ctx, gone)
+		if err != nil {
+			return res, fmt.Errorf("removing vanished tracks: %w", err)
+		}
+		res.Removed = int(n)
+	}
+	if _, _, err := s.store.PruneEmpty(ctx); err != nil {
+		return res, fmt.Errorf("pruning empty albums: %w", err)
+	}
+
+	completed, err := s.Reconcile(ctx)
+	if err != nil {
+		log.ErrorContext(ctx, "reconciling requests after a directory scan failed", "err", err)
+	}
+	res.Completed = completed
+
+	res.Duration = time.Since(start)
+	res.DurationS = res.Duration.Seconds()
+	log.InfoContext(ctx, "directory scan finished",
+		"scanned", res.Scanned, "added", res.Added, "updated", res.Updated,
+		"unchanged", res.Unchanged, "removed", res.Removed, "errors", res.Errors,
+		"requests_completed", res.Completed, "duration", res.Duration)
+	return res, nil
+}
+
+// resolveInRoot turns a provider-reported relative path into an absolute
+// directory inside the music root.
+//
+// A provider's path arrives from outside this process — in the YouTube
+// provider's case from the sidecar, which is the one component with write
+// access to the user's music. Everything about it is checked here: it must stay
+// inside the root, and a path to a file resolves to the directory holding it.
+func (s *Scanner) resolveInRoot(p string) (string, error) {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return "", fmt.Errorf("a scan path is required")
+	}
+	if filepath.IsAbs(p) {
+		// Already absolute — the scanner's own ScanTargets passes resolved
+		// directories back in. Accept it only if it is genuinely inside the
+		// root.
+		rel, err := filepath.Rel(s.musicRoot, filepath.Clean(p))
+		if err != nil || escapes(rel) {
+			return "", fmt.Errorf("scan path %q is outside the music root", p)
+		}
+		p = rel
+	}
+	// A relative path is refused rather than clamped if it climbs out: the
+	// path came from a provider, so a surprising one is worth a log line, not
+	// a quietly rewritten scan of some other directory.
+	clean := filepath.Clean(p)
+	if escapes(clean) {
+		return "", fmt.Errorf("scan path %q is outside the music root", p)
+	}
+	abs := filepath.Join(s.musicRoot, clean)
+
+	// A file (or a path that no longer exists but looks like a file) scans the
+	// directory that holds it.
+	if fi, err := os.Stat(abs); err == nil && !fi.IsDir() {
+		abs = filepath.Dir(abs)
+	} else if err != nil && filepath.Ext(abs) != "" {
+		abs = filepath.Dir(abs)
+	}
+	return abs, nil
+}
+
+// escapes reports whether a cleaned relative path leaves its base directory.
+func escapes(rel string) bool {
+	return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// ScanTargets runs the scans a batch of coalesced completions asks for.
+//
+// An empty entry — a provider that finished but could not say where — means a
+// full scan, and one of those makes every targeted scan in the batch redundant.
+func (s *Scanner) ScanTargets(ctx context.Context, dirs []string) {
+	full := false
+	for _, d := range dirs {
+		if strings.TrimSpace(d) == "" {
+			full = true
+		}
+	}
+	if full {
+		if _, err := s.Scan(ctx); err != nil && !errors.Is(err, ErrBusy) &&
+			!errors.Is(err, context.Canceled) {
+			s.log.ErrorContext(ctx, "provider-triggered library scan failed", "err", err)
+		}
+		return
+	}
+	// Several tracks of the same album report different paths in the same
+	// directory, so resolve first and scan each directory once.
+	done := make(map[string]bool, len(dirs))
+	for _, dir := range dirs {
+		if ctx.Err() != nil {
+			return
+		}
+		abs, err := s.resolveInRoot(dir)
+		if err != nil {
+			s.log.WarnContext(ctx, "ignoring a scan path a provider reported",
+				"dir", dir, "err", err)
+			continue
+		}
+		if done[abs] {
+			continue
+		}
+		done[abs] = true
+
+		if _, err := s.ScanPath(ctx, abs); err != nil && !errors.Is(err, ErrBusy) &&
+			!errors.Is(err, context.Canceled) {
+			s.log.ErrorContext(ctx, "provider-triggered directory scan failed",
+				"dir", abs, "err", err)
+		}
+	}
+}
+
 // parseFile reads tags and technical properties for one audio file.
 func (s *Scanner) parseFile(path string, info fs.FileInfo) (store.TrackFile, error) {
 	format := audio.FormatForExt(filepath.Ext(path))

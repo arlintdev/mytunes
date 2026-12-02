@@ -113,7 +113,16 @@ func run() error {
 	}
 
 	scanner := library.NewScanner(st, cfg.MusicRoot, log)
-	poller := reconcile.New(st, registry, log)
+
+	// A provider finishing a download is the earliest the audio can be
+	// indexed; without this the request waits out MYTUNES_SCAN_INTERVAL (an
+	// hour by default) with the file already on disk. The trigger coalesces a
+	// batch of completions into one scan, and the scheduled sweep below is
+	// still the backstop.
+	scanTrigger := library.NewScanTrigger(cfg.ScanDebounce, log, func(dirs []string) {
+		scanner.ScanTargets(ctx, dirs)
+	})
+	poller := reconcile.New(st, registry, log).WithRescanner(scanTrigger)
 	limiter := auth.NewLoginLimiter()
 
 	srv, err := httpapi.New(httpapi.Deps{
@@ -166,6 +175,7 @@ func run() error {
 		"active_provider", cfg.ProviderName,
 		"providers", strings.Join(registry.Names(), ","),
 		"scan_interval", cfg.ScanInterval.String(),
+		"scan_debounce", cfg.ScanDebounce.String(),
 		"poll_interval", cfg.PollInterval.String(),
 		"access_token_ttl", cfg.AccessTokenTTL.String(),
 		"refresh_grace", cfg.RefreshGrace.String())

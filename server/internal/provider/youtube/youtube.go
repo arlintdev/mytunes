@@ -270,9 +270,18 @@ func (p *Provider) Status(ctx context.Context, handle string) (provider.Status, 
 	case "done":
 		// The audio is on disk and tagged. It is deliberately *not* reported
 		// available: only the library scanner decides what is playable, and
-		// until it has indexed the file there would be nothing to play. The
-		// scanner flips the request to available on its next pass.
-		return provider.Status{State: model.StateImporting, Detail: "waiting for the library scan"}, nil
+		// until it has indexed the file there would be nothing to play.
+		//
+		// Path carries the file the sidecar wrote, relative to the music root
+		// — both containers mount the same library, so the path is meaningful
+		// on this side too. It is what lets the server scan that one directory
+		// now rather than leaving the download unplayable until the next
+		// scheduled sweep.
+		return provider.Status{
+			State:  model.StateImporting,
+			Detail: "waiting for the library scan",
+			Path:   job.Path,
+		}, nil
 
 	case "failed":
 		msg := strings.TrimSpace(job.Error)

@@ -106,6 +106,19 @@ type Status struct {
 	// Err is a human-readable failure reason, set only with
 	// model.StateFailed.
 	Err string
+
+	// Path is set by a provider that has finished writing audio to the music
+	// library: the file or directory it wrote, relative to the music root. It
+	// is advisory and optional — a provider that does not know where the audio
+	// landed leaves it empty, and nothing downstream requires it.
+	//
+	// It exists because "the provider is done" and "the audio is playable" are
+	// two different events, separated by a library scan. The scanner is still
+	// the only thing that decides what is playable (§9), but a non-empty Path
+	// lets the server scan just that directory as soon as the provider
+	// finishes, instead of leaving a finished download unplayable until the
+	// next scheduled sweep an hour later.
+	Path string
 }
 
 // Provider acquires music. See §9 of docs/API.md.

@@ -46,6 +46,11 @@ type Config struct {
 	ScanInterval time.Duration
 	ScanOnStart  bool
 
+	// ScanDebounce is how long a provider-completion scan waits for further
+	// completions before it runs, so a batch of finishing downloads costs one
+	// scan rather than one each.
+	ScanDebounce time.Duration
+
 	// Provider reconciliation
 	PollInterval time.Duration
 
@@ -153,6 +158,12 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 	if c.ScanInterval, err = envDur("SCAN_INTERVAL", time.Hour); err != nil {
+		return nil, err
+	}
+	// Two seconds is long enough that a batch of downloads finishing in the
+	// same poll pass coalesces into one scan, and short enough that a single
+	// finished download is playable about as soon as it is on disk.
+	if c.ScanDebounce, err = envDur("SCAN_DEBOUNCE", 2*time.Second); err != nil {
 		return nil, err
 	}
 	if c.PollInterval, err = envDur("POLL_INTERVAL", 30*time.Second); err != nil {

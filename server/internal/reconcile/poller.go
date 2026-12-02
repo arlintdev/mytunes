@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/austinarlint/mytunes/server/internal/model"
@@ -18,11 +19,30 @@ import (
 	"github.com/austinarlint/mytunes/server/internal/store"
 )
 
+// Rescanner is told when a provider has finished writing audio, so the library
+// can index it immediately instead of at the next scheduled scan.
+//
+// It is an interface, and optional, for the same reason the provider contract
+// is one: the poller must not know that a library scanner exists, let alone
+// that it debounces. library.ScanTrigger implements it.
+type Rescanner interface {
+	// RequestScan asks for a path (relative to the music root, empty for the
+	// whole library) to be scanned soon. It must not block.
+	RequestScan(dir string)
+}
+
 // Poller reconciles request state against provider state.
 type Poller struct {
 	store    *store.Store
 	registry *provider.Registry
 	log      *slog.Logger
+	rescan   Rescanner
+
+	// mu guards asked, which records the scan already requested for a request
+	// so that a finished download does not re-trigger a scan on every tick
+	// when the library cannot match it.
+	mu    sync.Mutex
+	asked map[int64]string
 }
 
 // New builds a Poller.
@@ -30,7 +50,15 @@ func New(st *store.Store, reg *provider.Registry, log *slog.Logger) *Poller {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Poller{store: st, registry: reg, log: log}
+	return &Poller{store: st, registry: reg, log: log, asked: make(map[int64]string)}
+}
+
+// WithRescanner attaches r, which is notified when a provider finishes writing.
+// Without one the poller behaves exactly as before: requests complete on the
+// scheduled scan.
+func (p *Poller) WithRescanner(r Rescanner) *Poller {
+	p.rescan = r
+	return p
 }
 
 // Run polls every interval until ctx is cancelled.
@@ -62,6 +90,7 @@ func (p *Poller) Once(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	p.forgetClosed(open)
 	for _, req := range open {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -69,6 +98,25 @@ func (p *Poller) Once(ctx context.Context) error {
 		p.pollOne(ctx, req)
 	}
 	return nil
+}
+
+// forgetClosed drops scan bookkeeping for requests that are no longer open, so
+// the map tracks the open set rather than growing for the life of the process.
+func (p *Poller) forgetClosed(open []model.Request) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.asked) == 0 {
+		return
+	}
+	stillOpen := make(map[int64]bool, len(open))
+	for _, req := range open {
+		stillOpen[req.ID] = true
+	}
+	for id := range p.asked {
+		if !stillOpen[id] {
+			delete(p.asked, id)
+		}
+	}
 }
 
 func (p *Poller) pollOne(ctx context.Context, req model.Request) {
@@ -131,6 +179,15 @@ func (p *Poller) pollOne(ctx context.Context, req model.Request) {
 		return
 	}
 
+	// A provider that has finished writing is the earliest moment the audio
+	// can be indexed. Ask for a scan before the early returns below: a job
+	// that reported "done" keeps reporting it, so by the second tick the
+	// status has stopped changing and the request would otherwise sit here
+	// until the next scheduled sweep.
+	if req.Status != model.StateAvailable {
+		p.requestScan(ctx, req, st)
+	}
+
 	// A request already marked available by the scanner must not be dragged
 	// backwards by a provider that is still catching up.
 	if req.Status == model.StateAvailable {
@@ -174,6 +231,35 @@ func (p *Poller) pollOne(ctx context.Context, req model.Request) {
 	}
 	log.InfoContext(ctx, "request status updated",
 		"from", string(req.Status), "to", string(upd.Status), "detail", upd.Detail)
+}
+
+// requestScan asks for a library scan when a provider reports that it has
+// finished writing, at most once per request and path.
+//
+// "Finished" is either a path — a provider saying where the audio landed, which
+// is as close to a completion event as the contract has — or a claim of
+// `available`, which a provider may make while the library has not indexed
+// anything yet. Both mean the same thing here: there is something new on disk
+// worth looking at.
+func (p *Poller) requestScan(ctx context.Context, req model.Request, st provider.Status) {
+	if p.rescan == nil {
+		return
+	}
+	if st.Path == "" && st.State != model.StateAvailable {
+		return
+	}
+
+	p.mu.Lock()
+	if prev, done := p.asked[req.ID]; done && prev == st.Path {
+		p.mu.Unlock()
+		return
+	}
+	p.asked[req.ID] = st.Path
+	p.mu.Unlock()
+
+	p.log.InfoContext(ctx, "provider finished writing; asking for a library scan",
+		"request_id", req.ID, "provider", req.Provider, "path", st.Path)
+	p.rescan.RequestScan(st.Path)
 }
 
 // sameStatus reports whether a provider's report adds nothing, so the poller

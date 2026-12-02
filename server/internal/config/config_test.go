@@ -42,6 +42,7 @@ func minimalEnv(t *testing.T) map[string]string {
 		"MYTUNES_SCAN_ON_START":      "",
 		"MYTUNES_ACCESS_TOKEN_TTL":   "",
 		"MYTUNES_REFRESH_GRACE":      "",
+		"MYTUNES_SCAN_DEBOUNCE":      "",
 	}
 }
 
@@ -63,6 +64,9 @@ func TestLoadMinimal(t *testing.T) {
 	}
 	if cfg.RefreshGrace != 10*time.Second {
 		t.Errorf("RefreshGrace = %v, want 10s", cfg.RefreshGrace)
+	}
+	if cfg.ScanDebounce != 2*time.Second {
+		t.Errorf("ScanDebounce = %v, want 2s", cfg.ScanDebounce)
 	}
 	if cfg.RefreshTokenTTL != 30*24*time.Hour {
 		t.Errorf("RefreshTokenTTL = %v, want 720h", cfg.RefreshTokenTTL)
@@ -401,6 +405,7 @@ func TestTokenTimingSettings(t *testing.T) {
 		env := minimalEnv(t)
 		env["MYTUNES_ACCESS_TOKEN_TTL"] = "30m"
 		env["MYTUNES_REFRESH_GRACE"] = "3s"
+		env["MYTUNES_SCAN_DEBOUNCE"] = "500ms"
 		setEnv(t, env)
 
 		cfg, err := config.Load()
@@ -412,6 +417,9 @@ func TestTokenTimingSettings(t *testing.T) {
 		}
 		if cfg.RefreshGrace != 3*time.Second {
 			t.Errorf("RefreshGrace = %v, want 3s", cfg.RefreshGrace)
+		}
+		if cfg.ScanDebounce != 500*time.Millisecond {
+			t.Errorf("ScanDebounce = %v, want 500ms", cfg.ScanDebounce)
 		}
 	})
 

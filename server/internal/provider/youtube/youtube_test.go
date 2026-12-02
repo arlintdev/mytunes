@@ -366,6 +366,7 @@ func TestStatusMapsSidecarStatesOntoTheContract(t *testing.T) {
 		wantState    model.RequestState
 		wantProgress *float64
 		wantErrText  string
+		wantPath     string
 	}{
 		{
 			name:      "queued",
@@ -392,10 +393,13 @@ func TestStatusMapsSidecarStatesOntoTheContract(t *testing.T) {
 		},
 		{
 			// The file is on disk, but only the library scanner decides what is
-			// playable, so the provider must not claim available.
+			// playable, so the provider must not claim available. It does pass
+			// on where the audio landed, which is what lets the server scan
+			// that directory now instead of in an hour.
 			name:      "done waits for the scanner",
 			job:       ytdltest.Job{State: "done", Path: "Radiohead/Nude/Nude.opus"},
 			wantState: model.StateImporting,
+			wantPath:  "Radiohead/Nude/Nude.opus",
 		},
 		{
 			name:        "failed carries yt-dlp's own message",
@@ -473,6 +477,11 @@ func TestStatusMapsSidecarStatesOntoTheContract(t *testing.T) {
 			}
 			if tc.wantErrText == "" && st.Err != "" {
 				t.Errorf("Err = %q, want empty for a non-failed state", st.Err)
+			}
+			if st.Path != tc.wantPath {
+				t.Errorf("Path = %q, want %q; a finished job reports where it "+
+					"wrote so the library can scan just that directory",
+					st.Path, tc.wantPath)
 			}
 			if st.State != model.StateFailed && st.Detail == "" {
 				t.Error("Detail is empty; the app would show a blank progress line")

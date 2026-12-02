@@ -49,7 +49,10 @@ services:
       MYTUNES_YTDL_URL: "${MYTUNES_YTDL_URL:-http://mytunes-ytdl:8098}"
       MYTUNES_YTDL_TOKEN: "${MYTUNES_YTDL_TOKEN:-}"
 
+      # A finished download triggers a scan of the directory it landed in, so
+      # the scan interval is a backstop rather than the latency a user feels.
       MYTUNES_SCAN_INTERVAL: "${MYTUNES_SCAN_INTERVAL:-1h}"
+      MYTUNES_SCAN_DEBOUNCE: "${MYTUNES_SCAN_DEBOUNCE:-2s}"
       MYTUNES_POLL_INTERVAL: "${MYTUNES_POLL_INTERVAL:-30s}"
 
       # Session lifetimes. See docs/API.md 10.11: an hour of access token, and

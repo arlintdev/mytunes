@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -387,5 +388,132 @@ func TestPollerRunStopsOnContextCancellation(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("Run did not return after its context was cancelled")
+	}
+}
+
+// --- provider completion triggers a scan ------------------------------------
+
+// recorder is a Rescanner that records what the poller asked for.
+type recorder struct {
+	mu   sync.Mutex
+	dirs []string
+}
+
+func (r *recorder) RequestScan(dir string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.dirs = append(r.dirs, dir)
+}
+
+func (r *recorder) snapshot() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.dirs...)
+}
+
+// The bug: MYTUNES_SCAN_INTERVAL is an hour, so a finished download sat at
+// `importing` — "waiting for the library scan" — with the audio already on
+// disk. A provider reporting where it wrote must get a scan now instead.
+func TestPollerAsksForAScanWhenAProviderFinishes(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	rec := &recorder{}
+	h.poller.WithRescanner(rec)
+
+	req := h.newRequest(fake.Name, model.StatePending)
+	if err := h.poller.Once(ctx); err != nil {
+		t.Fatalf("Once: %v", err)
+	}
+	handle := h.fake.Handles()[0]
+
+	// Mid-download: nothing is on disk yet, so nothing to scan.
+	half := 0.5
+	h.fake.SetStatus(handle, provider.Status{State: model.StateDownloading, Progress: &half})
+	if err := h.poller.Once(ctx); err != nil {
+		t.Fatalf("Once: %v", err)
+	}
+	if got := rec.snapshot(); len(got) != 0 {
+		t.Errorf("a scan was requested for a download in progress: %v", got)
+	}
+
+	// Finished: the provider reports the path it wrote, exactly as the YouTube
+	// provider does for a sidecar job in state "done".
+	h.fake.SetStatus(handle, provider.Status{
+		State:  model.StateImporting,
+		Detail: "waiting for the library scan",
+		Path:   "Radiohead/In Rainbows/01 - 15 Step.flac",
+	})
+	if err := h.poller.Once(ctx); err != nil {
+		t.Fatalf("Once: %v", err)
+	}
+	got := rec.snapshot()
+	if len(got) != 1 {
+		t.Fatalf("%d scan requests, want 1: %v", len(got), got)
+	}
+	if got[0] != "Radiohead/In Rainbows/01 - 15 Step.flac" {
+		t.Errorf("scan requested for %q, want the path the provider reported", got[0])
+	}
+
+	// Later ticks must not ask again for the same thing: a job that reported
+	// done keeps reporting it, and a request the library cannot match would
+	// otherwise trigger a scan every 30 seconds forever.
+	for range 3 {
+		if err := h.poller.Once(ctx); err != nil {
+			t.Fatalf("Once: %v", err)
+		}
+	}
+	if got := rec.snapshot(); len(got) != 1 {
+		t.Errorf("%d scan requests after repeated ticks, want 1: %v", len(got), got)
+	}
+
+	// The poller itself still does not promote the request: a provider's
+	// "done" is `importing` until the scan it just asked for indexes the
+	// audio, which is the scanner's call to make (see the library package's
+	// own tests for the completion).
+	if reloaded := h.reload(req.ID); reloaded.Status != model.StateImporting {
+		t.Errorf("status = %q, want importing until the library has indexed it",
+			reloaded.Status)
+	}
+}
+
+// A provider that claims `available` but cannot say where also earns a scan;
+// with no path, that means the whole library.
+func TestPollerAsksForAFullScanWhenAProviderReportsNoPath(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	rec := &recorder{}
+	h.poller.WithRescanner(rec)
+
+	h.newRequest(fake.Name, model.StatePending)
+	if err := h.poller.Once(ctx); err != nil {
+		t.Fatalf("Once: %v", err)
+	}
+	handle := h.fake.Handles()[0]
+
+	h.fake.SetStatus(handle, provider.Status{State: model.StateAvailable, Detail: "done"})
+	if err := h.poller.Once(ctx); err != nil {
+		t.Fatalf("Once: %v", err)
+	}
+
+	got := rec.snapshot()
+	if len(got) != 1 || got[0] != "" {
+		t.Errorf("scan requests = %v, want one for the whole library", got)
+	}
+}
+
+// Without a rescanner the poller behaves exactly as it did before: the
+// scheduled scan is the only route.
+func TestPollerWorksWithoutARescanner(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+
+	h.newRequest(fake.Name, model.StatePending)
+	if err := h.poller.Once(ctx); err != nil {
+		t.Fatalf("Once: %v", err)
+	}
+	handle := h.fake.Handles()[0]
+	h.fake.SetStatus(handle, provider.Status{State: model.StateAvailable, Path: "a/b.flac"})
+	if err := h.poller.Once(ctx); err != nil {
+		t.Fatalf("Once with no rescanner: %v", err)
 	}
 }

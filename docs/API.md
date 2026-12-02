@@ -535,3 +535,27 @@ newest token still works and the session survives the retry.
 Clients should still refresh single-flight: one refresh in flight at a time,
 with the others waiting for its result. The window exists so that a client
 which does not is merely inefficient rather than logged out.
+
+### 10.12 A finished download is scanned immediately
+
+§9 keeps the library scanner as the only thing that decides what is playable,
+and nothing here changes that. What changed is when it is asked.
+
+With `MYTUNES_SCAN_INTERVAL` at its `1h` default, a download that finished a
+minute after a scan stayed at `importing` / "waiting for the library scan" for
+the best part of an hour with the audio already on disk. So a provider that
+reports it has finished writing now triggers a scan:
+
+- A provider may report the path it wrote (relative to the music root) along
+  with its status. The YouTube provider does, from the sidecar's own job record.
+  It is optional and advisory; a provider that cannot say leaves it empty.
+- With a path, only that directory is scanned. Without one, the whole library
+  is. Either way the scan reconciles open requests exactly as the scheduled one
+  does, so a request becomes `available` as soon as its audio is indexed.
+- Scan requests are debounced (`MYTUNES_SCAN_DEBOUNCE`, default `2s`): ten
+  downloads finishing together cost one scan, not ten.
+- A directory scan prunes only that directory, and does not update the
+  `last_scan` reported by `/healthz` — that remains the last full sweep.
+
+The scheduled scan is unchanged and remains the backstop: this closes the
+latency, it is not a new route to completion.
