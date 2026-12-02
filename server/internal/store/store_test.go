@@ -1115,7 +1115,7 @@ func TestAlbumSortOrders(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(string(tc.sort), func(t *testing.T) {
-			albums, _, err := st.ListAlbums(ctx, nil, tc.sort, store.Page{})
+			albums, _, err := st.ListAlbums(ctx, 1, nil, tc.sort, store.Page{})
 			if err != nil {
 				t.Fatalf("ListAlbums: %v", err)
 			}

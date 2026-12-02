@@ -467,7 +467,7 @@ func TestScanCompletesRequestsIndependentlyOfAnyProvider(t *testing.T) {
 	if got.AlbumID == nil {
 		t.Fatal("album_id is nil; §4 requires it to be set once available")
 	}
-	album, _, err := st.GetAlbum(ctx, *got.AlbumID)
+	album, _, err := st.GetAlbum(ctx, 1, *got.AlbumID)
 	if err != nil {
 		t.Fatalf("GetAlbum: %v", err)
 	}

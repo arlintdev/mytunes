@@ -20,6 +20,7 @@ import (
 	"github.com/austinarlint/mytunes/server/internal/auth"
 	"github.com/austinarlint/mytunes/server/internal/config"
 	"github.com/austinarlint/mytunes/server/internal/library"
+	"github.com/austinarlint/mytunes/server/internal/oidc"
 	"github.com/austinarlint/mytunes/server/internal/provider"
 	"github.com/austinarlint/mytunes/server/internal/store"
 )
@@ -41,8 +42,11 @@ type Deps struct {
 	// a trash bin on disk.
 	Remover *library.Remover
 	Artwork *artwork.Cache
-	Config  *config.Config
-	Logger  *slog.Logger
+	// OIDC is the configured sign-in providers. Optional: nil behaves as a
+	// server with none, where username and password is the only way in.
+	OIDC   *oidc.Registry
+	Config *config.Config
+	Logger *slog.Logger
 }
 
 // Server holds the dependencies and builds the router.
@@ -106,6 +110,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST "+APIPrefix+"/auth/refresh", s.wrap(s.handleRefresh))
 	mux.Handle("POST "+APIPrefix+"/auth/logout", s.wrap(s.handleLogout))
 
+	// How this server can be signed in to, and the OIDC flow. All public: the
+	// sign-in screen renders before anyone is signed in. See oidc.go.
+	mux.Handle("GET "+APIPrefix+"/auth/methods", s.wrap(s.handleAuthMethods))
+	mux.Handle("GET "+APIPrefix+"/auth/oidc/{provider}/start", s.wrap(s.handleOIDCStart))
+	mux.Handle("GET "+APIPrefix+"/auth/oidc/{provider}/callback", s.wrap(s.handleOIDCCallback))
+	mux.Handle("POST "+APIPrefix+"/auth/oidc/exchange", s.wrap(s.handleOIDCExchange))
+
 	// --- authenticated JSON API (Bearer access token) ---
 	api := func(method, path string, h handler) {
 		mux.Handle(method+" "+APIPrefix+path, s.requireUser(s.wrap(h)))
@@ -161,7 +172,22 @@ func (s *Server) Handler() http.Handler {
 	api("DELETE", "/playback/devices/{device_id}", s.handleForgetDevice)
 
 	// --- admin ---
-	mux.Handle("POST "+APIPrefix+"/admin/scan", s.requireUser(s.requireAdmin(s.wrap(s.handleAdminScan))))
+	admin := func(method, path string, h handler) {
+		mux.Handle(method+" "+APIPrefix+path, s.requireUser(s.requireAdmin(s.wrap(h))))
+	}
+	admin("POST", "/admin/scan", s.handleAdminScan)
+
+	// Family accounts: creating accounts and deciding what each child can
+	// see. See accounts.go and docs/API.md §14.
+	admin("GET", "/admin/users", s.handleListAccounts)
+	admin("POST", "/admin/users", s.handleCreateAccount)
+	admin("PATCH", "/admin/users/{id}", s.handleUpdateAccount)
+	admin("DELETE", "/admin/users/{id}", s.handleDeleteAccount)
+	admin("DELETE", "/admin/users/{id}/identities/{provider}", s.handleUnlinkIdentity)
+	admin("GET", "/admin/users/{id}/shares", s.handleListShares)
+	admin("POST", "/admin/users/{id}/shares", s.handleAddShare)
+	admin("DELETE", "/admin/users/{id}/shares/{kind}/{target_id}", s.handleRemoveShare)
+	admin("GET", "/admin/shares", s.handleSharedWith)
 
 	// --- loudness analyser (shared worker key; see loudness.go) ---
 	//

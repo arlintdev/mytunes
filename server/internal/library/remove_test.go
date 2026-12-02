@@ -151,7 +151,7 @@ func TestDeleteTrackKeepsAnAlbumThatStillHasTracks(t *testing.T) {
 		t.Errorf("removed %d album(s) and %d artist(s), want 0 and 0", removal.Albums, removal.Artists)
 	}
 
-	if _, _, err := st.GetAlbum(ctx, album.ID); err != nil {
+	if _, _, err := st.GetAlbum(ctx, 1, album.ID); err != nil {
 		t.Fatalf("the album was removed although a track remained: %v", err)
 	}
 	remaining, err := st.AlbumTracks(ctx, 1, album.ID)

@@ -14,27 +14,46 @@ import (
 // reorder that is not a permutation of the playlist's current members).
 var ErrBadInput = errors.New("invalid input")
 
-const playlistSelect = `
+// playlistSelect builds the playlist query for a viewer.
+//
+// Counts are of the tracks the viewer can see, for the same reason as albums.
+// `shared` is true when the viewer does not own the playlist and sees it only
+// because an admin shared it — which makes it read-only for them.
+func playlistSelect(viewer int64) (string, []any) {
+	c1, a1 := visibleTrack("t", viewer)
+	c2, a2 := visibleTrack("t", viewer)
+	q := `
 SELECT p.id, p.name, p.user_id, p.created_at, p.updated_at,
-       (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id = p.id) AS track_count,
+       (SELECT COUNT(*) FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id
+         WHERE pt.playlist_id = p.id AND ` + c1 + `) AS track_count,
        (SELECT COALESCE(SUM(t.duration_s), 0)
           FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id
-         WHERE pt.playlist_id = p.id) AS duration_s
+         WHERE pt.playlist_id = p.id AND ` + c2 + `) AS duration_s,
+       p.user_id <> ? AS shared
   FROM playlists p`
+	return q, append(append(a1, a2...), viewer)
+}
 
-// ListPlaylists returns a user's playlists ordered by name.
+// playlistAccessSQL is true when the viewer owns the playlist or it has been
+// shared with them. Binds the viewer id twice.
+const playlistAccessSQL = `(p.user_id = ? OR EXISTS (
+	SELECT 1 FROM shares ps WHERE ps.user_id = ? AND ps.kind = 'playlist' AND ps.target_id = p.id))`
+
+// ListPlaylists returns the playlists a viewer owns or has been shared, by
+// name.
 func (s *Store) ListPlaylists(ctx context.Context, userID int64, p Page) ([]model.Playlist, int, error) {
 	p = p.clamp()
 
 	var total int
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM playlists WHERE user_id = ?`, userID).Scan(&total); err != nil {
+		`SELECT COUNT(*) FROM playlists p WHERE `+playlistAccessSQL, userID, userID).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 
+	sel, selArgs := playlistSelect(userID)
 	rows, err := s.db.QueryContext(ctx,
-		playlistSelect+` WHERE p.user_id = ? ORDER BY p.name COLLATE NOCASE ASC LIMIT ? OFFSET ?`,
-		userID, p.Limit, p.Offset)
+		sel+` WHERE `+playlistAccessSQL+` ORDER BY p.name COLLATE NOCASE ASC LIMIT ? OFFSET ?`,
+		append(selArgs, userID, userID, p.Limit, p.Offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -67,11 +86,15 @@ func (s *Store) CreatePlaylist(ctx context.Context, userID int64, name string) (
 	return s.GetPlaylist(ctx, userID, id)
 }
 
-// GetPlaylist loads one of a user's playlists. A playlist belonging to another
-// user reports ErrNotFound rather than a permission error, so playlist ids are
-// not enumerable.
+// GetPlaylist loads a playlist the user owns or has been shared. Anything else
+// reports ErrNotFound rather than a permission error, so playlist ids are not
+// enumerable. Mutations go through assertPlaylistOwned instead, so a shared
+// playlist can be read and played but never changed by the person it was
+// shared with.
 func (s *Store) GetPlaylist(ctx context.Context, userID, id int64) (*model.Playlist, error) {
-	row := s.db.QueryRowContext(ctx, playlistSelect+` WHERE p.id = ? AND p.user_id = ?`, id, userID)
+	sel, selArgs := playlistSelect(userID)
+	row := s.db.QueryRowContext(ctx, sel+` WHERE p.id = ? AND `+playlistAccessSQL,
+		append(selArgs, id, userID, userID)...)
 	pl, err := scanPlaylist(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -111,12 +134,17 @@ func (s *Store) DeletePlaylist(ctx context.Context, userID, id int64) error {
 
 // PlaylistTracks returns a playlist's tracks in playlist order.
 func (s *Store) PlaylistTracks(ctx context.Context, userID, playlistID int64) ([]model.Track, error) {
+	// Filtered by visibility: a child's own playlist keeps a track that was
+	// later unshared (sharing it again brings it back) but does not show it.
+	// A playlist shared *with* them is unaffected, since the share itself is
+	// what makes its tracks visible.
+	cond, condArgs := visibleTrack("t", userID)
 	rows, err := s.db.QueryContext(ctx,
 		trackSelect+`
 		  JOIN playlist_tracks pt ON pt.track_id = t.id
-		 WHERE pt.playlist_id = ?
+		 WHERE pt.playlist_id = ? AND `+cond+`
 		 ORDER BY pt.position ASC, pt.id ASC`,
-		userID, playlistID)
+		append([]any{userID, playlistID}, condArgs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -143,10 +171,16 @@ func (s *Store) AddPlaylistTracks(ctx context.Context, userID, playlistID int64,
 	}
 
 	// Reject unknown tracks up front: a playlist referring to a track that does
-	// not exist would silently shrink.
+	// not exist would silently shrink. "Unknown" is from the user's point of
+	// view — a child adding a track id that was never shared with them gets
+	// the same answer as one that does not exist, so ids are not a way to
+	// reach the rest of the library.
+	visCond, visArgs := visibleTrack("t", userID)
 	for _, tid := range trackIDs {
 		var exists int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tracks WHERE id = ?`, tid).Scan(&exists); err != nil {
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM tracks t WHERE t.id = ? AND `+visCond,
+			append([]any{tid}, visArgs...)...).Scan(&exists); err != nil {
 			return err
 		}
 		if exists == 0 {
@@ -354,7 +388,7 @@ func scanPlaylist(sc scanner) (model.Playlist, error) {
 	var pl model.Playlist
 	var created, updated string
 	err := sc.Scan(&pl.ID, &pl.Name, &pl.OwnerID, &created, &updated,
-		&pl.TrackCount, &pl.DurationS)
+		&pl.TrackCount, &pl.DurationS, &pl.Shared)
 	if err != nil {
 		return pl, err
 	}

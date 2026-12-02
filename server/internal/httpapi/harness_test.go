@@ -24,6 +24,7 @@ import (
 	"github.com/austinarlint/mytunes/server/internal/config"
 	"github.com/austinarlint/mytunes/server/internal/httpapi"
 	"github.com/austinarlint/mytunes/server/internal/library"
+	"github.com/austinarlint/mytunes/server/internal/oidc"
 	"github.com/austinarlint/mytunes/server/internal/provider"
 	"github.com/austinarlint/mytunes/server/internal/provider/fake"
 	"github.com/austinarlint/mytunes/server/internal/provider/manual"
@@ -146,6 +147,11 @@ func newEnv(t *testing.T, opts ...func(*config.Config)) *env {
 		t.Fatalf("initial scan: %v", err)
 	}
 
+	oidcRegistry, err := oidc.NewRegistry(cfg.PublicURL, cfg.OIDCProviders)
+	if err != nil {
+		t.Fatalf("oidc.NewRegistry: %v", err)
+	}
+
 	limiter := auth.NewLoginLimiter()
 	apiServer, err := httpapi.New(httpapi.Deps{
 		Store:        st,
@@ -156,6 +162,7 @@ func newEnv(t *testing.T, opts ...func(*config.Config)) *env {
 		Scanner:      scanner,
 		Remover:      remover,
 		Artwork:      artCache,
+		OIDC:         oidcRegistry,
 		Config:       cfg,
 		Logger:       quiet,
 	})

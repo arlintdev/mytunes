@@ -93,6 +93,14 @@ func (s *Server) handleAlbumArt(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// Artwork is library content too. A cover is not the music, but a child
+	// being able to fetch any album's art by id is a way to enumerate the
+	// library they were deliberately not given, so it follows the same rule.
+	if ok, err := s.Store.AlbumVisible(r.Context(), mustUser(r).ID, id); err != nil {
+		return apierr.Internal(err, "checking album %d failed", id)
+	} else if !ok {
+		return apierr.NotFound("album %d does not exist", id)
+	}
 	srcPath, err := s.Store.AlbumArtPath(r.Context(), id)
 	if err != nil {
 		return storeError(err, "album %d", id)
@@ -104,6 +112,11 @@ func (s *Server) handleArtistArt(w http.ResponseWriter, r *http.Request) error {
 	id, err := pathInt(r, "id")
 	if err != nil {
 		return err
+	}
+	if ok, err := s.Store.ArtistVisible(r.Context(), mustUser(r).ID, id); err != nil {
+		return apierr.Internal(err, "checking artist %d failed", id)
+	} else if !ok {
+		return apierr.NotFound("artist %d does not exist", id)
 	}
 	srcPath, err := s.Store.ArtistArtPath(r.Context(), id)
 	if err != nil {

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/austinarlint/mytunes/server/internal/model"
 	"github.com/austinarlint/mytunes/server/internal/provider"
 )
 
@@ -30,6 +31,16 @@ func (s *Server) handleProviders(w http.ResponseWriter, r *http.Request) error {
 	// Cap the health probes, for the same reason /healthz does: this endpoint
 	// is on the app's launch path and must answer promptly even when a
 	// provider is a black hole.
+	// A child account has no providers, and is told so in the same shape as a
+	// server that has none. The client builds its Search and Requests tabs
+	// from this list (docs/PLUGINS.md), so a child's app simply has no Search
+	// tab — no client code knows about kids, which is the same rule that keeps
+	// it from knowing about providers. The endpoints themselves refuse a child
+	// as well; this is what keeps the UI from offering what would be refused.
+	if u, ok := userFrom(r.Context()); ok && u.Role == model.RoleChild {
+		return writeJSON(w, http.StatusOK, map[string]any{"providers": []provider.Description{}})
+	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 

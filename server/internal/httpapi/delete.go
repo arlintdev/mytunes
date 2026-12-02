@@ -28,6 +28,9 @@ import (
 // audited.
 
 func (s *Server) handleDeleteTrack(w http.ResponseWriter, r *http.Request) error {
+	if err := forbidChild(r, "Deleting songs"); err != nil {
+		return err
+	}
 	id, err := pathInt(r, "id")
 	if err != nil {
 		return err
@@ -44,6 +47,9 @@ func (s *Server) handleDeleteTrack(w http.ResponseWriter, r *http.Request) error
 }
 
 func (s *Server) handleDeleteAlbum(w http.ResponseWriter, r *http.Request) error {
+	if err := forbidChild(r, "Deleting albums"); err != nil {
+		return err
+	}
 	id, err := pathInt(r, "id")
 	if err != nil {
 		return err

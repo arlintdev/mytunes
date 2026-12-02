@@ -22,6 +22,9 @@ type searchResponse struct {
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) error {
+	if err := forbidChild(r, "Searching for new music"); err != nil {
+		return err
+	}
 	user := mustUser(r)
 
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -127,6 +130,9 @@ type createRequestBody struct {
 }
 
 func (s *Server) handleCreateRequest(w http.ResponseWriter, r *http.Request) error {
+	if err := forbidChild(r, "Requesting music"); err != nil {
+		return err
+	}
 	user := mustUser(r)
 
 	var body createRequestBody

@@ -195,3 +195,60 @@ CREATE TABLE IF NOT EXISTS playback_devices (
     UNIQUE (user_id, device_id)
 );
 CREATE INDEX IF NOT EXISTS playback_devices_user ON playback_devices (user_id, claimed_at DESC);
+
+-- Family accounts: what an admin has shared with an account.
+--
+-- A child account sees nothing of the library except what is reachable from
+-- here; an adult account sees the whole library and uses this only for shared
+-- playlists. `target_id` is deliberately not a foreign key — it points at a
+-- track, an album or a playlist depending on `kind` — and needs none: every
+-- target table uses AUTOINCREMENT, so an id is never reused, and a share whose
+-- target was deleted can never start matching something else. Such rows are
+-- inert and are swept on the scan tick.
+CREATE TABLE IF NOT EXISTS shares (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    kind       TEXT    NOT NULL,
+    target_id  INTEGER NOT NULL,
+    created_by INTEGER REFERENCES users (id) ON DELETE SET NULL,
+    created_at TEXT    NOT NULL,
+    UNIQUE (user_id, kind, target_id)
+);
+CREATE INDEX IF NOT EXISTS shares_user ON shares (user_id, kind, target_id);
+
+-- External sign-in identities: one row per (OIDC provider, subject) linked to
+-- a myTunes account. `subject` is the IdP's stable `sub` claim, never the
+-- email — emails change and are reassigned, subjects are not.
+CREATE TABLE IF NOT EXISTS user_identities (
+    provider     TEXT    NOT NULL,
+    subject      TEXT    NOT NULL,
+    user_id      INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    email        TEXT    NOT NULL DEFAULT '',
+    created_at   TEXT    NOT NULL,
+    last_used_at TEXT,
+    PRIMARY KEY (provider, subject)
+);
+CREATE INDEX IF NOT EXISTS user_identities_user ON user_identities (user_id);
+
+-- An OIDC sign-in in flight, between sending the browser to the identity
+-- provider and it coming back. Keyed by a hash of `state`, so a database read
+-- cannot be replayed into a callback. Lives for minutes.
+CREATE TABLE IF NOT EXISTS oidc_logins (
+    state_hash    TEXT PRIMARY KEY,
+    provider      TEXT NOT NULL,
+    nonce         TEXT NOT NULL,
+    idp_verifier  TEXT NOT NULL,
+    app_challenge TEXT NOT NULL,
+    app_redirect  TEXT NOT NULL,
+    created_at    TEXT NOT NULL
+);
+
+-- The one-time code handed back to the app after a successful OIDC sign-in,
+-- exchanged for a normal session. Hashed, single use, bound to the PKCE
+-- challenge the app sent at the start, and valid for seconds.
+CREATE TABLE IF NOT EXISTS oidc_codes (
+    code_hash     TEXT    PRIMARY KEY,
+    user_id       INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    app_challenge TEXT    NOT NULL,
+    expires_at    TEXT    NOT NULL
+);

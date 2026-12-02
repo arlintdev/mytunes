@@ -35,25 +35,42 @@ func (p Page) clamp() Page {
 
 // --- artists ----------------------------------------------------------------
 
-const artistSelect = `
+// artistSelect builds the artist query for a viewer. The counts are of what
+// the viewer can see: a child shown "12 tracks" with three listed beneath
+// would be told something the screen then contradicts.
+func artistSelect(viewer int64) (string, []any) {
+	albumCond, albumArgs := visibleAlbum("al", viewer)
+	trackCond, trackArgs := visibleTrack("t", viewer)
+	q := `
 SELECT a.id, a.name, a.art_path,
-       (SELECT COUNT(*) FROM albums al WHERE al.artist_id = a.id) AS album_count,
+       (SELECT COUNT(*) FROM albums al WHERE al.artist_id = a.id AND ` + albumCond + `) AS album_count,
        (SELECT COUNT(*) FROM tracks t
           JOIN albums al2 ON al2.id = t.album_id
-         WHERE al2.artist_id = a.id) AS track_count
+         WHERE al2.artist_id = a.id AND ` + trackCond + `) AS track_count
   FROM artists a`
+	return q, append(albumArgs, trackArgs...)
+}
 
-// ListArtists returns a page of artists ordered by name.
-func (s *Store) ListArtists(ctx context.Context, p Page) ([]model.Artist, int, error) {
+// unscoped is the viewer id for internal callers that act for nobody — the
+// scanner and the reconciler. No user has id 0, so every visibility condition
+// treats it as an adult and filters nothing.
+const unscoped int64 = 0
+
+// ListArtists returns a page of the artists a viewer can see, by name.
+func (s *Store) ListArtists(ctx context.Context, viewer int64, p Page) ([]model.Artist, int, error) {
 	p = p.clamp()
+	cond, condArgs := visibleArtist("a", viewer)
 
 	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM artists`).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM artists a WHERE `+cond, condArgs...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 
+	sel, selArgs := artistSelect(viewer)
+	args := append(append(selArgs, condArgs...), p.Limit, p.Offset)
 	rows, err := s.db.QueryContext(ctx,
-		artistSelect+` ORDER BY a.name COLLATE NOCASE ASC LIMIT ? OFFSET ?`, p.Limit, p.Offset)
+		sel+` WHERE `+cond+` ORDER BY a.name COLLATE NOCASE ASC LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -70,9 +87,14 @@ func (s *Store) ListArtists(ctx context.Context, p Page) ([]model.Artist, int, e
 	return out, total, rows.Err()
 }
 
-// GetArtist loads one artist.
-func (s *Store) GetArtist(ctx context.Context, id int64) (*model.Artist, string, error) {
-	row := s.db.QueryRowContext(ctx, artistSelect+` WHERE a.id = ?`, id)
+// GetArtist loads one artist the viewer can see. One they cannot is
+// ErrNotFound, not a permission error, so a child cannot learn what exists by
+// probing ids.
+func (s *Store) GetArtist(ctx context.Context, viewer, id int64) (*model.Artist, string, error) {
+	sel, selArgs := artistSelect(viewer)
+	cond, condArgs := visibleArtist("a", viewer)
+	args := append(append(selArgs, id), condArgs...)
+	row := s.db.QueryRowContext(ctx, sel+` WHERE a.id = ? AND `+cond, args...)
 	var a model.Artist
 	var artPath string
 	err := row.Scan(&a.ID, &a.Name, &artPath, &a.AlbumCount, &a.TrackCount)
@@ -125,12 +147,19 @@ func (s *Store) ArtistArtPath(ctx context.Context, id int64) (string, error) {
 
 // --- albums -----------------------------------------------------------------
 
-const albumSelect = `
+// albumSelect builds the album query for a viewer, with counts and duration
+// of the tracks that viewer can see.
+func albumSelect(viewer int64) (string, []any) {
+	c1, a1 := visibleTrack("t", viewer)
+	c2, a2 := visibleTrack("t", viewer)
+	q := `
 SELECT al.id, al.artist_id, ar.name, al.title, al.year, al.art_path, al.added_at,
-       (SELECT COUNT(*) FROM tracks t WHERE t.album_id = al.id) AS track_count,
-       (SELECT COALESCE(SUM(t.duration_s), 0) FROM tracks t WHERE t.album_id = al.id) AS duration_s
+       (SELECT COUNT(*) FROM tracks t WHERE t.album_id = al.id AND ` + c1 + `) AS track_count,
+       (SELECT COALESCE(SUM(t.duration_s), 0) FROM tracks t WHERE t.album_id = al.id AND ` + c2 + `) AS duration_s
   FROM albums al
   JOIN artists ar ON ar.id = al.artist_id`
+	return q, append(a1, a2...)
+}
 
 // AlbumSort is a value of the `sort` query parameter on /library/albums.
 type AlbumSort string
@@ -171,26 +200,28 @@ func (s AlbumSort) orderBy() string {
 	}
 }
 
-// ListAlbums returns a page of albums, optionally filtered to one artist.
-func (s *Store) ListAlbums(ctx context.Context, artistID *int64, sort AlbumSort, p Page) ([]model.Album, int, error) {
+// ListAlbums returns a page of the albums a viewer can see, optionally
+// filtered to one artist.
+func (s *Store) ListAlbums(ctx context.Context, viewer int64, artistID *int64, sort AlbumSort, p Page) ([]model.Album, int, error) {
 	p = p.clamp()
 
-	where := ``
-	var args []any
+	cond, condArgs := visibleAlbum("al", viewer)
+	where := ` WHERE ` + cond
+	args := append([]any{}, condArgs...)
 	if artistID != nil {
-		where = ` WHERE al.artist_id = ?`
+		where += ` AND al.artist_id = ?`
 		args = append(args, *artistID)
 	}
 
 	var total int
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM albums al`+strings.Replace(where, "al.artist_id", "al.artist_id", 1),
-		args...).Scan(&total); err != nil {
+		`SELECT COUNT(*) FROM albums al`+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 
-	q := albumSelect + where + ` ORDER BY ` + sort.orderBy() + ` LIMIT ? OFFSET ?`
-	rows, err := s.db.QueryContext(ctx, q, append(args, p.Limit, p.Offset)...)
+	sel, selArgs := albumSelect(viewer)
+	q := sel + where + ` ORDER BY ` + sort.orderBy() + ` LIMIT ? OFFSET ?`
+	rows, err := s.db.QueryContext(ctx, q, append(append(selArgs, args...), p.Limit, p.Offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -207,9 +238,12 @@ func (s *Store) ListAlbums(ctx context.Context, artistID *int64, sort AlbumSort,
 	return out, total, rows.Err()
 }
 
-// GetAlbum loads one album and its on-disk artwork path.
-func (s *Store) GetAlbum(ctx context.Context, id int64) (*model.Album, string, error) {
-	row := s.db.QueryRowContext(ctx, albumSelect+` WHERE al.id = ?`, id)
+// GetAlbum loads one album the viewer can see, and its on-disk artwork path.
+func (s *Store) GetAlbum(ctx context.Context, viewer, id int64) (*model.Album, string, error) {
+	sel, selArgs := albumSelect(viewer)
+	cond, condArgs := visibleAlbum("al", viewer)
+	row := s.db.QueryRowContext(ctx, sel+` WHERE al.id = ? AND `+cond,
+		append(append(selArgs, id), condArgs...)...)
 	al, artPath, err := scanAlbum(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, "", ErrNotFound
@@ -247,9 +281,12 @@ func scanAlbum(sc scanner) (model.Album, string, error) {
 // FindAlbum looks an album up by artist and title, both case-insensitively.
 // The reconciling scanner uses this to decide a request is satisfied.
 func (s *Store) FindAlbum(ctx context.Context, artist, title string) (*model.Album, error) {
+	// Unscoped: the reconciler and search annotation ask "does this exist",
+	// for nobody in particular.
+	sel, selArgs := albumSelect(unscoped)
 	row := s.db.QueryRowContext(ctx,
-		albumSelect+` WHERE ar.name = ? COLLATE NOCASE AND al.title = ? COLLATE NOCASE`,
-		artist, title)
+		sel+` WHERE ar.name = ? COLLATE NOCASE AND al.title = ? COLLATE NOCASE`,
+		append(selArgs, artist, title)...)
 	al, _, err := scanAlbum(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -289,8 +326,9 @@ type TrackFilter struct {
 func (s *Store) ListTracks(ctx context.Context, userID int64, f TrackFilter, p Page) ([]model.Track, int, error) {
 	p = p.clamp()
 
-	var conds []string
-	var args []any
+	visCond, visArgs := visibleTrack("t", userID)
+	conds := []string{visCond}
+	args := append([]any{}, visArgs...)
 	if f.AlbumID != nil {
 		conds = append(conds, `t.album_id = ?`)
 		args = append(args, *f.AlbumID)
@@ -308,10 +346,7 @@ func (s *Store) ListTracks(ctx context.Context, userID int64, f TrackFilter, p P
 			  OR t.artist LIKE ? ESCAPE '\' COLLATE NOCASE)`)
 		args = append(args, like, like, like, like)
 	}
-	where := ``
-	if len(conds) > 0 {
-		where = ` WHERE ` + strings.Join(conds, " AND ")
-	}
+	where := ` WHERE ` + strings.Join(conds, " AND ")
 
 	countQ := `SELECT COUNT(*) FROM tracks t
 	             JOIN albums al ON al.id = t.album_id
@@ -336,9 +371,11 @@ func (s *Store) ListTracks(ctx context.Context, userID int64, f TrackFilter, p P
 
 // AlbumTracks returns an album's tracks in disc/number order.
 func (s *Store) AlbumTracks(ctx context.Context, userID, albumID int64) ([]model.Track, error) {
+	cond, condArgs := visibleTrack("t", userID)
 	rows, err := s.db.QueryContext(ctx,
-		trackSelect+` WHERE t.album_id = ? ORDER BY t.disc ASC, t.number ASC, t.title COLLATE NOCASE ASC`,
-		userID, albumID)
+		trackSelect+` WHERE t.album_id = ? AND `+cond+`
+		 ORDER BY t.disc ASC, t.number ASC, t.title COLLATE NOCASE ASC`,
+		append([]any{userID, albumID}, condArgs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +385,13 @@ func (s *Store) AlbumTracks(ctx context.Context, userID, albumID int64) ([]model
 
 // GetTrack loads one track, including its on-disk path.
 func (s *Store) GetTrack(ctx context.Context, userID, id int64) (*model.Track, error) {
-	row := s.db.QueryRowContext(ctx, trackSelect+` WHERE t.id = ?`, userID, id)
+	// Every single-track path — stream, favourite, history, handoff,
+	// alternatives, replacement — loads through here first, so this one
+	// condition is what makes an unshared track a 404 for a child on all of
+	// them.
+	cond, condArgs := visibleTrack("t", userID)
+	row := s.db.QueryRowContext(ctx, trackSelect+` WHERE t.id = ? AND `+cond,
+		append([]any{userID, id}, condArgs...)...)
 	t, err := s.scanTrack(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -416,18 +459,25 @@ func (s *Store) SetFavorite(ctx context.Context, userID, trackID int64, fav bool
 func (s *Store) ListFavorites(ctx context.Context, userID int64, p Page) ([]model.Track, int, error) {
 	p = p.clamp()
 
+	// A favourite of something later unshared stays in the table — sharing it
+	// again brings it back — but is not shown.
+	cond, condArgs := visibleTrack("t", userID)
+
 	var total int
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM favorites WHERE user_id = ?`, userID).Scan(&total); err != nil {
+		`SELECT COUNT(*) FROM favorites fv JOIN tracks t ON t.id = fv.track_id
+		  WHERE fv.user_id = ? AND `+cond,
+		append([]any{userID}, condArgs...)...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 
 	rows, err := s.db.QueryContext(ctx,
 		trackSelect+`
 		  JOIN favorites fv ON fv.track_id = t.id AND fv.user_id = ?
+		 WHERE `+cond+`
 		 ORDER BY fv.created_at DESC, t.id DESC
 		 LIMIT ? OFFSET ?`,
-		userID, userID, p.Limit, p.Offset)
+		append(append([]any{userID, userID}, condArgs...), p.Limit, p.Offset)...)
 	if err != nil {
 		return nil, 0, err
 	}

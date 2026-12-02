@@ -14,7 +14,7 @@ func (s *Server) handleListArtists(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	artists, total, err := s.Store.ListArtists(r.Context(), pg)
+	artists, total, err := s.Store.ListArtists(r.Context(), mustUser(r).ID, pg)
 	if err != nil {
 		return apierr.Internal(err, "listing artists failed")
 	}
@@ -29,14 +29,15 @@ func (s *Server) handleGetArtist(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	artist, _, err := s.Store.GetArtist(r.Context(), id)
+	viewer := mustUser(r).ID
+	artist, _, err := s.Store.GetArtist(r.Context(), viewer, id)
 	if err != nil {
 		return storeError(err, "artist %d", id)
 	}
 	artist.ArtURL = artistArtURL(artist.ID)
 
 	// §5: "album objects, newest first".
-	albums, _, err := s.Store.ListAlbums(r.Context(), &id, store.SortAdded,
+	albums, _, err := s.Store.ListAlbums(r.Context(), viewer, &id, store.SortAdded,
 		store.Page{Limit: store.MaxPageLimit, Offset: 0})
 	if err != nil {
 		return apierr.Internal(err, "listing albums for artist %d failed", id)
@@ -65,7 +66,7 @@ func (s *Server) handleListAlbums(w http.ResponseWriter, r *http.Request) error 
 		return apierr.BadRequest("%s", err.Error())
 	}
 
-	albums, total, err := s.Store.ListAlbums(r.Context(), artistID, sort, pg)
+	albums, total, err := s.Store.ListAlbums(r.Context(), mustUser(r).ID, artistID, sort, pg)
 	if err != nil {
 		return apierr.Internal(err, "listing albums failed")
 	}
@@ -82,7 +83,7 @@ func (s *Server) handleGetAlbum(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	album, _, err := s.Store.GetAlbum(r.Context(), id)
+	album, _, err := s.Store.GetAlbum(r.Context(), user.ID, id)
 	if err != nil {
 		return storeError(err, "album %d", id)
 	}

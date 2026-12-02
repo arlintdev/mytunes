@@ -89,9 +89,40 @@ func (s *Server) requireMediaUser(next http.Handler) http.Handler {
 	})
 }
 
+// serveAs runs a handler as an account, reloaded from the database.
+//
+// Every authenticated request reads the account fresh — the token says *who*,
+// the database says *what they may do*. That is what makes an admin's changes
+// immediate for the household: making an account a child, or deleting it,
+// takes effect on its next request rather than when its access token next
+// expires up to an hour later. A deleted account's tokens stop working at
+// once. The cost is one primary-key lookup per request, which on SQLite is
+// microseconds and well below anything a range request for audio notices.
 func (s *Server) serveAs(w http.ResponseWriter, r *http.Request, next http.Handler, user model.User) {
-	ctx := context.WithValue(r.Context(), ctxKeyUser, user)
+	rec, err := s.Store.UserByID(r.Context(), user.ID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			apierr.Write(w, r, apierr.Unauthorized("this account no longer exists"))
+			return
+		}
+		apierr.Write(w, r, apierr.Internal(err, "loading the account failed"))
+		return
+	}
+	ctx := context.WithValue(r.Context(), ctxKeyUser, rec.User)
 	next.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// forbidChild rejects a child account with a plain explanation.
+//
+// Used on the handful of capabilities a child does not have — searching
+// providers, requesting, deleting. Visibility of the library itself is not
+// enforced here; that is in the store's queries, where it cannot be missed by
+// a new endpoint. This is for *actions*.
+func forbidChild(r *http.Request, what string) error {
+	if u, ok := userFrom(r.Context()); ok && u.Role == model.RoleChild {
+		return apierr.Forbidden("%s is not available on a child account", what)
+	}
+	return nil
 }
 
 // requireAdmin rejects non-admin users. It must sit behind requireUser.

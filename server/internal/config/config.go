@@ -10,11 +10,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/austinarlint/mytunes/server/internal/audio"
+	"github.com/austinarlint/mytunes/server/internal/model"
+	"github.com/austinarlint/mytunes/server/internal/oidc"
 )
 
 // Config is the fully resolved runtime configuration.
@@ -112,6 +115,18 @@ type Config struct {
 	WorkerKey          string
 	LoudnessTargetLUFS float64
 
+	// Sign-in through OpenID Connect (docs/API.md §15). Optional and additive:
+	// with no providers, username and password is the only way in, as before.
+	//
+	// PublicURL is the server's externally reachable base URL. Each provider's
+	// redirect URI is built from it and must be registered with the provider
+	// exactly, so it is required as soon as one provider is configured.
+	PublicURL     string
+	OIDCProviders []oidc.ProviderConfig
+	// OIDCAppRedirects is the allowlist of URLs a sign-in may return to.
+	// Defaults to the apps' own `mytunes://auth/callback`.
+	OIDCAppRedirects []string
+
 	// Admin bootstrap (optional; only used when the users table is empty).
 	AdminUser     string
 	AdminPassword string
@@ -187,6 +202,18 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("%sLOUDNESS_TARGET_LUFS: %v is not a usable target (expected between -40 and 0)", envPrefix, target)
 	}
 	c.LoudnessTargetLUFS = target
+
+	c.PublicURL = strings.TrimRight(envStr("PUBLIC_URL", ""), "/")
+	if c.OIDCProviders, err = oidcProviders(); err != nil {
+		return nil, err
+	}
+	if raw := envStr("OIDC_APP_REDIRECTS", ""); raw != "" {
+		for _, r := range strings.Split(raw, ",") {
+			if r = strings.TrimSpace(r); r != "" {
+				c.OIDCAppRedirects = append(c.OIDCAppRedirects, r)
+			}
+		}
+	}
 
 	// An hour, not the 15 minutes the contract first specified. A 15-minute
 	// access token means the iOS app refreshes four times an hour, and every
@@ -448,6 +475,61 @@ func providerDisplayNames(environ []string) map[string]string {
 		out[name] = value
 	}
 	return out
+}
+
+// oidcProviderName is what a provider may be called. It appears in URLs and
+// in stored identities, so it is restricted to what needs no escaping in
+// either and cannot be confused with a path.
+var oidcProviderName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+
+// oidcProviders reads MYTUNES_OIDC_PROVIDERS and each provider's settings:
+//
+//	MYTUNES_OIDC_PROVIDERS=google,pocketid
+//	MYTUNES_OIDC_GOOGLE_ISSUER=https://accounts.google.com
+//	MYTUNES_OIDC_GOOGLE_CLIENT_ID=…
+//	MYTUNES_OIDC_GOOGLE_CLIENT_SECRET=…
+//	MYTUNES_OIDC_GOOGLE_DISPLAY_NAME=Google        (optional)
+//	MYTUNES_OIDC_GOOGLE_SCOPES=openid email profile (optional)
+//	MYTUNES_OIDC_GOOGLE_AUTO_CREATE=child           (optional: member or child)
+//
+// A name with a dash uses an underscore in its variables (pocket-id →
+// MYTUNES_OIDC_POCKET_ID_…). A provider missing its issuer or client id fails
+// the boot loudly: a half-configured sign-in button that errors when tapped is
+// worse than a server that says what is missing.
+func oidcProviders() ([]oidc.ProviderConfig, error) {
+	raw := envStr("OIDC_PROVIDERS", "")
+	if raw == "" {
+		return nil, nil
+	}
+	var out []oidc.ProviderConfig
+	for _, name := range strings.Split(raw, ",") {
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name == "" {
+			continue
+		}
+		if !oidcProviderName.MatchString(name) {
+			return nil, fmt.Errorf("%sOIDC_PROVIDERS: %q is not a usable name "+
+				"(lowercase letters, digits and dashes)", envPrefix, name)
+		}
+		key := "OIDC_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_")) + "_"
+		cfg := oidc.ProviderConfig{
+			Name:         name,
+			DisplayName:  envStr(key+"DISPLAY_NAME", ""),
+			Issuer:       strings.TrimRight(envStr(key+"ISSUER", ""), "/"),
+			ClientID:     envStr(key+"CLIENT_ID", ""),
+			ClientSecret: envStr(key+"CLIENT_SECRET", ""),
+			AutoCreate:   model.Role(strings.ToLower(envStr(key+"AUTO_CREATE", ""))),
+		}
+		if scopes := envStr(key+"SCOPES", ""); scopes != "" {
+			cfg.Scopes = strings.Fields(strings.ReplaceAll(scopes, ",", " "))
+		}
+		if cfg.Issuer == "" || cfg.ClientID == "" {
+			return nil, fmt.Errorf("OIDC provider %q needs %s%sISSUER and %s%sCLIENT_ID",
+				name, envPrefix, key, envPrefix, key)
+		}
+		out = append(out, cfg)
+	}
+	return out, nil
 }
 
 func firstNonEmpty(vals ...string) string {

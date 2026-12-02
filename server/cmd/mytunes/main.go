@@ -27,6 +27,7 @@ import (
 	"github.com/austinarlint/mytunes/server/internal/config"
 	"github.com/austinarlint/mytunes/server/internal/httpapi"
 	"github.com/austinarlint/mytunes/server/internal/library"
+	"github.com/austinarlint/mytunes/server/internal/oidc"
 	"github.com/austinarlint/mytunes/server/internal/provider"
 	"github.com/austinarlint/mytunes/server/internal/provider/fake"
 	"github.com/austinarlint/mytunes/server/internal/provider/lidarr"
@@ -143,6 +144,17 @@ func run() error {
 	poller := reconcile.New(st, registry, log).WithRescanner(scanTrigger)
 	limiter := auth.NewLoginLimiter()
 
+	// Sign-in providers. Discovery is lazy (see the oidc package), so an
+	// identity provider that is down at boot does not stop the server: its
+	// button fails when tapped and works once the provider is back.
+	oidcRegistry, err := oidc.NewRegistry(cfg.PublicURL, cfg.OIDCProviders)
+	if err != nil {
+		return err
+	}
+	if names := oidcRegistry.Names(); len(names) > 0 {
+		log.Info("oidc sign-in configured", "providers", names, "public_url", cfg.PublicURL)
+	}
+
 	srv, err := httpapi.New(httpapi.Deps{
 		Store:        st,
 		Signer:       signer,
@@ -152,6 +164,7 @@ func run() error {
 		Scanner:      scanner,
 		Remover:      remover,
 		Artwork:      artCache,
+		OIDC:         oidcRegistry,
 		Config:       cfg,
 		Logger:       log,
 	})

@@ -1161,3 +1161,188 @@ cannot delete safely, and it is not an error.
 If the original is deleted by hand while the replacement is still downloading,
 the request becomes an ordinary request (`replaces_track_id` is set to null by
 the foreign key), not a swap with nothing to swap.
+
+---
+
+## 14. Family accounts
+
+The admin creates the household's accounts and decides what music each child
+can see. Every account is one of three roles:
+
+| Role | Library | Search & request | Delete | Manage accounts & sharing |
+| --- | --- | --- | --- | --- |
+| `admin` | everything | yes | yes | yes |
+| `member` | everything | yes | yes | no |
+| `child` | **only what is shared with it** | no | no | no |
+
+`User` objects carry `role` alongside `is_admin`, which is kept for older
+clients and is always exactly `role == "admin"`.
+
+### 14.1 What a child sees
+
+**A child sees a track only if an admin shared it** — the track itself, its
+album, or a playlist containing it. Albums and artists are visible exactly when
+they contain a visible track, and their counts and durations are of the tracks
+the child can see: a child shown "12 tracks" with three listed beneath would be
+told something the screen then contradicts.
+
+This is enforced in the SQL of every library query, not in the handlers. A
+handler check is one per endpoint, and the endpoint added next year is the one
+that forgets it — silently, because a child seeing the whole library looks,
+from the child's side, exactly like a child seeing theirs. Down in the store
+there is one definition, and every single-track path (stream, favourite,
+history, handoff, alternatives) loads through `GetTrack` first, so an unshared
+track is a `404` on all of them. Artwork follows the same rule: a cover is not
+the music, but fetching any album's art by id would be a way to enumerate a
+library the child was deliberately not given.
+
+Anything the child cannot see is **`404`, never `403`**, so ids cannot be used
+to learn what exists.
+
+A child's own playlists and favourites keep tracks that are later unshared —
+sharing them again brings them back — but do not show them.
+
+A child's `GET /providers` is an empty list, in the same shape as a server with
+no providers. The apps build Search and Requests from that list
+(`docs/PLUGINS.md`), so a child's app has no Search tab and no client code
+knows about children. The search, request, delete and alternatives endpoints
+refuse a child with `403` as well; the empty list is what keeps the UI from
+offering what would be refused.
+
+### 14.2 Role is read on every request
+
+The access token says *who*; the database says *what they may do*. Every
+authenticated request reloads the account, so changing a role takes effect on
+the account's very next request — the same access token sees the new library
+immediately. Deleting an account signs it out at once rather than when its
+token expires. A role change also revokes the account's refresh tokens.
+
+### 14.3 Admin endpoints
+
+All require an admin.
+
+- `GET /admin/users` → `{"accounts": [{…user, "created_at", "has_password", "identities": ["google"], "shares": 3}]}`, admins first.
+- `POST /admin/users` `{username, display_name?, password?, role?, email?}` → `201` user.
+  Username: 2–40 letters, digits, `.`, `_`, `-`. Role defaults to `member`.
+  The password is optional **only** when the account has an email and an OIDC
+  provider is configured; an account with neither could never sign in, and
+  creating one is always a mistake.
+- `PATCH /admin/users/{id}` `{display_name?, role?, email?, password?}` → user.
+  A new password signs the account out everywhere.
+- `DELETE /admin/users/{id}` → `204`. Not yourself.
+- `DELETE /admin/users/{id}/identities/{provider}` → `204`.
+
+**The last admin cannot be demoted or deleted** (`409`). A household server
+with no admin has nobody who can create an account or reset a password, and the
+only way back is editing the database by hand.
+
+Emails are unique, case-insensitively, among accounts that have one.
+
+### 14.4 Sharing
+
+- `GET /admin/users/{id}/shares` → `{"shares": [{kind, id, title, subtitle, album_id?, art_url?, created_at}]}`
+- `POST /admin/users/{id}/shares` `{"kind": "track"|"album"|"playlist", "id": 12}` → `204`. Idempotent.
+- `DELETE /admin/users/{id}/shares/{kind}/{id}` → `204`.
+- `GET /admin/shares?kind=album&id=12` → `{"user_ids": [4, 7]}`, for a share sheet's checkmarks.
+
+Albums and tracks can only be shared with **children** — an adult already sees
+the whole library, so the share would succeed and change nothing, which reads
+as a bug. **Playlists** can be shared with anyone. A shared playlist appears in
+the recipient's `GET /playlists` with `"shared": true` and is **read-only** for
+them: it can be played, not renamed, reordered, added to or deleted. Tracks the
+admin adds to it later reach the recipient at once — which is the natural way
+to hand a child "car songs".
+
+---
+
+## 15. Signing in with OIDC
+
+Username and password is the default and is always available. An admin can add
+any number of OpenID Connect providers — Google, Authentik, Authelia, Keycloak,
+Pocket ID, anything with a discovery document — and each appears as a button on
+the sign-in screen.
+
+### 15.1 Configuration
+
+```sh
+MYTUNES_PUBLIC_URL=https://mytunes.example.com
+MYTUNES_OIDC_PROVIDERS=google,pocket-id
+
+MYTUNES_OIDC_GOOGLE_ISSUER=https://accounts.google.com
+MYTUNES_OIDC_GOOGLE_CLIENT_ID=…
+MYTUNES_OIDC_GOOGLE_CLIENT_SECRET=…
+MYTUNES_OIDC_GOOGLE_DISPLAY_NAME=Google        # optional
+MYTUNES_OIDC_GOOGLE_SCOPES=openid email profile # optional, this is the default
+MYTUNES_OIDC_GOOGLE_AUTO_CREATE=child           # optional: member or child
+
+MYTUNES_OIDC_POCKET_ID_ISSUER=…                 # a dash becomes an underscore
+```
+
+Register **`{PUBLIC_URL}/api/v1/auth/oidc/{name}/callback`** as the redirect URI
+with each provider, exactly. Provider names are lowercase letters, digits and
+dashes, and are stored in linked identities — renaming one orphans every
+identity linked through it.
+
+Discovery happens on first use, not at boot: a provider that is down is a
+button that fails when tapped, never a server that will not start. A provider
+missing its issuer or client id fails the boot loudly instead, because a
+half-configured button is worse than a server that says what is missing.
+
+### 15.2 The flow
+
+```
+app ──GET /auth/oidc/{p}/start?code_challenge=…&redirect_uri=mytunes://auth/callback──▶ myTunes
+myTunes ──302──▶ provider's sign-in page
+provider ──302──▶ GET /auth/oidc/{p}/callback?code=…&state=…  (on myTunes)
+myTunes: exchange code with the client secret, verify the ID token
+myTunes ──302──▶ mytunes://auth/callback?code=<one-time>
+app ──POST /auth/oidc/exchange {code, code_verifier}──▶ myTunes ──▶ ordinary session
+```
+
+- **myTunes is a confidential client.** The client secret lives on the server;
+  the app never sees it or any provider token, so there is nothing in the app
+  to extract.
+- **Two PKCE legs.** The app's challenge protects the one-time code on its way
+  back through a custom URL scheme — any app can register `mytunes://`, so the
+  code may be intercepted, but it is useless without the verifier that never
+  left the app that started the sign-in. myTunes's own PKCE toward the provider
+  protects the provider's code on its way back to the server.
+- **The ID token is verified** — signature against the provider's published
+  keys, issuer, audience, expiry — and its nonce must be the one this server
+  sent, which binds it to this sign-in.
+- `state` is single use and stored hashed; a pending sign-in lives 10 minutes.
+  The one-time code lives 2 minutes, is stored hashed, and is **spent before
+  the verifier is checked**: a wrong verifier burns the code, so whoever is
+  guessing gets one try.
+- `redirect_uri` must **exactly** match the allowlist (default
+  `mytunes://auth/callback`; `MYTUNES_OIDC_APP_REDIRECTS` to change). A prefix
+  match is how `mytunes://auth/callback.evil.example` gets through.
+- `code_challenge_method` must be `S256`; `plain` would make the challenge the
+  verifier.
+
+On failure the app is sent back with `?error=` and a human
+`error_description`: `cancelled`, `no_account`, `verification_failed`,
+`provider_error` or `server_error`.
+
+### 15.3 Which account an identity signs in as
+
+In order, stopping at the first that applies:
+
+1. **An identity already linked** — by the provider's `sub`, which is stable,
+   never by email, which is not. Change your email at Google and you still land
+   on your account.
+2. **A *verified* email matching an account's email** — link it, then sign in.
+   This is the normal first sign-in: the admin creates the kid's account with
+   their email, the kid taps "Sign in with Google". **An unverified email is
+   never trusted for this**; anyone can type one into a self-hosted provider.
+3. **The provider has `AUTO_CREATE`** — create an account with that role.
+   Member or child, **never admin**: an identity provider deciding who
+   administers this server is a privilege escalation waiting for a
+   misconfigured tenant, and the server refuses to boot with it.
+4. **Otherwise no account**, and the message says to ask whoever runs the
+   server — on an invite-only household server, that is the actual next step.
+
+`GET /auth/methods` (public) → `{"password": true, "oidc": [{"name": "google", "display_name": "Google"}]}`
+tells the sign-in screen what to draw. `password` is always `true`: a server
+that only allowed OIDC would lock its admin out the first time the provider was
+down.

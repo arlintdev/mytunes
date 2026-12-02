@@ -257,6 +257,13 @@ func (s *Scanner) Scan(ctx context.Context) (Result, error) {
 		} else if n > 0 {
 			log.InfoContext(ctx, "pruned loudness rows for vanished files", "rows", n)
 		}
+		// Shares of deleted tracks, albums and playlists. Inert — ids are
+		// never reused — so this is tidiness, under the same guard.
+		if n, err := s.store.PruneShares(ctx); err != nil {
+			log.WarnContext(ctx, "pruning shares failed", "err", err)
+		} else if n > 0 {
+			log.InfoContext(ctx, "pruned shares of things that no longer exist", "rows", n)
+		}
 	}
 
 	if err := s.store.SetLastScan(ctx, time.Now()); err != nil {

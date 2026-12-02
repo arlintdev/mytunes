@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/austinarlint/mytunes/server/internal/model"
@@ -26,19 +27,51 @@ func (s *Store) CountUsers(ctx context.Context) (int, error) {
 }
 
 // CreateUser inserts a user and returns it. The caller supplies an already
-// hashed password.
+// hashed password. Kept for the bootstrap and for tests; new code that knows
+// about roles uses CreateAccount.
 func (s *Store) CreateUser(ctx context.Context, username, passwordHash, displayName string, isAdmin bool) (*model.User, error) {
-	if displayName == "" {
-		displayName = username
+	role := model.RoleMember
+	if isAdmin {
+		role = model.RoleAdmin
 	}
+	return s.CreateAccount(ctx, NewAccount{
+		Username: username, PasswordHash: passwordHash, DisplayName: displayName, Role: role,
+	})
+}
+
+// NewAccount is the input for creating an account.
+type NewAccount struct {
+	Username    string
+	DisplayName string
+	// PasswordHash may be empty, for an account that signs in only through
+	// an OIDC provider. An empty hash can never match a password: the bcrypt
+	// comparison rejects it before comparing anything.
+	PasswordHash string
+	Role         model.Role
+	Email        string
+}
+
+// CreateAccount inserts an account with a role.
+func (s *Store) CreateAccount(ctx context.Context, a NewAccount) (*model.User, error) {
+	if !a.Role.Valid() {
+		return nil, fmt.Errorf("role %q: %w", a.Role, ErrBadInput)
+	}
+	if a.DisplayName == "" {
+		a.DisplayName = a.Username
+	}
+	a.Email = strings.TrimSpace(a.Email)
 	now := formatTime(time.Now())
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO users (username, password_hash, display_name, is_admin, created_at)
-		 VALUES (?, ?, ?, ?, ?)`,
-		username, passwordHash, displayName, isAdmin, now)
+		`INSERT INTO users (username, password_hash, display_name, is_admin, is_child, email, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		a.Username, a.PasswordHash, a.DisplayName,
+		a.Role == model.RoleAdmin, a.Role == model.RoleChild, a.Email, now)
 	if err != nil {
 		if isUniqueViolation(err) {
-			return nil, fmt.Errorf("username %q is taken: %w", username, ErrConflict)
+			if a.Email != "" && strings.Contains(err.Error(), "email") {
+				return nil, fmt.Errorf("email %q is already on another account: %w", a.Email, ErrConflict)
+			}
+			return nil, fmt.Errorf("username %q is taken: %w", a.Username, ErrConflict)
 		}
 		return nil, err
 	}
@@ -46,7 +79,184 @@ func (s *Store) CreateUser(ctx context.Context, username, passwordHash, displayN
 	if err != nil {
 		return nil, err
 	}
-	return &model.User{ID: id, Username: username, DisplayName: displayName, IsAdmin: isAdmin}, nil
+	return &model.User{
+		ID: id, Username: a.Username, DisplayName: a.DisplayName,
+		IsAdmin: a.Role == model.RoleAdmin, Role: a.Role, Email: a.Email,
+	}, nil
+}
+
+// ErrLastAdmin refuses a change that would leave the server with no admin.
+//
+// A household server with no admin has nobody who can create an account,
+// reset a password or share anything, and the only way back is editing the
+// database by hand. Refusing is far cheaper than that.
+var ErrLastAdmin = errors.New("store: this is the only admin account")
+
+// AccountUpdate is a partial change to an account. Nil fields are untouched.
+type AccountUpdate struct {
+	DisplayName *string
+	Role        *model.Role
+	Email       *string
+}
+
+// UpdateAccount applies a partial change.
+//
+// A role change revokes every refresh token the account holds. Role is read
+// fresh from the database on every request, so the change is already in
+// force for the next call — but a demoted admin's existing sessions were
+// issued to an admin, and ending them makes the demotion unambiguous rather
+// than something the user discovers one 403 at a time.
+func (s *Store) UpdateAccount(ctx context.Context, id int64, u AccountUpdate) (*model.User, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var isAdmin, isChild bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT is_admin, is_child FROM users WHERE id = ?`, id).Scan(&isAdmin, &isChild); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	current := model.RoleFrom(isAdmin, isChild)
+
+	if u.DisplayName != nil {
+		name := strings.TrimSpace(*u.DisplayName)
+		if name == "" {
+			return nil, fmt.Errorf("display name cannot be empty: %w", ErrBadInput)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET display_name = ? WHERE id = ?`, name, id); err != nil {
+			return nil, err
+		}
+	}
+	if u.Email != nil {
+		email := strings.TrimSpace(*u.Email)
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET email = ? WHERE id = ?`, email, id); err != nil {
+			if isUniqueViolation(err) {
+				return nil, fmt.Errorf("email %q is already on another account: %w", email, ErrConflict)
+			}
+			return nil, err
+		}
+	}
+	if u.Role != nil && *u.Role != current {
+		if !u.Role.Valid() {
+			return nil, fmt.Errorf("role %q: %w", *u.Role, ErrBadInput)
+		}
+		if current == model.RoleAdmin {
+			if err := assertAnotherAdmin(ctx, tx, id); err != nil {
+				return nil, err
+			}
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE users SET is_admin = ?, is_child = ? WHERE id = ?`,
+			*u.Role == model.RoleAdmin, *u.Role == model.RoleChild, id); err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
+			formatTime(time.Now()), id); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	rec, err := s.UserByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return &rec.User, nil
+}
+
+// DeleteAccount removes an account and everything that is only theirs:
+// playlists, favourites, history, requests, shares, devices, linked identities
+// and sessions all go by foreign-key cascade. The library itself is untouched,
+// because the library is not anyone's — music a deleted account requested
+// stays for everyone else.
+func (s *Store) DeleteAccount(ctx context.Context, id int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var isAdmin bool
+	if err := tx.QueryRowContext(ctx, `SELECT is_admin FROM users WHERE id = ?`, id).Scan(&isAdmin); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if isAdmin {
+		if err := assertAnotherAdmin(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func assertAnotherAdmin(ctx context.Context, tx *sql.Tx, excluding int64) error {
+	var n int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM users WHERE is_admin = 1 AND id <> ?`, excluding).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrLastAdmin
+	}
+	return nil
+}
+
+// AccountSummary is an account as the admin's account list shows it.
+type AccountSummary struct {
+	model.User
+	CreatedAt   time.Time `json:"created_at"`
+	HasPassword bool      `json:"has_password"`
+	// Identities are the OIDC providers linked to the account, by name.
+	Identities []string `json:"identities"`
+	// Shares counts what has been shared with the account. For a child it is
+	// the size of their whole library; for an adult, shared playlists only.
+	Shares int `json:"shares"`
+}
+
+// ListAccounts returns every account, admins first and then by name.
+func (s *Store) ListAccounts(ctx context.Context) ([]AccountSummary, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT u.id, u.username, u.display_name, u.is_admin, u.is_child, u.email,
+		       u.created_at, u.password_hash <> '',
+		       (SELECT COUNT(*) FROM shares sh WHERE sh.user_id = u.id),
+		       COALESCE((SELECT GROUP_CONCAT(provider, ',') FROM user_identities ui WHERE ui.user_id = u.id), '')
+		  FROM users u
+		 ORDER BY u.is_admin DESC, u.display_name COLLATE NOCASE ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := []AccountSummary{}
+	for rows.Next() {
+		var a AccountSummary
+		var isChild bool
+		var created, idents string
+		if err := rows.Scan(&a.ID, &a.Username, &a.DisplayName, &a.IsAdmin, &isChild, &a.Email,
+			&created, &a.HasPassword, &a.Shares, &idents); err != nil {
+			return nil, err
+		}
+		a.Role = model.RoleFrom(a.IsAdmin, isChild)
+		a.CreatedAt = mustParseTime(created)
+		a.Identities = []string{}
+		if idents != "" {
+			a.Identities = strings.Split(idents, ",")
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 // SetPasswordHash replaces a user's password and revokes every refresh token
@@ -86,7 +296,7 @@ func (s *Store) SetPasswordHash(ctx context.Context, userID int64, passwordHash 
 // UserByUsername looks a user up for login. Comparison is case-insensitive.
 func (s *Store) UserByUsername(ctx context.Context, username string) (*UserRecord, error) {
 	row := s.db.QueryRowContext(ctx,
-		`SELECT id, username, password_hash, display_name, is_admin, created_at
+		`SELECT id, username, password_hash, display_name, is_admin, is_child, email, created_at
 		   FROM users WHERE username = ? COLLATE NOCASE`, username)
 	return scanUserRecord(row)
 }
@@ -94,21 +304,37 @@ func (s *Store) UserByUsername(ctx context.Context, username string) (*UserRecor
 // UserByID loads a user by id.
 func (s *Store) UserByID(ctx context.Context, id int64) (*UserRecord, error) {
 	row := s.db.QueryRowContext(ctx,
-		`SELECT id, username, password_hash, display_name, is_admin, created_at
+		`SELECT id, username, password_hash, display_name, is_admin, is_child, email, created_at
 		   FROM users WHERE id = ?`, id)
+	return scanUserRecord(row)
+}
+
+// UserByEmail finds the account an OIDC sign-in's verified email belongs to.
+// Case-insensitive, and an empty email never matches anything.
+func (s *Store) UserByEmail(ctx context.Context, email string) (*UserRecord, error) {
+	email = strings.TrimSpace(email)
+	if email == "" {
+		return nil, ErrNotFound
+	}
+	row := s.db.QueryRowContext(ctx,
+		`SELECT id, username, password_hash, display_name, is_admin, is_child, email, created_at
+		   FROM users WHERE email = ? COLLATE NOCASE AND email <> ''`, email)
 	return scanUserRecord(row)
 }
 
 func scanUserRecord(row *sql.Row) (*UserRecord, error) {
 	var u UserRecord
 	var created string
-	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &u.IsAdmin, &created)
+	var isChild bool
+	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &u.IsAdmin, &isChild,
+		&u.Email, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	u.Role = model.RoleFrom(u.IsAdmin, isChild)
 	u.CreatedAt = mustParseTime(created)
 	return &u, nil
 }

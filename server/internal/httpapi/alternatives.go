@@ -32,6 +32,9 @@ const (
 
 // handleTrackAlternatives searches a provider for other copies of a track.
 func (s *Server) handleTrackAlternatives(w http.ResponseWriter, r *http.Request) error {
+	if err := forbidChild(r, "Finding other copies"); err != nil {
+		return err
+	}
 	user := mustUser(r)
 
 	id, err := pathInt(r, "id")

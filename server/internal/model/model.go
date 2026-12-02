@@ -58,7 +58,52 @@ type User struct {
 	ID          int64  `json:"id"`
 	Username    string `json:"username"`
 	DisplayName string `json:"display_name"`
-	IsAdmin     bool   `json:"is_admin"`
+	// IsAdmin is kept alongside Role because every client before family
+	// accounts reads it. It is always exactly `Role == RoleAdmin`.
+	IsAdmin bool `json:"is_admin"`
+	Role    Role `json:"role"`
+	// Email is what an OIDC sign-in is matched against when the account has
+	// no linked identity yet. Optional; empty means "never match by email".
+	Email string `json:"email,omitempty"`
+}
+
+// Role is what an account may do.
+//
+// Three roles rather than a set of permissions, because this is a household
+// server and the question a parent is answering is "is this one of the kids",
+// not a matrix of capabilities. The capabilities each role implies are spelled
+// out in docs/API.md §14 and enforced on the server.
+type Role string
+
+const (
+	// RoleAdmin runs the server: creates accounts, shares music, and has every
+	// member capability.
+	RoleAdmin Role = "admin"
+	// RoleMember is an adult account: the whole library, search, requests.
+	RoleMember Role = "member"
+	// RoleChild sees only what an admin has shared with it, and cannot search
+	// providers, request music or delete anything.
+	RoleChild Role = "child"
+)
+
+// Valid reports whether r is one of the three roles.
+func (r Role) Valid() bool {
+	return r == RoleAdmin || r == RoleMember || r == RoleChild
+}
+
+// RoleFrom derives a role from the two stored flags. Admin wins if both are
+// somehow set, since an admin who is also restricted is not a state any code
+// path creates and the less surprising failure is one that does not lock the
+// household out of its own server.
+func RoleFrom(isAdmin, isChild bool) Role {
+	switch {
+	case isAdmin:
+		return RoleAdmin
+	case isChild:
+		return RoleChild
+	default:
+		return RoleMember
+	}
 }
 
 // Artist is a library artist.
@@ -172,13 +217,17 @@ type Request struct {
 // track_count and duration_s are aggregates over the playlist's membership,
 // computed by the store rather than stored.
 type Playlist struct {
-	ID         int64     `json:"id"`
-	Name       string    `json:"name"`
-	TrackCount int       `json:"track_count"`
-	DurationS  int       `json:"duration_s"`
-	OwnerID    int64     `json:"owner_id"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	TrackCount int    `json:"track_count"`
+	DurationS  int    `json:"duration_s"`
+	OwnerID    int64  `json:"owner_id"`
+	// Shared is true when the viewer does not own the playlist and sees it
+	// because an admin shared it with them. A shared playlist is read-only
+	// for them: it can be played, not renamed, reordered or deleted.
+	Shared    bool      `json:"shared"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // PlaylistDetail is the GET /playlists/{id} response: §6 specifies

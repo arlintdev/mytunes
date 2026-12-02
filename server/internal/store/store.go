@@ -101,6 +101,11 @@ func (s *Store) migrate(ctx context.Context) error {
 			return err
 		}
 	}
+	for _, stmt := range postColumnSQL {
+		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("applying schema (%.60s): %w", stmt, err)
+		}
+	}
 	return nil
 }
 
@@ -114,6 +119,21 @@ var addedColumns = []struct{ table, column, decl string }{
 	// way while the replacement is still downloading, the request must become
 	// an ordinary request rather than a swap with nothing to swap.
 	{"requests", "replaces_track_id", "INTEGER REFERENCES tracks (id) ON DELETE SET NULL"},
+	// Family accounts. A child sees only what has been shared with it; see
+	// visibility.go. Stored as a flag beside is_admin rather than a role
+	// column so that no existing row needs rewriting: every account that
+	// exists today is, correctly, not a child.
+	{"users", "is_child", "INTEGER NOT NULL DEFAULT 0"},
+	// What an OIDC sign-in is matched against when no identity is linked yet.
+	{"users", "email", "TEXT NOT NULL DEFAULT ''"},
+}
+
+// postColumnSQL runs after addedColumns, for indexes over columns that an older
+// database only gains in that step.
+var postColumnSQL = []string{
+	// One account per email, case-insensitively, among accounts that have one.
+	// This is what makes matching an OIDC sign-in by email unambiguous.
+	`CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users (email COLLATE NOCASE) WHERE email <> ''`,
 }
 
 // ensureColumn adds a column unless the table already has it. SQLite has no
