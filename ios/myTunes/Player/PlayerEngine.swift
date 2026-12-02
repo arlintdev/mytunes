@@ -637,6 +637,10 @@ final class PlayerEngine {
             // The system has already silenced us; mirror it in our state.
             player.pause()
             isPlaying = false
+            // iOS deactivates our session for the duration of an interruption.
+            // Record that, or `isActive` stays true while the session is not
+            // ours, and the reactivate-on-route-change guard reads backwards.
+            session.markInactive()
             updateNowPlayingPlaybackState()
         case .ended:
             let options = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)

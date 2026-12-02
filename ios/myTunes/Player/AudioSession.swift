@@ -94,7 +94,27 @@ final class AudioSession: AudioSessionControlling {
     /// a hang-risk runtime issue if it is called on the main thread, so it runs
     /// off the main actor.
     func activate() {
-        guard !isActive else { return }
+        // Deliberately NOT `guard !isActive else { return }`.
+        //
+        // `isActive` is only this object's belief. iOS tears the session down
+        // underneath us — an interruption, losing a route, media services
+        // resetting — without the flag ever being cleared. Trusting it meant
+        // that after the first such event every later play skipped
+        // `setActive(true)` entirely: AVPlayer reported `.playing`, the UI and
+        // lock screen agreed, and nothing was audible. Intermittently, and
+        // for the rest of the app's lifetime.
+        //
+        // It also missed the commonest Bluetooth case outright. Connecting a
+        // device *during* playback posts `.newDeviceAvailable` and is handled
+        // in `handleRouteChange`; pressing play with a device *already*
+        // connected posts nothing, so this is the only code that runs — and it
+        // was returning early.
+        //
+        // `setActive(true)` is idempotent and cheap when the session is
+        // already active, so calling it on every play costs nothing. The
+        // laziness that stops the app ducking other audio comes from *when*
+        // this is called — only from the play paths, never at launch — not
+        // from the flag.
         isActive = true
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
