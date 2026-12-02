@@ -49,6 +49,40 @@ func (s *Store) CreateUser(ctx context.Context, username, passwordHash, displayN
 	return &model.User{ID: id, Username: username, DisplayName: displayName, IsAdmin: isAdmin}, nil
 }
 
+// SetPasswordHash replaces a user's password and revokes every refresh token
+// they hold, so a password change cannot leave an old session alive. Both
+// happen in one transaction: a new password with the old sessions still valid
+// would be worse than not changing it at all.
+//
+// The caller supplies an already hashed password, as with CreateUser.
+func (s *Store) SetPasswordHash(ctx context.Context, userID int64, passwordHash string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx,
+		`UPDATE users SET password_hash = ? WHERE id = ?`, passwordHash, userID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("user %d: %w", userID, ErrNotFound)
+	}
+
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
+		formatTime(time.Now()), userID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // UserByUsername looks a user up for login. Comparison is case-insensitive.
 func (s *Store) UserByUsername(ctx context.Context, username string) (*UserRecord, error) {
 	row := s.db.QueryRowContext(ctx,

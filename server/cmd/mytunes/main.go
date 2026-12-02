@@ -31,6 +31,7 @@ import (
 	"github.com/austinarlint/mytunes/server/internal/provider/fake"
 	"github.com/austinarlint/mytunes/server/internal/provider/lidarr"
 	"github.com/austinarlint/mytunes/server/internal/provider/manual"
+	"github.com/austinarlint/mytunes/server/internal/provider/youtube"
 	"github.com/austinarlint/mytunes/server/internal/reconcile"
 	"github.com/austinarlint/mytunes/server/internal/store"
 )
@@ -162,7 +163,7 @@ func run() error {
 		"listen", cfg.ListenAddr,
 		"music_root", cfg.MusicRoot,
 		"data_dir", cfg.DataDir,
-		"provider", cfg.ProviderName,
+		"active_provider", cfg.ProviderName,
 		"providers", strings.Join(registry.Names(), ","),
 		"scan_interval", cfg.ScanInterval.String(),
 		"poll_interval", cfg.PollInterval.String())
@@ -204,8 +205,35 @@ func run() error {
 //
 // Adding a provider is one import and one Register call. Nothing else in the
 // service needs to change — that is the whole bargain of the abstraction.
+//
+// MYTUNES_PROVIDER is a list, not a choice: the first name is active (it serves
+// new searches and requests) and every name is registered, so refs minted by a
+// provider that is no longer first still route to it and /healthz reports each
+// backend separately.
 func buildRegistry(cfg *config.Config) (*provider.Registry, error) {
 	reg := provider.NewRegistry()
+
+	selected := make(map[string]bool, len(cfg.ProviderNames))
+	for _, name := range cfg.ProviderNames {
+		selected[name] = true
+	}
+
+	// The YouTube provider is an HTTP client to the mytunes-ytdl sidecar: it
+	// execs nothing and has no binary dependencies, which is what lets the
+	// myTunes image stay FROM scratch while yt-dlp, ffmpeg and Node live in
+	// their own container.
+	if selected["youtube"] {
+		p, err := youtube.New(youtube.Options{
+			BaseURL: cfg.YTDLURL,
+			Token:   cfg.YTDLToken,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if err := reg.Register(p); err != nil {
+			return nil, err
+		}
+	}
 
 	if cfg.LidarrURL != "" && cfg.LidarrAPIKey != "" {
 		p, err := lidarr.New(lidarr.Options{
@@ -234,7 +262,7 @@ func buildRegistry(cfg *config.Config) (*provider.Registry, error) {
 	// exercised end to end — search included — before a real Lidarr exists. It
 	// is registered only when explicitly selected, never alongside a real
 	// provider, and startup logs a warning so it cannot be mistaken for one.
-	if cfg.ProviderName == "fake" {
+	if selected["fake"] {
 		if err := reg.Register(fake.New().Seed(fake.DemoCatalogue()...)); err != nil {
 			return nil, err
 		}
@@ -249,35 +277,73 @@ func buildRegistry(cfg *config.Config) (*provider.Registry, error) {
 	return reg, nil
 }
 
-// bootstrapAdmin creates the first account from the environment when the users
-// table is empty, and says so loudly in the log.
+// bootstrapAdmin reconciles the administrator account against the environment
+// on every boot.
+//
+// MYTUNES_ADMIN_USER and MYTUNES_ADMIN_PASSWORD are declarative, not
+// create-once: whatever they say is what the account ends up being. The
+// account is created if missing, and its password is reset if it no longer
+// matches. That makes the password recoverable by editing the environment and
+// restarting, instead of needing the database deleted.
+//
+// It is idempotent. A boot where the password already matches changes nothing
+// and logs nothing, so restarts are quiet and existing sessions survive.
+//
+// The trade-off, documented in README.md: while the variable is set it is
+// authoritative, so a password changed by any other means is reverted on the
+// next restart. Unset it to hand control back to the application.
 func bootstrapAdmin(ctx context.Context, st *store.Store, cfg *config.Config, log *slog.Logger) error {
 	n, err := st.CountUsers(ctx)
 	if err != nil {
 		return fmt.Errorf("counting users: %w", err)
 	}
-	if n > 0 {
-		return nil
-	}
 
 	if cfg.AdminUser == "" || cfg.AdminPassword == "" {
-		log.Warn("no users exist and MYTUNES_ADMIN_USER / MYTUNES_ADMIN_PASSWORD are not set; " +
-			"nobody can log in until an account is created")
+		if n == 0 {
+			log.Warn("no users exist and MYTUNES_ADMIN_USER / MYTUNES_ADMIN_PASSWORD are not set; " +
+				"nobody can log in until an account is created")
+		}
 		return nil
 	}
 
-	hash, err := auth.HashPassword(cfg.AdminPassword)
-	if err != nil {
-		return fmt.Errorf("MYTUNES_ADMIN_PASSWORD rejected: %w", err)
+	existing, err := st.UserByUsername(ctx, cfg.AdminUser)
+	switch {
+	case err == nil:
+		// The account exists. Only touch it if the password actually differs,
+		// so an unchanged environment is a no-op.
+		if auth.CheckPassword(existing.PasswordHash, cfg.AdminPassword) == nil {
+			return nil
+		}
+		hash, err := auth.HashPassword(cfg.AdminPassword)
+		if err != nil {
+			return fmt.Errorf("MYTUNES_ADMIN_PASSWORD rejected: %w", err)
+		}
+		if err := st.SetPasswordHash(ctx, existing.ID, hash); err != nil {
+			return fmt.Errorf("resetting the admin password: %w", err)
+		}
+		log.Warn("reset the administrator password from the environment; "+
+			"all existing sessions for this account were revoked",
+			"user_id", existing.ID, "username", existing.Username,
+			"hint", "unset MYTUNES_ADMIN_PASSWORD to stop managing the password this way")
+		return nil
+
+	case errors.Is(err, store.ErrNotFound):
+		hash, err := auth.HashPassword(cfg.AdminPassword)
+		if err != nil {
+			return fmt.Errorf("MYTUNES_ADMIN_PASSWORD rejected: %w", err)
+		}
+		user, err := st.CreateUser(ctx, cfg.AdminUser, hash, cfg.AdminUser, true)
+		if err != nil {
+			return fmt.Errorf("creating the admin account: %w", err)
+		}
+		log.Warn("created the administrator account from the environment",
+			"user_id", user.ID, "username", user.Username,
+			"hint", "unset MYTUNES_ADMIN_PASSWORD once you have logged in")
+		return nil
+
+	default:
+		return fmt.Errorf("looking up %q: %w", cfg.AdminUser, err)
 	}
-	user, err := st.CreateUser(ctx, cfg.AdminUser, hash, cfg.AdminUser, true)
-	if err != nil {
-		return fmt.Errorf("creating the bootstrap admin: %w", err)
-	}
-	log.Warn("bootstrapped the first administrator account from the environment",
-		"user_id", user.ID, "username", user.Username,
-		"hint", "unset MYTUNES_ADMIN_PASSWORD once you have logged in")
-	return nil
 }
 
 // runHousekeeping periodically drops expired refresh tokens and stale rate
