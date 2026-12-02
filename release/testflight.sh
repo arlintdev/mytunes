@@ -20,8 +20,14 @@ SCHEME="myTunes"
 BUNDLE_ID="dev.notdone.mytunes"
 TEAM_ID="2S4A4V6TJD"
 
-KEY_ID="6UQQHVSK6C"
-ISSUER_ID="3a991df6-0cf0-4d11-91b3-e3c74463730d"
+# Account identifiers come from release/.asc.env, which is gitignored. See the
+# comment in release/asc for the format and where to find the issuer id.
+ENVFILE="$REPO/release/.asc.env"
+# shellcheck source=/dev/null
+[[ -r "$ENVFILE" ]] && source "$ENVFILE"
+
+KEY_ID="${ASC_KEY_ID:-}"
+ISSUER_ID="${ASC_ISSUER_ID:-}"
 KEY_PATH="$HOME/.appstoreconnect/private_keys/AuthKey_${KEY_ID}.p8"
 
 BUILD_DIR="$REPO/build"
@@ -39,6 +45,8 @@ step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 step "Preflight"
 
 [[ -d "$PROJECT" ]]  || die "no Xcode project at $PROJECT"
+[[ -n "$KEY_ID" && -n "$ISSUER_ID" ]] || die \
+  "set ASC_KEY_ID and ASC_ISSUER_ID in $ENVFILE (see release/asc for the format)"
 [[ -r "$KEY_PATH" ]] || die "no App Store Connect key at $KEY_PATH"
 command -v xcodebuild >/dev/null || die "xcodebuild not on PATH"
 
@@ -53,16 +61,19 @@ step "Checking for an App Store Connect app record"
 APP_JSON="$("$REPO/release/asc" GET "/v1/apps?filter%5BbundleId%5D=${BUNDLE_ID}")" \
   || die "App Store Connect API call failed"
 
-if ! printf '%s' "$APP_JSON" | python3 -c '
+APP_ID="$(printf '%s' "$APP_JSON" | python3 -c '
 import json,sys
 d = json.load(sys.stdin)
-sys.exit(0 if d.get("data") else 1)
-'; then
+data = d.get("data") or []
+print(data[0]["id"] if data else "")
+')"
+
+if [[ -z "$APP_ID" ]]; then
   die "No app record exists for $BUNDLE_ID.
        Create it once at https://appstoreconnect.apple.com -> Apps -> + -> New App,
        selecting the $BUNDLE_ID bundle ID, then re-run this script."
 fi
-echo "  app record found"
+echo "  app record found (id $APP_ID)"
 
 # --- build number ------------------------------------------------------------
 # Monotonic and always increasing: Apple rejects a build number it has seen
@@ -141,9 +152,12 @@ fi
 # An upload that returns 0 has only been accepted for processing. Poll until
 # App Store Connect actually shows the build, so "uploaded" means something.
 step "Waiting for App Store Connect to register build $BUILD_NUMBER"
+# Filter by THIS app. An empty filter[app]= returns builds across the whole
+# account, so the match never lands and the poll reports "not visible" for its
+# full run even though the upload succeeded.
 for i in $(seq 1 30); do
   FOUND=$("$REPO/release/asc" \
-    GET "/v1/builds?filter%5Bapp%5D=&limit=10&sort=-uploadedDate" 2>/dev/null \
+    GET "/v1/builds?filter%5Bapp%5D=${APP_ID}&limit=20&sort=-uploadedDate" 2>/dev/null \
     | python3 -c '
 import json,sys
 try:
@@ -152,7 +166,7 @@ except Exception:
     sys.exit(0)
 for b in d.get("data", []):
     a = b.get("attributes", {})
-    if a.get("version") == sys.argv[1]:
+    if str(a.get("version")) == sys.argv[1]:
         print(a.get("processingState", "UNKNOWN")); break
 ' "$BUILD_NUMBER")
   if [[ -n "$FOUND" ]]; then
@@ -162,6 +176,11 @@ for b in d.get("data", []):
   printf '  not visible yet (%d/30), waiting 20s\n' "$i"
   sleep 20
 done
+if [[ -z "${FOUND:-}" ]]; then
+  echo "  NOTE: still not listed after 10 minutes. The upload itself succeeded;"
+  echo "  check https://appstoreconnect.apple.com before re-uploading, since a"
+  echo "  second upload would need a new build number."
+fi
 
 step "Done"
 echo "  Build $BUILD_NUMBER uploaded."

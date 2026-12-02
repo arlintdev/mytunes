@@ -52,3 +52,6 @@ fastlane/test_output
 # Editors
 .idea/
 *.swp
+
+# App Store Connect account identifiers (see release/asc)
+release/.asc.env

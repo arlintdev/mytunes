@@ -12,8 +12,24 @@
 # Adapted from ~/.config/digin-apple/asc, which already worked for Digin.
 set -euo pipefail
 
-KEY_ID=6UQQHVSK6C
-ISSUER_ID=3a991df6-0cf0-4d11-91b3-e3c74463730d
+# Account identifiers live in release/.asc.env, which is gitignored. They are
+# not secrets on their own (the private key is what matters, and it stays in
+# ~/.appstoreconnect), but an account id does not belong in a repo.
+#
+#   release/.asc.env:
+#     ASC_KEY_ID=XXXXXXXXXX
+#     ASC_ISSUER_ID=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+#
+# Find the issuer id at App Store Connect -> Users and Access -> Integrations.
+ENVFILE=${0:a:h}/.asc.env
+[[ -r $ENVFILE ]] && source "$ENVFILE"
+
+KEY_ID=${ASC_KEY_ID-}
+ISSUER_ID=${ASC_ISSUER_ID-}
+[[ -n $KEY_ID && -n $ISSUER_ID ]] || {
+  print -u2 "asc: set ASC_KEY_ID and ASC_ISSUER_ID in $ENVFILE (or the environment)"
+  exit 1
+}
 KEY=$HOME/.appstoreconnect/private_keys/AuthKey_${KEY_ID}.p8
 
 [[ -r $KEY ]] || { print -u2 "asc: cannot read $KEY"; exit 1; }
