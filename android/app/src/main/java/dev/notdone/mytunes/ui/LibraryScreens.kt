@@ -1,6 +1,14 @@
 package dev.notdone.mytunes.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,6 +81,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.MusicVideo
+import android.content.Context
+import android.widget.Toast
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import dev.notdone.mytunes.data.ArtSize
@@ -108,17 +119,10 @@ fun LibraryScreen(onAlbum: (Long) -> Unit, onArtist: (Long) -> Unit, onSettings:
     var filter by rememberSaveable { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Library", fontWeight = FontWeight.Bold) },
-            actions = {
-                IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "Settings") }
-            },
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = Palette.background),
-        )
+    val filterField = @Composable { modifier: Modifier ->
         TextField(
             filter, { filter = it },
-            placeholder = { Text("Filter your library") },
+            placeholder = { Text("Filter your library", maxLines = 1) },
             leadingIcon = { Icon(Icons.Filled.Search, null) },
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
@@ -126,9 +130,11 @@ fun LibraryScreen(onAlbum: (Long) -> Unit, onArtist: (Long) -> Unit, onSettings:
                 focusedIndicatorColor = Palette.surface, unfocusedIndicatorColor = Palette.surface,
                 focusedContainerColor = Palette.surface, unfocusedContainerColor = Palette.surface,
             ),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            modifier = modifier,
         )
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(16.dp, 12.dp)) {
+    }
+    val sections = @Composable { modifier: Modifier ->
+        SingleChoiceSegmentedButtonRow(modifier) {
             LibrarySection.entries.forEachIndexed { i, s ->
                 SegmentedButton(
                     selected = section == s, onClick = { section = s },
@@ -136,6 +142,31 @@ fun LibraryScreen(onAlbum: (Long) -> Unit, onArtist: (Long) -> Unit, onSettings:
                     icon = {},
                 ) { Text(s.label, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
             }
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        if (isLandscape()) {
+            // Sideways, height is short: the title, filter and sections share one row.
+            Row(
+                Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, top = 4.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Library", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                filterField(Modifier.weight(1f).padding(horizontal = 16.dp))
+                sections(Modifier.weight(1.3f))
+                IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "Settings") }
+            }
+        } else {
+            TopAppBar(
+                title = { Text("Library", fontWeight = FontWeight.Bold) },
+                actions = {
+                    IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "Settings") }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Palette.background),
+            )
+            filterField(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+            sections(Modifier.fillMaxWidth().padding(16.dp, 12.dp))
         }
         val q = filter.trim()
         when (section) {
@@ -178,6 +209,7 @@ fun LibraryScreen(onAlbum: (Long) -> Unit, onArtist: (Long) -> Unit, onSettings:
                         Songs(tracks, truncated, albums.await().associate { it.id to it.addedAt })
                     }
                 }
+                ReloadOnLibraryChange(songs)
                 LoadView(songs) { data -> SongsList(data, q, onAlbum) }
             }
             LibrarySection.Favourites -> {
@@ -190,6 +222,7 @@ fun LibraryScreen(onAlbum: (Long) -> Unit, onArtist: (Long) -> Unit, onSettings:
                         if (e.status == 0) offline.cachedFavorites() ?: throw e else throw e
                     }
                 }
+                ReloadOnLibraryChange(favorites)
                 LoadView(favorites) { all ->
                     val shown = if (q.isEmpty()) all else all.filter { it.title.contains(q, true) || it.artist.contains(q, true) }
                     if (all.isEmpty()) Message(Icons.Outlined.FavoriteBorder, "No favourites yet", "Tap the heart on any song to keep it here.")
@@ -273,8 +306,9 @@ private fun SongsList(data: Songs, q: String, onAlbum: (Long) -> Unit) {
 
 @Composable
 fun AlbumGrid(albums: List<Album>, onAlbum: (Long) -> Unit, header: (@Composable () -> Unit)? = null) {
+    // As many columns as fit: two on a phone held upright, five or so sideways.
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(156.dp),
+        columns = GridCells.Adaptive(140.dp),
         contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 24.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -301,10 +335,11 @@ fun TrackList(
     onAlbum: (Long) -> Unit,
     header: (@Composable () -> Unit)? = null,
     extraMenu: (@Composable (Track, () -> Unit) -> Unit)? = null,
+    modifier: Modifier = Modifier.fillMaxSize(),
 ) {
     val api = LocalApi.current
     val player = LocalPlayer.current
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    LazyColumn(modifier, contentPadding = PaddingValues(bottom = 24.dp)) {
         if (header != null) item { header() }
         itemsIndexed(tracks, key = { i, t -> "${t.id}-$i" }) { i, track ->
             TrackRow(
@@ -344,6 +379,8 @@ fun TrackRow(
     val me by api.me.collectAsState()
     val isAdmin = me?.role == Role.Admin
     val offlineIds by (LocalContext.current.applicationContext as MyTunesApp).offline.stored.collectAsState()
+    val context = LocalContext.current
+    val canAskForVideo by api.canRequestVideos.collectAsState()
 
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
@@ -359,6 +396,9 @@ fun TrackRow(
             if (subtitle.isNotEmpty()) {
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.tertiaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+        }
+        if (track.video?.isAvailable == true) {
+            Icon(Icons.Outlined.MusicVideo, "Has a music video", tint = Palette.tertiaryText, modifier = Modifier.padding(end = 6.dp).size(16.dp))
         }
         if (track.id in offlineIds) {
             Icon(Icons.Filled.DownloadDone, "On this phone", tint = Palette.tertiaryText, modifier = Modifier.padding(end = 6.dp).size(16.dp))
@@ -384,6 +424,56 @@ fun TrackRow(
                     DropdownMenuItem(text = { Text("Go to album") }, onClick = { menu = false; onAlbum(track.albumId) })
                 }
                 if (isAdmin) DropdownMenuItem(text = { Text("Share with…") }, onClick = { menu = false; sharing = true })
+                // No state of its own: the list reloads whenever the library
+                // fingerprint moves, which it does with every change to a video.
+                if (canAskForVideo) {
+                    val video = track.video
+                    when {
+                        video?.isAvailable == true -> DropdownMenuItem(
+                            text = { Text("Remove Music Video") },
+                            leadingIcon = { Icon(Icons.Outlined.MusicVideo, null) },
+                            onClick = {
+                                menu = false
+                                scope.launch {
+                                    try {
+                                        api.removeVideo(track.id)
+                                        toast(context, "Music video removed from “${track.title}”.")
+                                        runCatching { api.checkForChanges() }
+                                    } catch (e: ApiException) {
+                                        toast(context, "Could not remove the music video: ${e.message}")
+                                    }
+                                }
+                            },
+                        )
+                        video?.isPending == true -> DropdownMenuItem(
+                            text = { Text("Finding Music Video…") },
+                            leadingIcon = { Icon(Icons.Outlined.MusicVideo, null) },
+                            onClick = {}, enabled = false,
+                        )
+                        // None yet, or the last search found nothing: asking again searches afresh.
+                        else -> DropdownMenuItem(
+                            text = { Text("Find Music Video") },
+                            leadingIcon = { Icon(Icons.Outlined.MusicVideo, null) },
+                            onClick = {
+                                menu = false
+                                scope.launch {
+                                    try {
+                                        val found = api.requestVideo(track.id)
+                                        toast(context, when {
+                                            found?.isAvailable == true -> "“${track.title}” already has its music video."
+                                            found?.isPending == true -> "Looking for the music video for “${track.title}”. It will appear when it is ready."
+                                            else -> found?.error ?: "No music video could be found for “${track.title}”."
+                                        })
+                                        // Picks up "searching" now, rather than at the next poll.
+                                        runCatching { api.checkForChanges() }
+                                    } catch (e: ApiException) {
+                                        toast(context, "Could not ask for the music video: ${e.message}")
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
                 extraMenu?.invoke(track) { menu = false }
             }
         }
@@ -397,9 +487,14 @@ fun AlbumScreen(albumId: Long, onBack: () -> Unit, onArtist: (Long) -> Unit) {
     val api = LocalApi.current
     val player = LocalPlayer.current
     val detail = rememberLoad(albumId) { api.album(albumId) }
+    ReloadOnLibraryChange(detail)
     var addAll by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
+    var albumMenu by remember { mutableStateOf(false) }
     val me by api.me.collectAsState()
+    val canAskForVideos by api.canRequestVideos.collectAsState()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
@@ -409,52 +504,151 @@ fun AlbumScreen(albumId: Long, onBack: () -> Unit, onArtist: (Long) -> Unit) {
                 if (me?.role == Role.Admin && detail.state is Load.Ready) {
                     IconButton(onClick = { sharing = true }) { Icon(Icons.Outlined.PersonAddAlt, "Share with…") }
                 }
+                val album = (detail.state as? Load.Ready)?.value?.album
+                if (canAskForVideos && album != null) {
+                    Box {
+                        IconButton(onClick = { albumMenu = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                        DropdownMenu(expanded = albumMenu, onDismissRequest = { albumMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Find Music Videos") },
+                                leadingIcon = { Icon(Icons.Outlined.MusicVideo, null) },
+                                onClick = {
+                                    albumMenu = false
+                                    scope.launch {
+                                        try {
+                                            val started = api.requestAlbumVideos(album.id)
+                                            toast(
+                                                context,
+                                                if (started == 0) "Every song on “${album.title}” already has its video, or is being looked for."
+                                                else "Looking for $started music video${if (started == 1) "" else "s"} on “${album.title}”.",
+                                            )
+                                            runCatching { api.checkForChanges() }
+                                        } catch (e: ApiException) {
+                                            toast(context, "Could not ask for the music videos: ${e.message}")
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
             },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Palette.background),
         )
         LoadView(detail) { (album, tracks) ->
-            TrackList(
-                tracks = tracks, showArt = false, onAlbum = {},
-                header = {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Artwork(album.artUrl, album.title, Modifier.fillMaxWidth(0.72f).aspectRatio(1f), ArtSize.Large, 12.dp)
-                        Text(
-                            album.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(top = 18.dp),
-                        )
-                        Text(
-                            album.artist, color = Palette.accent, style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.clickable(enabled = album.artistId != null) { album.artistId?.let(onArtist) }.padding(4.dp),
-                        )
-                        Text(
-                            listOfNotNull(album.year?.toString(), "${tracks.size} songs", formatMinutes(album.durationS)).joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall, color = Palette.secondaryText,
-                        )
-                        Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Button(
-                                onClick = { player.play(api, tracks) }, modifier = Modifier.weight(1f).height(48.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Palette.accent),
-                            ) { Icon(Icons.Filled.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Play") }
-                            FilledTonalButton(
-                                onClick = { player.play(api, tracks, shuffle = true) }, modifier = Modifier.weight(1f).height(48.dp),
-                                colors = ButtonDefaults.filledTonalButtonColors(containerColor = Palette.surfaceRaised, contentColor = Palette.accent),
-                            ) { Icon(Icons.Filled.Shuffle, null); Spacer(Modifier.width(6.dp)); Text("Shuffle") }
+            val text = @Composable { centered: Boolean ->
+                Column(horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start) {
+                    Text(
+                        album.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                        textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+                        maxLines = if (centered) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        album.artist, color = Palette.accent, style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.clickable(enabled = album.artistId != null) { album.artistId?.let(onArtist) }
+                            .padding(vertical = 4.dp, horizontal = if (centered) 4.dp else 0.dp),
+                    )
+                    Text(
+                        listOfNotNull(album.year?.toString(), "${tracks.size} songs", formatMinutes(album.durationS)).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall, color = Palette.secondaryText,
+                    )
+                }
+            }
+            val actions = @Composable {
+                PlayShuffleButtons(
+                    onPlay = { player.play(api, tracks) }, onShuffle = { player.play(api, tracks, shuffle = true) },
+                    modifier = Modifier.padding(vertical = 18.dp),
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Text(
+                        "Add album to playlist", color = Palette.secondaryText, style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.clickable { addAll = true }.padding(8.dp),
+                    )
+                }
+            }
+            if (isLandscape()) {
+                DetailPanes(
+                    art = { size -> Artwork(album.artUrl, album.title, Modifier.size(size), ArtSize.Large, 12.dp) },
+                    text = text,
+                    actions = actions,
+                    list = { modifier -> TrackList(tracks = tracks, showArt = false, onAlbum = {}, modifier = modifier) },
+                )
+            } else {
+                TrackList(
+                    tracks = tracks, showArt = false, onAlbum = {},
+                    header = {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Artwork(album.artUrl, album.title, Modifier.fillMaxWidth(0.72f).aspectRatio(1f), ArtSize.Large, 12.dp)
+                            Box(Modifier.padding(top = 18.dp)) { text(true) }
+                            actions()
+                            HorizontalDivider(color = Palette.hairline)
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            Text(
-                                "Add album to playlist", color = Palette.secondaryText, style = MaterialTheme.typography.labelLarge,
-                                modifier = Modifier.clickable { addAll = true }.padding(8.dp),
-                            )
-                        }
-                        HorizontalDivider(color = Palette.hairline)
-                    }
-                },
-            )
+                    },
+                )
+            }
             if (addAll) AddToPlaylistDialog(tracks.map { it.id }) { addAll = false }
             if (sharing) ShareDialog(ShareKind.Album, album.id, album.title) { sharing = false }
         }
     }
 }
+
+/** Play and Shuffle, side by side, for an album or a playlist. */
+@Composable
+fun PlayShuffleButtons(onPlay: () -> Unit, onShuffle: () -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Button(
+            onClick = onPlay, modifier = Modifier.weight(1f).height(48.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Palette.accent),
+        ) { Icon(Icons.Filled.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Play") }
+        FilledTonalButton(
+            onClick = onShuffle, modifier = Modifier.weight(1f).height(48.dp),
+            colors = ButtonDefaults.filledTonalButtonColors(containerColor = Palette.surfaceRaised, contentColor = Palette.accent),
+        ) { Icon(Icons.Filled.Shuffle, null); Spacer(Modifier.width(6.dp)); Text("Shuffle") }
+    }
+}
+
+/**
+ * An album or playlist held sideways: its artwork, details and buttons in a
+ * pane on the left, about two fifths of the width, and its songs scrolling
+ * on the right. With room, the artwork stands above the details, as big as
+ * the height allows; on a phone, where the mini player and the top bar leave
+ * little height, it sits beside them, so the Play and Shuffle buttons still
+ * show without scrolling. The pane scrolls if even that does not fit.
+ */
+@Composable
+fun DetailPanes(
+    art: @Composable (Dp) -> Unit,
+    text: @Composable (centered: Boolean) -> Unit,
+    actions: @Composable () -> Unit,
+    list: @Composable (Modifier) -> Unit,
+) {
+    Row(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.weight(0.4f).fillMaxHeight()) {
+            // What the details and buttons need below the artwork, roughly.
+            val stackedSide = minOf(maxWidth - 48.dp, maxHeight - 200.dp)
+            val besideSide = (maxHeight - 96.dp).coerceIn(72.dp, 132.dp)
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(top = 4.dp, bottom = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (stackedSide >= 140.dp) {
+                    art(stackedSide.coerceAtMost(300.dp))
+                    Box(Modifier.padding(top = 18.dp)) { text(true) }
+                } else {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        art(besideSide)
+                        Box(Modifier.weight(1f).padding(start = 16.dp)) { text(false) }
+                    }
+                }
+                actions()
+            }
+        }
+        VerticalDivider(color = Palette.hairline)
+        list(Modifier.weight(0.6f).fillMaxHeight())
+    }
+}
+
+private fun toast(context: Context, text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
 
 @Composable
 fun ArtistScreen(artistId: Long, onBack: () -> Unit, onAlbum: (Long) -> Unit) {

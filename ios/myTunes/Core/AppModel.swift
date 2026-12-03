@@ -47,6 +47,12 @@ final class AppModel {
 
     let player: PlayerEngine
 
+    /// Settings › Music Videos, and whether the network allows one now.
+    let videoPolicy = VideoPolicy()
+    /// Whether this account may ask the server for music videos, from
+    /// `GET /providers`. Watching one already there needs nothing.
+    private(set) var canRequestVideos = false
+
     /// Keeps this device in step with the user's others: the "listening on"
     /// indicator, and moving playback between them. Not load-bearing — every
     /// call it makes can fail without affecting playback. See PlaybackSync.
@@ -66,6 +72,11 @@ final class AppModel {
     /// Last error worth showing at the app level (e.g. a session that expired
     /// while the app was backgrounded).
     var banner: String?
+
+    /// News rather than trouble: something the person asked for has started
+    /// (a music video is being looked for). Shown like `banner`, with an
+    /// information icon, and cleared by itself after a few seconds.
+    var notice: String?
 
     /// What the device can verify the owner with, re-read whenever it matters
     /// because the user can enrol a face while the app is running.
@@ -129,6 +140,8 @@ final class AppModel {
         live = LiveUpdates(api: client)
         tabs = TabViewModels(api: client, offline: offline)
         live.onChange = { [weak self] area in self?.reloadAfterRemoteChange(area) }
+        engine.videoAllowed = videoPolicy.allowed
+        videoPolicy.onChange = { [weak engine] allowed in engine?.videoAllowed = allowed }
     }
 
     private static func launchArgumentsRequestMock() -> Bool {
@@ -388,6 +401,7 @@ final class AppModel {
         // nothing about this one survives a sign-out.
         providers = []
         providersReadAt = nil
+        canRequestVideos = false
         let mock = MockAPIClient(autoSignIn: false)
         api = mock
         isDemoMode = true
@@ -427,6 +441,7 @@ final class AppModel {
         do {
             providers = try await api.providers()
             providersReadAt = Date()
+            canRequestVideos = await api.canRequestVideos()
         } catch {
             log.notice("Could not read the provider list: \(error.localizedDescription, privacy: .public)")
         }
@@ -475,12 +490,74 @@ final class AppModel {
             switch area {
             case .library, .favorites:
                 if tabs.library.hasLoadedOnce { await tabs.library.reload() }
+                if area == .library { await refreshPlayingVideo() }
             case .playlists:
                 if tabs.playlists.hasLoadedOnce { await tabs.playlists.reload() }
             case .requests:
                 if tabs.requests.hasLoadedOnce { await tabs.requests.reload() }
             }
         }
+    }
+
+    // MARK: Music videos (docs/API.md §18)
+
+    /// Asks the server for a song's music video. It is found and fetched in
+    /// the background; the library fingerprint moves when it lands, and the
+    /// song picks it up from there, mid-play if it is the one playing.
+    func findVideo(for track: Track) async {
+        do {
+            let video = try await api.requestVideo(trackID: track.id)
+            switch video?.status {
+            case .available?:
+                notice = "“\(track.title)” already has its music video."
+            case .notFound?, .failed?:
+                banner = video?.error ?? "No music video could be found for “\(track.title)”."
+            default:
+                notice = "Looking for the music video for “\(track.title)”. It will appear when it is ready."
+            }
+            live.checkNow()
+        } catch {
+            handle(error)
+            banner = "Could not ask for the music video: \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+        }
+    }
+
+    /// The same for every song on an album.
+    func findVideos(forAlbum album: Album) async {
+        do {
+            let started = try await api.requestAlbumVideos(albumID: album.id)
+            notice = started == 0
+                ? "Every song on “\(album.title)” already has its video, or is being looked for."
+                : "Looking for \(started) music video\(started == 1 ? "" : "s") on “\(album.title)”."
+            live.checkNow()
+        } catch {
+            handle(error)
+            banner = "Could not ask for the music videos: \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+        }
+    }
+
+    /// Takes a song's video away and keeps the song.
+    func removeVideo(for track: Track) async -> Bool {
+        do {
+            try await api.removeVideo(trackID: track.id)
+        } catch {
+            handle(error)
+            banner = "Could not remove the music video: \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+            return false
+        }
+        var updated = track
+        updated.video = nil
+        player.updateVideos(from: [updated])
+        live.checkNow()
+        return true
+    }
+
+    /// Re-reads the playing song's album, so a video that finished while the
+    /// song was queued or playing reaches the player.
+    private func refreshPlayingVideo() async {
+        guard let track = player.currentTrack,
+              let detail = try? await api.album(id: track.albumID) else { return }
+        player.updateVideos(from: detail.tracks)
     }
 
     // MARK: What this account may do

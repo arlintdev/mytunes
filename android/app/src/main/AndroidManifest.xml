@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Music videos play on Wi-Fi only by default: the app watches whether the network is metered. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Android 17 asks before an app may reach addresses on the local network,
          which is where most myTunes servers live. -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
@@ -18,8 +20,12 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.MyTunes">
 
+        <!-- Turning the phone is handled in place, not by a new activity: Compose
+             lays out again, and the player connection, Now Playing and a
+             full-screen video carry on untouched. -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
             android:exported="true"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize">

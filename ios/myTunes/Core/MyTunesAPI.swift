@@ -36,6 +36,19 @@ protocol MyTunesAPI: AnyObject, Sendable, OfflineSource {
     /// `GET /providers`. Everything the app is allowed to know about providers.
     /// Read after login and on resume; see docs/PLUGINS.md.
     func providers() async throws -> [ProviderInfo]
+    /// Whether this account may ask for music videos, as of the last
+    /// `providers()` (docs/API.md §18).
+    func canRequestVideos() async -> Bool
+
+    // MARK: Music videos (§18)
+    /// Find this song's music video. Returns where it has got to.
+    func requestVideo(trackID: Int) async throws -> TrackVideo?
+    /// Find the video of every song on an album. Returns how many searches started.
+    func requestAlbumVideos(albumID: Int) async throws -> Int
+    /// Remove a song's video and keep the song.
+    func removeVideo(trackID: Int) async throws
+    /// Playable URL for the track's video, with `?token=` appended.
+    func videoURL(for track: Track) async throws -> URL
 
     // MARK: Search & requests
     /// `source` is a `name` from `providers()`, passed back verbatim. `nil`
@@ -141,6 +154,14 @@ protocol MyTunesAPI: AnyObject, Sendable, OfflineSource {
 
 /// Demo mode has no tokens and no Keychain item, so these are no-ops there.
 extension MyTunesAPI {
+    // A client that has never heard of music videos — the tests' stubs —
+    // offers none, which is what an older server looks like too.
+    func canRequestVideos() async -> Bool { false }
+    func requestVideo(trackID: Int) async throws -> TrackVideo? { throw APIError.unsupportedInMockMode("Music videos") }
+    func requestAlbumVideos(albumID: Int) async throws -> Int { throw APIError.unsupportedInMockMode("Music videos") }
+    func removeVideo(trackID: Int) async throws { throw APIError.unsupportedInMockMode("Music videos") }
+    func videoURL(for track: Track) async throws -> URL { throw APIError.unsupportedInMockMode("Music videos") }
+
     func setSessionExpiredHandler(_ handler: (@Sendable () -> Void)?) async {}
     func adoptUnlocked(_ credentials: StoredCredentials) async {}
     @discardableResult

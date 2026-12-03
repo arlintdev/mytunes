@@ -19,34 +19,15 @@ struct AlbumDetailView: View {
     /// the fully loaded record once `GET /library/albums/{id}` returns.
     private var resolved: Album { model?.detail?.album ?? album }
 
+    @Environment(\.isSideways) private var isSideways
+
     var body: some View {
-        ScrollView {
-            VStack(spacing: 20) {
-                header
-
-                if let model {
-                    if let error = model.errorMessage {
-                        InlineErrorView(message: error) { Task { await model.reload() } }
-                            .padding(.horizontal, 16)
-                    }
-
-                    PlayShuffleButtons(
-                        play: { app.player.play(model.tracks, source: resolved.title) },
-                        shuffle: { app.player.play(model.tracks, source: resolved.title, shuffled: true) }
-                    )
-                    .padding(.horizontal, 16)
-                    .disabled(model.tracks.isEmpty)
-
-                    if model.isLoading && model.tracks.isEmpty {
-                        ProgressView().padding(.top, 30)
-                    } else {
-                        trackList(model)
-                    }
-
-                    footer
-                }
+        Group {
+            if isSideways {
+                sideways
+            } else {
+                upright
             }
-            .padding(.bottom, 28)
         }
         .myTunesBackground()
         .navigationTitle(resolved.title)
@@ -69,6 +50,11 @@ struct AlbumDetailView: View {
                     }
                     Button("Add to Playlist…", systemImage: "music.note.list") {
                         showingPlaylistPicker = true
+                    }
+                    if app.canRequestVideos {
+                        Button("Find Music Videos", systemImage: "play.rectangle") {
+                            Task { await app.findVideos(forAlbum: album) }
+                        }
                     }
                     // Sharing a whole album is the common case — "the kids can
                     // have this one" — so it is here, one tap from the album.
@@ -101,8 +87,76 @@ struct AlbumDetailView: View {
         .onChange(of: app.live.favorites) { _, _ in Task { await model?.reload() } }
     }
 
+    private var upright: some View {
+        ScrollView {
+            VStack(spacing: 20) {
+                header
+                if let model {
+                    playButtons(model)
+                    tracks(model)
+                }
+            }
+            .padding(.bottom, 28)
+        }
+    }
+
+    /// A phone on its side: the album on the left, its songs on the right,
+    /// each scrolling on its own. Stacked, the artwork alone would fill the
+    /// screen and the first song would be a scroll away.
+    private var sideways: some View {
+        HStack(spacing: 0) {
+            ScrollView {
+                VStack(spacing: 16) {
+                    header
+                    if let model { playButtons(model) }
+                }
+                .padding(.vertical, 12)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .containerRelativeFrame(.horizontal) { width, _ in width * 0.4 }
+
+            ScrollView {
+                VStack(spacing: 12) {
+                    if let model { tracks(model) }
+                }
+                .padding(.vertical, 12)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func playButtons(_ model: AlbumDetailViewModel) -> some View {
+        if let error = model.errorMessage {
+            InlineErrorView(message: error) { Task { await model.reload() } }
+                .padding(.horizontal, 16)
+        }
+
+        PlayShuffleButtons(
+            play: { app.player.play(model.tracks, source: resolved.title) },
+            shuffle: { app.player.play(model.tracks, source: resolved.title, shuffled: true) }
+        )
+        .padding(.horizontal, 16)
+        .disabled(model.tracks.isEmpty)
+    }
+
+    @ViewBuilder
+    private func tracks(_ model: AlbumDetailViewModel) -> some View {
+        if model.isLoading && model.tracks.isEmpty {
+            ProgressView().padding(.top, 30)
+        } else {
+            trackList(model)
+        }
+        footer
+    }
+
     private var header: some View {
-        VStack(spacing: 14) {
+        // Sideways, the artwork sits beside the titles rather than above
+        // them: stacked, the two take the whole height of the screen, and
+        // Play ends up under the mini player.
+        let layout = compact
+            ? AnyLayout(HStackLayout(alignment: .center, spacing: 16))
+            : AnyLayout(VStackLayout(spacing: 14))
+        return layout {
             ArtworkView(
                 source: .album(id: resolved.id),
                 seed: "\(resolved.artist) \(resolved.title)",
@@ -110,14 +164,14 @@ struct AlbumDetailView: View {
                 shape: .detail
             )
             .aspectRatio(1, contentMode: .fit)
-            .frame(maxWidth: 280, maxHeight: 280)
+            .frame(maxWidth: compact ? 120 : 280, maxHeight: compact ? 120 : 280)
             .shadow(color: .black.opacity(0.55), radius: 22, y: 12)
-            .padding(.top, 8)
+            .padding(.top, compact ? 0 : 8)
 
-            VStack(spacing: 5) {
+            VStack(alignment: compact ? .leading : .center, spacing: 5) {
                 Text(resolved.title)
-                    .font(.title2.bold())
-                    .multilineTextAlignment(.center)
+                    .font(compact ? .title3.bold() : .title2.bold())
+                    .multilineTextAlignment(compact ? .leading : .center)
                     .foregroundStyle(Theme.primaryText)
                 Text(resolved.artist)
                     .font(.headline)
@@ -126,9 +180,13 @@ struct AlbumDetailView: View {
                     .font(.caption)
                     .foregroundStyle(Theme.secondaryText)
             }
-            .padding(.horizontal, 24)
+            .frame(maxWidth: compact ? .infinity : nil, alignment: .leading)
+            .padding(.horizontal, compact ? 0 : 24)
         }
+        .padding(.horizontal, compact ? 16 : 0)
     }
+
+    private var compact: Bool { isSideways }
 
     private var subtitle: String {
         var parts: [String] = []

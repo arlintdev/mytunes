@@ -218,9 +218,9 @@ struct MacPlaybackBar: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .help("Open Now Playing")
+        .help("Now Playing (⇧⌘0). Click again for the library.")
         .accessibilityLabel("Now playing: \(track.title) by \(track.artist)")
-        .accessibilityHint("Opens the Now Playing window")
+        .accessibilityHint("Switches the window between Now Playing and the library")
     }
 
     private func subtitle(_ track: Track) -> String {

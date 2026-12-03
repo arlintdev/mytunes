@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -29,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -37,9 +39,17 @@ import dev.notdone.mytunes.data.Api
 import dev.notdone.mytunes.data.ApiException
 import dev.notdone.mytunes.data.ArtSize
 import dev.notdone.mytunes.playback.PlayerConnection
+import kotlinx.coroutines.flow.drop
 
 val LocalApi = staticCompositionLocalOf<Api> { error("No Api") }
 val LocalPlayer = staticCompositionLocalOf<PlayerConnection> { error("No player") }
+
+/**
+ * Whether the screen is wider than it is tall: a phone held sideways. Screens
+ * lay themselves out in two columns then, as height is what runs short.
+ */
+@Composable
+fun isLandscape(): Boolean = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
 
 /** Artwork over its placeholder: the gradient shows while loading and when there is none. */
 @Composable
@@ -85,6 +95,18 @@ fun <T> rememberLoad(vararg keys: Any?, fetch: suspend () -> T): Loader<T> {
         }
     }
     return Loader(state) { generation++ }
+}
+
+/**
+ * Reloads [loader] whenever the server says the library changed (§17), so a
+ * music video that finishes, or a request that lands, shows without the
+ * screen being reopened. The last result stays on screen meanwhile.
+ */
+@Composable
+fun ReloadOnLibraryChange(loader: Loader<*>) {
+    val api = LocalApi.current
+    val reload by rememberUpdatedState(loader.reload)
+    LaunchedEffect(api) { api.libraryChanges.drop(1).collect { reload() } }
 }
 
 @Composable

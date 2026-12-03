@@ -29,6 +29,12 @@ data class NowPlaying(
     val albumId: Long?,
     val artworkUrl: String?,
     val durationMs: Long,
+    /** The song has a music video the service can switch to. */
+    val hasVideo: Boolean = false,
+    /** The video, not the audio, is what is playing: Now Playing shows it in place of the artwork. */
+    val playingVideo: Boolean = false,
+    /** Width over height of the video as decoded, once the player knows it. */
+    val videoAspect: Float? = null,
 )
 
 /**
@@ -80,6 +86,10 @@ class PlayerConnection(context: Context) {
                 albumId = m.extras?.getLong(PlaybackService.EXTRA_ALBUM_ID)?.takeIf { id -> id > 0 },
                 artworkUrl = m.artworkUri?.toString(),
                 durationMs = player.duration.takeIf { d -> d > 0 } ?: 0,
+                hasVideo = m.extras?.containsKey(PlaybackService.EXTRA_VIDEO_URL) == true,
+                playingVideo = PlaybackService.isVideo(it),
+                videoAspect = player.videoSize.takeIf { v -> v.width > 0 && v.height > 0 }
+                    ?.let { v -> v.width * v.pixelWidthHeightRatio / v.height },
             )
         }
         _isPlaying.value = player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
@@ -105,6 +115,9 @@ class PlayerConnection(context: Context) {
     fun setFavorite(trackId: Long, favorite: Boolean) {
         _favorites.value = _favorites.value + (trackId to favorite)
     }
+
+    /** The controller, for a video surface to attach to; it passes the surface on to the service's player. */
+    val videoPlayer: Player? get() = controller
 
     val positionMs: Long get() = controller?.currentPosition ?: 0
     val bufferedMs: Long get() = controller?.bufferedPosition ?: 0
@@ -160,11 +173,20 @@ class PlayerConnection(context: Context) {
     }
 }
 
+/**
+ * The queue item for a track. It always starts on the audio; a song with a
+ * video carries both URLs, and the service swaps between them (§18).
+ */
 internal fun Track.toMediaItem(api: Api): MediaItem {
+    val audio = PlaybackService.streamUri(api.server.toString(), streamUrl ?: api.streamPath(id)).toString()
     val extras = Bundle().apply {
         gainDb?.let { putDouble(PlaybackService.EXTRA_GAIN_DB, it) }
         albumId?.let { putLong(PlaybackService.EXTRA_ALBUM_ID, it) }
         putBoolean(PlaybackService.EXTRA_FAVORITE, favorite)
+        video?.takeIf { it.isAvailable }?.streamUrl?.let {
+            putString(PlaybackService.EXTRA_VIDEO_URL, PlaybackService.streamUri(api.server.toString(), it).toString())
+            putString(PlaybackService.EXTRA_AUDIO_URL, audio)
+        }
     }
     val art = albumId?.let { api.mediaUrl(api.albumArtPath(it), ArtSize.Medium) }
     val metadata = MediaMetadata.Builder()
@@ -183,7 +205,7 @@ internal fun Track.toMediaItem(api: Api): MediaItem {
         .build()
     return MediaItem.Builder()
         .setMediaId(id.toString())
-        .setUri(PlaybackService.streamUri(api.server.toString(), streamUrl ?: api.streamPath(id)))
+        .setUri(audio)
         .setMediaMetadata(metadata)
         .build()
 }

@@ -12,7 +12,10 @@
 //  turns into two view layers in one file.
 //
 
+import OSLog
 import SwiftUI
+
+private let windowLog = Logger(subsystem: "dev.notdone.mytunes", category: "window")
 
 struct MacRootView: View {
     @Environment(AppModel.self) private var app
@@ -77,7 +80,15 @@ private struct MacLaunchView: View {
 /// Sidebar, detail, and the playback bar across the bottom.
 struct MacLibraryView: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.openWindow) private var openWindow
+    @Environment(MacMainWindowState.self) private var windowState
+    /// This window, for its full screen.
+    @State private var window: NSWindow?
+    @State private var isFullScreen = false
+    /// Set between asking the window to leave full screen and it having left,
+    /// so two callers asking at once do not toggle it straight back in.
+    @State private var leavingFullScreen = false
+    /// Esc, caught for the whole window rather than whichever view has focus.
+    @State private var escapeMonitor: Any?
 
     @State private var selection: AppSection? = .library
     // Held here, outside the detail column, so switching sections and coming
@@ -104,24 +115,71 @@ struct MacLibraryView: View {
         )
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            NavigationSplitView {
-                sidebar
-            } detail: {
-                detail
-                    .navigationSplitViewColumnWidth(min: 520, ideal: 900)
-            }
+    private var player: PlayerEngine { app.player }
 
-            if app.player.currentTrack != nil || app.handoff.playingElsewhere != nil {
-                Divider().overlay(Theme.hairline)
-                MacPlaybackBar { openWindow(id: MacWindowID.nowPlaying) }
+    /// Now Playing has the window, and there is something playing to show.
+    private var showingNowPlaying: Bool {
+        windowState.showingNowPlaying && player.currentTrack != nil
+    }
+
+    /// The video has the window (or the screen) to itself.
+    private var showingBigVideo: Bool {
+        showingNowPlaying && player.isPlayingVideo && (isFullScreen || windowState.videoFillsWindow)
+    }
+
+    var body: some View {
+        Group {
+            if showingBigVideo {
+                bigVideo
+            } else {
+                windowContent
             }
+        }
+        .background(WindowReader(window: $window).frame(width: 0, height: 0))
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { note in
+            if (note.object as? NSWindow) === window { isFullScreen = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
+            if (note.object as? NSWindow) === window {
+                isFullScreen = false
+                leavingFullScreen = false
+            }
+        }
+        // Esc leaves full screen, and then Now Playing. Caught for the whole
+        // window: a key handler on a view only hears it while that view has
+        // focus, which a video that was just clicked does not reliably have.
+        .onAppear(perform: installEscapeMonitor)
+        // Back to audio while the window is full screen for the video — Audio
+        // Only, a song with no video, the network changing: a full-screen
+        // window of album art is not what anyone asked for. Watched here, not
+        // in the full-screen view, which is gone by the time this changes.
+        .onChange(of: player.isPlayingVideo) { _, playing in
+            guard !playing else { return }
+            windowState.videoFillsWindow = false
+            if showingNowPlaying { exitFullScreen() }
+        }
+        .onChange(of: showingNowPlaying) { _, showing in
+            if !showing { windowState.videoFillsWindow = false }
+        }
+        .onDisappear {
+            if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
+            escapeMonitor = nil
+        }
+        // Nothing playing, nothing to show: back to the library.
+        .onChange(of: player.currentTrack == nil) { _, stopped in
+            if stopped { windowState.showingNowPlaying = false }
         }
         .overlay(alignment: .top) {
             if let banner = app.banner {
                 MacBanner(message: banner) { app.banner = nil }
                     .padding(.top, 8)
+            } else if let notice = app.notice {
+                MacBanner(message: notice, isError: false) { app.notice = nil }
+                    .padding(.top, 8)
+                    .task(id: notice) {
+                        try? await Task.sleep(for: .seconds(4))
+                        if app.notice == notice { withAnimation { app.notice = nil } }
+                    }
             }
         }
         .animation(.easeInOut(duration: 0.2), value: app.handoff.playingElsewhere?.deviceID)
@@ -130,9 +188,111 @@ struct MacLibraryView: View {
         // at the server, or the queue is cleared. Selection has to come back to
         // somewhere that exists, or the detail column is showing a section the
         // sidebar no longer lists.
+        // Picking a section is asking for the library.
+        .onChange(of: selection) { _, _ in windowState.showingNowPlaying = false }
         .onChange(of: sections) { _, available in
             if let selection, !available.contains(selection) {
                 self.selection = .library
+            }
+        }
+    }
+
+    private func enterFullScreen() {
+        guard let window, !isFullScreen else { return }
+        window.collectionBehavior.remove([.fullScreenNone, .fullScreenAuxiliary])
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        window.toggleFullScreen(nil)
+    }
+
+    /// Out of the big video by one step: full screen goes back to whatever
+    /// it came from (the filled window or Now Playing), the filled window
+    /// back to Now Playing.
+    private func leaveBigVideo() {
+        if isFullScreen {
+            exitFullScreen()
+        } else {
+            windowState.videoFillsWindow = false
+        }
+    }
+
+    private func exitFullScreen() {
+        windowLog.notice("Leave full screen: window \(window == nil ? "missing" : "known", privacy: .public), full screen \(window?.styleMask.contains(.fullScreen) == true, privacy: .public), tracked \(isFullScreen, privacy: .public), already leaving \(leavingFullScreen, privacy: .public)")
+        guard let window, window.styleMask.contains(.fullScreen), !leavingFullScreen else { return }
+        leavingFullScreen = true
+        window.toggleFullScreen(nil)
+        // Should the window refuse, Esc must not be ignored from then on.
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            leavingFullScreen = false
+        }
+    }
+
+    private func installEscapeMonitor() {
+        guard escapeMonitor == nil else { return }
+        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // 53 is Esc. Anything else, or Esc in another window (Settings,
+            // Devices) or while typing in a field, goes on as usual.
+            guard event.keyCode == 53, let window, event.window === window,
+                  !(window.firstResponder is NSTextView) else { return event }
+            // One step back each time: full screen, the filled window, Now
+            // Playing, the library.
+            if window.styleMask.contains(.fullScreen) {
+                exitFullScreen()
+                return nil
+            }
+            if windowState.videoFillsWindow, showingNowPlaying, player.isPlayingVideo {
+                windowState.videoFillsWindow = false
+                return nil
+            }
+            if showingNowPlaying {
+                windowState.showingNowPlaying = false
+                return nil
+            }
+            return event
+        }
+    }
+
+    /// The window — or, full screen, the whole display — given to the video
+    /// alone: no sidebar, no playback bar, the controls over the picture.
+    private var bigVideo: some View {
+        let goFullScreen: (() -> Void)? = isFullScreen ? nil : { enterFullScreen() }
+        return VideoFullScreenView(
+            close: { leaveBigVideo() },
+            enterFullScreen: goFullScreen
+        )
+    }
+
+    /// The library, or Now Playing in its place, over the playback bar.
+    private var windowContent: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                NavigationSplitView {
+                    sidebar
+                } detail: {
+                    detail
+                        .navigationSplitViewColumnWidth(min: 520, ideal: 900)
+                }
+                // Kept underneath rather than taken down, so the library
+                // comes back where it was left — the album still open, the
+                // list still scrolled.
+                .opacity(showingNowPlaying ? 0 : 1)
+                .allowsHitTesting(!showingNowPlaying)
+                .accessibilityHidden(showingNowPlaying)
+
+                if showingNowPlaying {
+                    MacNowPlayingView(
+                        close: { windowState.showingNowPlaying = false },
+                        fillWindow: { windowState.videoFillsWindow = true },
+                        enterFullScreen: enterFullScreen
+                    )
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.easeInOut(duration: 0.25), value: showingNowPlaying)
+
+            if app.player.currentTrack != nil || app.handoff.playingElsewhere != nil {
+                Divider().overlay(Theme.hairline)
+                MacPlaybackBar { windowState.showingNowPlaying.toggle() }
             }
         }
     }
@@ -199,12 +359,13 @@ struct MacLibraryView: View {
 /// The app-level message, over the window rather than under a status bar.
 private struct MacBanner: View {
     let message: String
+    var isError = true
     let dismiss: () -> Void
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: "exclamationmark.circle.fill")
-                .foregroundStyle(Theme.accent)
+            Image(systemName: isError ? "exclamationmark.circle.fill" : "info.circle.fill")
+                .foregroundStyle(isError ? Theme.accent : Theme.secondaryText)
             Text(message)
                 .font(.callout)
                 .foregroundStyle(Theme.primaryText)

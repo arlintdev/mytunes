@@ -1,7 +1,6 @@
 package dev.notdone.mytunes.ui
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,7 +9,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,14 +20,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +45,9 @@ import androidx.compose.foundation.background
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import dev.notdone.mytunes.data.Track
 import dev.notdone.mytunes.data.Playlist
 import dev.notdone.mytunes.data.Role
 import dev.notdone.mytunes.data.ShareKind
@@ -85,10 +81,7 @@ fun PlaylistsScreen(onPlaylist: (Long) -> Unit) {
 @Composable
 private fun PlaylistRow(p: Playlist, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)).background(Palette.placeholder(p.name)),
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Outlined.QueueMusic, null, tint = Palette.primaryText.copy(alpha = 0.8f)) }
+        PlaylistArt(p, Modifier.size(56.dp))
         Column(Modifier.padding(start = 14.dp)) {
             Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
@@ -103,12 +96,22 @@ private fun PlaylistRow(p: Playlist, onClick: () -> Unit) {
     }
 }
 
+/** A playlist has no artwork of its own: its colour, from its name, and a list icon. */
+@Composable
+private fun PlaylistArt(p: Playlist, modifier: Modifier, corner: Dp = 8.dp, iconSize: Dp = 24.dp) {
+    Box(
+        modifier.clip(RoundedCornerShape(corner)).background(Palette.placeholder(p.name)),
+        contentAlignment = Alignment.Center,
+    ) { Icon(Icons.Outlined.QueueMusic, null, tint = Palette.primaryText.copy(alpha = 0.8f), modifier = Modifier.size(iconSize)) }
+}
+
 @Composable
 fun PlaylistScreen(playlistId: Long, onBack: () -> Unit, onAlbum: (Long) -> Unit) {
     val api = LocalApi.current
     val player = LocalPlayer.current
     val scope = rememberCoroutineScope()
     val loader = rememberLoad(playlistId) { api.playlist(playlistId) }
+    ReloadOnLibraryChange(loader)
     var confirmDelete by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
     val me by api.me.collectAsState()
@@ -131,27 +134,53 @@ fun PlaylistScreen(playlistId: Long, onBack: () -> Unit, onAlbum: (Long) -> Unit
             if (tracks.isEmpty()) {
                 Message(Icons.AutoMirrored.Filled.PlaylistAdd, "This playlist is empty", "Add songs from any album with the ⋮ menu beside a song.")
             } else {
-                TrackList(
-                    tracks, showArt = true, onAlbum = onAlbum,
-                    header = {
-                        Row(Modifier.fillMaxWidth().padding(16.dp, 4.dp, 16.dp, 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Button(
-                                onClick = { player.play(api, tracks) }, modifier = Modifier.weight(1f).height(48.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Palette.accent),
-                            ) { Icon(Icons.Filled.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Play") }
-                            FilledTonalButton(
-                                onClick = { player.play(api, tracks, shuffle = true) }, modifier = Modifier.weight(1f).height(48.dp),
-                                colors = ButtonDefaults.filledTonalButtonColors(containerColor = Palette.surfaceRaised, contentColor = Palette.accent),
-                            ) { Icon(Icons.Filled.Shuffle, null); Spacer(Modifier.width(6.dp)); Text("Shuffle") }
-                        }
-                    },
-                    extraMenu = if (readOnly) null else { track, close ->
-                        DropdownMenuItem(text = { Text("Remove from playlist") }, onClick = {
-                            close()
-                            scope.launch { runCatching { api.removeFromPlaylist(playlistId, track.id) }; loader.reload() }
-                        })
-                    },
-                )
+                val removeMenu: (@Composable (Track, () -> Unit) -> Unit)? = if (readOnly) null else { track, close ->
+                    DropdownMenuItem(text = { Text("Remove from playlist") }, onClick = {
+                        close()
+                        scope.launch { runCatching { api.removeFromPlaylist(playlistId, track.id) }; loader.reload() }
+                    })
+                }
+                if (isLandscape() && playlist != null) {
+                    DetailPanes(
+                        art = { size -> PlaylistArt(playlist, Modifier.size(size), corner = 12.dp, iconSize = size / 3) },
+                        text = { centered ->
+                            Column(horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start) {
+                                Text(
+                                    playlist.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                                    textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    listOfNotNull(
+                                        "${tracks.size} song${if (tracks.size == 1) "" else "s"}",
+                                        formatMinutes(tracks.sumOf { it.durationS }),
+                                        "Shared with you".takeIf { playlist.shared },
+                                    ).joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall, color = Palette.secondaryText,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                            }
+                        },
+                        actions = {
+                            PlayShuffleButtons(
+                                onPlay = { player.play(api, tracks) }, onShuffle = { player.play(api, tracks, shuffle = true) },
+                                modifier = Modifier.padding(vertical = 18.dp),
+                            )
+                        },
+                        list = { modifier -> TrackList(tracks, showArt = true, onAlbum = onAlbum, extraMenu = removeMenu, modifier = modifier) },
+                    )
+                } else {
+                    TrackList(
+                        tracks, showArt = true, onAlbum = onAlbum,
+                        header = {
+                            PlayShuffleButtons(
+                                onPlay = { player.play(api, tracks) }, onShuffle = { player.play(api, tracks, shuffle = true) },
+                                modifier = Modifier.padding(16.dp, 4.dp, 16.dp, 12.dp),
+                            )
+                        },
+                        extraMenu = removeMenu,
+                    )
+                }
             }
         }
     }

@@ -67,6 +67,13 @@ struct TrackRow: View {
 
                 Spacer(minLength: 4)
 
+                if track.hasVideo {
+                    Image(systemName: "play.rectangle")
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondaryText)
+                        .accessibilityHidden(true)
+                }
+
                 if track.favorite {
                     Image(systemName: "heart.fill")
                         .font(.caption)
@@ -146,6 +153,7 @@ struct TrackRow: View {
                     showingAlternatives = true
                 }
             }
+            videoMenuItem
             // Admins only, and only worth offering for a song: an album is
             // shared from its own screen, where that is the natural unit.
             if app.familyAdmin != nil {
@@ -172,6 +180,26 @@ struct TrackRow: View {
             AlternativesView(track: track)
         }
         .sheet(item: $sharing) { ShareSheet(target: $0) }
+    }
+
+    /// Find, follow or remove the song's music video. Offered only to an
+    /// account the server lets ask for videos: everyone else simply watches
+    /// the ones that are there.
+    @ViewBuilder private var videoMenuItem: some View {
+        if app.canRequestVideos {
+            if track.hasVideo {
+                Button("Remove Music Video", systemImage: "rectangle.slash") {
+                    Task { _ = await app.removeVideo(for: track) }
+                }
+            } else if track.video?.isUnderWay == true {
+                Button("Finding Music Video…", systemImage: "hourglass") {}
+                    .disabled(true)
+            } else {
+                Button("Find Music Video", systemImage: "play.rectangle") {
+                    Task { await app.findVideo(for: track) }
+                }
+            }
+        }
     }
 
     @ViewBuilder private var leading: some View {
@@ -213,6 +241,7 @@ struct TrackRow: View {
         if showsArtwork { parts.append(track.album) }
         parts.append(durationSpoken)
         if track.favorite { parts.append("Favourite") }
+        if track.hasVideo { parts.append("Has a music video") }
         if isCurrent { parts.append("Now playing") }
         return parts.joined(separator: ", ")
     }
@@ -495,4 +524,19 @@ func deleteTrackWarning(for track: Track) -> String {
     let subject = who.isEmpty ? "This song" : "“\(track.title)” by \(who)"
     return "\(subject) will be removed from your library, "
         + "including every playlist and any offline copy on this device."
+}
+
+// MARK: - Sideways
+
+extension EnvironmentValues {
+    /// An iPhone on its side: short and wide, where a layout built to be
+    /// scrolled upright puts one thing on the whole screen. Never on a Mac or
+    /// an iPad, whose windows have the height for the upright layouts.
+    var isSideways: Bool {
+        #if os(iOS)
+        verticalSizeClass == .compact
+        #else
+        false
+        #endif
+    }
 }

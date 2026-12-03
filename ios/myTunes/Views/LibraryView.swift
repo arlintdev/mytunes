@@ -19,9 +19,13 @@ struct LibraryView: View {
     @State private var showingSettings = false
     @State private var pendingDeletion: Track?
 
-    private let columns = [
-        GridItem(.adaptive(minimum: 150, maximum: 240), spacing: 16)
-    ]
+    @Environment(\.isSideways) private var isSideways
+
+    /// Sideways, smaller tiles: the same 150-point minimum makes four covers
+    /// so tall that one row fills the screen.
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: isSideways ? 120 : 150, maximum: isSideways ? 160 : 240), spacing: 16)]
+    }
 
     var body: some View {
         @Bindable var model = app.tabs.library

@@ -44,5 +44,27 @@ class Preferences(context: Context) {
         _volumeEqualization.value = on
     }
 
-    private companion object { const val EQ = "volume_equalization" }
+    private val _musicVideos = MutableStateFlow(MusicVideos.entries.firstOrNull { it.name == prefs.getString(VIDEOS, null) } ?: MusicVideos.WifiOnly)
+    /** When a song's music video may play in place of its audio. */
+    val musicVideos: StateFlow<MusicVideos> = _musicVideos
+
+    fun setMusicVideos(value: MusicVideos) {
+        prefs.edit().putString(VIDEOS, value.name).apply()
+        _musicVideos.value = value
+    }
+
+    private companion object {
+        const val EQ = "volume_equalization"
+        const val VIDEOS = "music_videos"
+    }
+}
+
+/**
+ * Settings › Music Videos. Wi-Fi only by default, as on the big streaming
+ * services: a video is many times the data of its song.
+ */
+enum class MusicVideos(val label: String) {
+    WifiOnly("Wi-Fi Only"),
+    WifiAndCellular("Wi-Fi and Cellular"),
+    Off("Off"),
 }

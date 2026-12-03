@@ -155,17 +155,22 @@ struct ProviderInfo: Codable, Sendable, Hashable, Identifiable {
 /// configuration, not an error.
 struct ProvidersEnvelope: Decodable, Sendable {
     var providers: [ProviderInfo]
+    /// Whether this account may ask for music videos (docs/API.md §18).
+    /// Absent from an older server, which has none.
+    var videos: Bool
 
-    enum CodingKeys: String, CodingKey { case providers }
+    enum CodingKeys: String, CodingKey { case providers, videos }
 
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         providers = ((try? c.decodeIfPresent(LossyArray<ProviderInfo>.self, forKey: .providers))
             ?? nil)?.elements ?? []
+        videos = (try? c.decodeIfPresent(Bool.self, forKey: .videos)) ?? false
     }
 
-    init(providers: [ProviderInfo]) {
+    init(providers: [ProviderInfo], videos: Bool = false) {
         self.providers = providers
+        self.videos = videos
     }
 }
 

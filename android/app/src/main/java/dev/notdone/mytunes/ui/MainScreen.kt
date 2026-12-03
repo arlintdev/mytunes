@@ -1,6 +1,18 @@
 package dev.notdone.mytunes.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -28,6 +40,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -68,6 +83,14 @@ fun MainScreen(api: Api, player: PlayerConnection) {
     val elsewhere by app.handoff.elsewhere.collectAsState()
     val remote = app.handoff.playingElsewhere(elsewhere)
     var showDevices by rememberSaveable { mutableStateOf(false) }
+    // Notice library changes (§17) every 15 seconds while the app is on screen,
+    // and at once on coming back: a music video finishing shows up this way.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(api) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) { runCatching { api.checkForChanges() }; delay(15_000L) }
+        }
+    }
     // Keep the stream token fresh so artwork keeps loading in a long session.
     LaunchedEffect(api) {
         while (true) { delay(10 * 60_000L); runCatching { api.ensureStreamToken() } }
@@ -84,21 +107,68 @@ fun MainScreen(api: Api, player: PlayerConnection) {
 
     AskForLocalNetworkOnce()
 
+    // Music video full screen (§18). It is opened from Now Playing, by its
+    // button or by turning the phone sideways, and closes back to it.
+    val landscape = isLandscape()
+    val current by player.current.collectAsState()
+    val videoShowing = current?.playingVideo == true
+    var fullScreen by remember { mutableStateOf(false) }
+    val activity = currentActivity()
+    val orientation = remember(activity) { activity?.let { VideoOrientation(it, onTurnedUpright = { fullScreen = false }) } }
+    DisposableEffect(orientation) { onDispose { orientation?.release() } }
+
+    fun openFullScreen() {
+        fullScreen = true
+        // A wide video turns the screen sideways, however the phone is held.
+        if ((current?.videoAspect ?: (16f / 9f)) > 1f) orientation?.landscape()
+    }
+    /** Closed by hand (its button, Back): back to Now Playing, upright. */
+    fun closeFullScreen() {
+        fullScreen = false
+        orientation?.portraitUntilUpright()
+    }
+
+    // Turning the phone sideways while the video plays in Now Playing opens
+    // full screen; turning it upright again closes it, unless the button
+    // turned the screen sideways (that lasts until the phone has been turned).
+    // Only the turn counts, not the state, so closing full screen while
+    // sideways does not open it again.
+    val lastLandscape = remember { booleanArrayOf(landscape) }
+    LaunchedEffect(landscape) {
+        orientation?.shown(landscape)
+        if (landscape == lastLandscape[0]) return@LaunchedEffect
+        lastLandscape[0] = landscape
+        if (landscape && showNowPlaying && videoShowing && !fullScreen) fullScreen = true
+        if (!landscape && fullScreen && orientation?.forcingLandscape != true) fullScreen = false
+    }
+    // The video stopping (switched to audio, the app sent to the background,
+    // off Wi-Fi, a song without one) closes full screen. A moment's grace
+    // covers the swap between songs, when the next one starts on its audio.
+    LaunchedEffect(fullScreen, videoShowing) {
+        if (fullScreen && !videoShowing) {
+            delay(600)
+            fullScreen = false
+            orientation?.videoStopped()
+        }
+    }
+
     CompositionLocalProvider(LocalApi provides api, LocalPlayer provides player) {
         Scaffold(
             containerColor = Palette.background,
             // Each screen's top bar handles the status bar itself.
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
-                Column {
+                // Sideways, the tabs move to a rail at the side, where there
+                // is room to spare, and leave the height to the content.
+                Column(if (landscape) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)) else Modifier) {
                     if (remote != null) RemotePlayBar(remote) { showDevices = true }
                     else if (hasQueue) MiniPlayer { showNowPlaying = true }
-                    NavigationBar(containerColor = Palette.surface) {
+                    if (!landscape) NavigationBar(containerColor = Palette.surface) {
                         tabs.forEach { tab ->
                             NavigationBarItem(
                                 selected = selectedTab == tab.route,
                                 // Tapping the tab you're on goes back to its first screen.
-                                onClick = { if (selectedTab == tab.route) nav.popBackStack(tab.route, inclusive = false) else nav.switchTo(tab.route) },
+                                onClick = { nav.selectTab(tab.route, selectedTab); selectedTab = tab.route },
                                 icon = { Icon(tab.icon, null) },
                                 label = { Text(tab.label) },
                                 colors = NavigationBarItemDefaults.colors(
@@ -111,53 +181,99 @@ fun MainScreen(api: Api, player: PlayerConnection) {
                 }
             },
         ) { padding ->
-            NavHost(nav, startDestination = libraryTab.route, modifier = Modifier.fillMaxSize().padding(padding)) {
-                val openAlbum: (Long) -> Unit = { nav.navigate("album/$it") }
-                val openArtist: (Long) -> Unit = { nav.navigate("artist/$it") }
-                composable(libraryTab.route) {
-                    LibraryScreen(openAlbum, openArtist, onSettings = { nav.navigate("settings") })
+            Row(Modifier.fillMaxSize().padding(padding)) {
+                if (landscape) {
+                    NavigationRail(
+                        containerColor = Palette.surface,
+                        windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Start),
+                    ) {
+                        Spacer(Modifier.weight(1f))
+                        tabs.forEach { tab ->
+                            NavigationRailItem(
+                                selected = selectedTab == tab.route,
+                                onClick = { nav.selectTab(tab.route, selectedTab); selectedTab = tab.route },
+                                icon = { Icon(tab.icon, null) },
+                                label = { Text(tab.label) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = Palette.accent, selectedTextColor = Palette.accent,
+                                    indicatorColor = Palette.surfaceRaised,
+                                ),
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                    }
                 }
-                composable("settings") {
-                    SettingsScreen(
-                        onBack = { nav.popBackStack() },
-                        onFamily = { nav.navigate("family") },
-                        onAgents = { nav.navigate("agents") },
-                        onSignOut = {
-                            player.stop()
-                            scope.launch { app.signOut() }
-                        },
-                    )
-                }
-                composable("family") { FamilyScreen(onBack = { nav.popBackStack() }, onAccount = { nav.navigate("account/$it") }) }
-                composable("account/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
-                    AccountScreen(it.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onAlbum = openAlbum)
-                }
-                composable("agents") { ConnectedAgentsScreen(onBack = { nav.popBackStack() }) }
-                composable(searchTab.route) { SearchScreen(openAlbum, onRequested = { nav.switchTo(requestsTab.route) }) }
-                composable(requestsTab.route) { RequestsScreen(openAlbum) }
-                composable(playlistsTab.route) { PlaylistsScreen(onPlaylist = { nav.navigate("playlist/$it") }) }
-                composable("album/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
-                    AlbumScreen(it.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onArtist = openArtist)
-                }
-                composable("artist/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
-                    ArtistScreen(it.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onAlbum = openAlbum)
-                }
-                composable("playlist/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
-                    PlaylistScreen(it.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onAlbum = openAlbum)
+                NavHost(
+                    nav, startDestination = libraryTab.route,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                        .then(
+                            if (landscape) {
+                                // The rail already keeps clear of the start edge (and a cutout there).
+                                Modifier.consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.Start))
+                                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
+                            } else Modifier,
+                        ),
+                ) {
+                    val openAlbum: (Long) -> Unit = { nav.navigate("album/$it") }
+                    val openArtist: (Long) -> Unit = { nav.navigate("artist/$it") }
+                    composable(libraryTab.route) {
+                        LibraryScreen(openAlbum, openArtist, onSettings = { nav.navigate("settings") })
+                    }
+                    composable("settings") {
+                        SettingsScreen(
+                            onBack = { nav.popBackStack() },
+                            onFamily = { nav.navigate("family") },
+                            onAgents = { nav.navigate("agents") },
+                            onSignOut = {
+                                player.stop()
+                                scope.launch { app.signOut() }
+                            },
+                        )
+                    }
+                    composable("family") { FamilyScreen(onBack = { nav.popBackStack() }, onAccount = { nav.navigate("account/$it") }) }
+                    composable("account/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
+                        AccountScreen(it.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onAlbum = openAlbum)
+                    }
+                    composable("agents") { ConnectedAgentsScreen(onBack = { nav.popBackStack() }) }
+                    composable(searchTab.route) { SearchScreen(openAlbum, onRequested = { nav.switchTo(requestsTab.route) }) }
+                    composable(requestsTab.route) { RequestsScreen(openAlbum) }
+                    composable(playlistsTab.route) { PlaylistsScreen(onPlaylist = { nav.navigate("playlist/$it") }) }
+                    composable("album/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
+                        AlbumScreen(it.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onArtist = openArtist)
+                    }
+                    composable("artist/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
+                        ArtistScreen(it.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onAlbum = openAlbum)
+                    }
+                    composable("playlist/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
+                        PlaylistScreen(it.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onAlbum = openAlbum)
+                    }
                 }
             }
         }
-        if (showNowPlaying) {
+        // Full screen stands in for Now Playing, which comes back when it
+        // closes; only one of them shows the video at a time.
+        if (showNowPlaying && !fullScreen) {
             NowPlayingSheet(
                 onDismiss = { showNowPlaying = false }, onAlbum = { nav.navigate("album/$it") },
                 onDevices = { showNowPlaying = false; showDevices = true },
+                onFullScreen = ::openFullScreen,
             )
         }
+        if (fullScreen) FullScreenVideo(onClose = ::closeFullScreen)
         if (showDevices) DevicesSheet(onDismiss = { showDevices = false })
     }
 }
 
 private val tabRoutes = setOf("library", "search", "requests", "playlists")
+
+/**
+ * Tapping the tab you're on goes back to its first screen. The caller marks
+ * the tab selected itself: a tab can come back on one of its inner screens
+ * (an album), which the route alone would not attribute to it.
+ */
+private fun NavHostController.selectTab(route: String, selected: String) {
+    if (selected == route) popBackStack(route, inclusive = false) else switchTo(route)
+}
 
 private fun NavHostController.switchTo(route: String) {
     navigate(route) {

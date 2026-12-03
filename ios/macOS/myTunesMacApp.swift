@@ -23,14 +23,16 @@ import SwiftUI
 @main
 struct myTunesMacApp: App {
     @State private var app = AppModel()
+    @State private var mainWindow = MacMainWindowState()
 
     var body: some Scene {
         // `Window`, not `WindowGroup`: one library window, matching
-        // `UIApplicationSupportsMultipleScenes = false` on iOS. The user can
-        // still open Now Playing beside it.
+        // `UIApplicationSupportsMultipleScenes = false` on iOS. Now Playing
+        // is a view inside it, not a window of its own.
         Window("myTunes", id: MacWindowID.main) {
             MacRootView()
                 .environment(app)
+                .environment(mainWindow)
                 .tint(Theme.accent)
                 // Dark-first, the same decision the phone app makes, and for
                 // the same reason: the artwork should be the brightest thing
@@ -55,18 +57,8 @@ struct myTunesMacApp: App {
                     .keyboardShortcut("r", modifiers: .command)
                 Divider()
             }
-            PlaybackCommands(app: app)
+            PlaybackCommands(app: app, mainWindow: mainWindow)
         }
-
-        Window("Now Playing", id: MacWindowID.nowPlaying) {
-            MacNowPlayingView()
-                .environment(app)
-                .tint(Theme.accent)
-                .preferredColorScheme(.dark)
-                .macWindow(autosaveName: "nowplaying", minSize: CGSize(width: 340, height: 520))
-        }
-        .defaultSize(width: 380, height: 620)
-        .windowResizability(.contentMinSize)
 
         Window("Devices", id: MacWindowID.devices) {
             // The same picker the phone shows as a sheet. Its Done button
@@ -100,7 +92,6 @@ struct myTunesMacApp: App {
 
 enum MacWindowID {
     static let main = "library"
-    static let nowPlaying = "now-playing"
     static let devices = "devices"
     static let settings = "settings"
 
@@ -123,6 +114,7 @@ enum MacWindowID {
 /// nothing extra written here.
 struct PlaybackCommands: Commands {
     let app: AppModel
+    let mainWindow: MacMainWindowState
 
     var body: some Commands {
         CommandMenu("Playback") {
@@ -176,7 +168,7 @@ struct PlaybackCommands: Commands {
 
             MacDevicesCommand()
 
-            MacNowPlayingCommand()
+            MacNowPlayingCommand(app: app, mainWindow: mainWindow)
         }
     }
 
@@ -207,12 +199,21 @@ private struct MacDevicesCommand: View {
     }
 }
 
+/// Turns the main window to Now Playing and back, the same as clicking the
+/// song in the playback bar. Brings the main window forward first, in case it
+/// was closed or behind Settings.
 private struct MacNowPlayingCommand: View {
+    let app: AppModel
+    let mainWindow: MacMainWindowState
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Button("Now Playing") { openWindow(id: MacWindowID.nowPlaying) }
-            .keyboardShortcut("0", modifiers: [.command, .shift])
+        Button(mainWindow.showingNowPlaying ? "Show Library" : "Now Playing") {
+            openWindow(id: MacWindowID.main)
+            mainWindow.showingNowPlaying.toggle()
+        }
+        .keyboardShortcut("0", modifiers: [.command, .shift])
+        .disabled(app.player.currentTrack == nil)
     }
 }
 

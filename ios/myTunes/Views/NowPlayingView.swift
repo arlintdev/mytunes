@@ -14,16 +14,77 @@ struct NowPlayingView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showingQueue = false
     @State private var showingDevices = false
+    @State private var fullScreenVideo = false
+    /// Set when full screen is left by its own button while the phone is
+    /// still sideways, so turning sideways does not put it straight back.
+    /// Cleared once the phone is upright again.
+    @State private var stayOutOfFullScreen = false
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     private var player: PlayerEngine { app.player }
+
+    /// An iPhone on its side.
+    private var isSideways: Bool { verticalSizeClass == .compact }
 
     var body: some View {
         ZStack {
             background
             if let track = player.currentTrack {
+                if isSideways {
+                    sidewaysLayout(track)
+                } else {
+                    uprightLayout(track)
+                }
+            } else {
+                EmptyStateView(
+                    icon: "music.note",
+                    title: "Nothing playing",
+                    message: "Pick something from your library."
+                )
+            }
+        }
+        .presentationDragIndicator(.visible)
+        .sheet(isPresented: $showingQueue) { QueueView() }
+        .sheet(isPresented: $showingDevices) { DevicesSheet() }
+        .fullScreenCover(isPresented: $fullScreenVideo) {
+            VideoFullScreenView(close: leaveFullScreen)
+        }
+        // Turning the phone sideways while a video plays is asking to watch
+        // it: the picture takes the whole screen, as it does in every video
+        // app. Turning it back is handled by the full-screen view.
+        .onChange(of: isSideways) { _, sideways in
+            if sideways {
+                if player.isPlayingVideo, !stayOutOfFullScreen { fullScreenVideo = true }
+            } else {
+                stayOutOfFullScreen = false
+            }
+        }
+        .onChange(of: player.isPlayingVideo) { _, playing in
+            if playing, isSideways, !stayOutOfFullScreen { fullScreenVideo = true }
+        }
+        .onAppear {
+            if isSideways, player.isPlayingVideo { fullScreenVideo = true }
+        }
+        .overlay(alignment: .top) {
+            if let error = player.lastError {
+                Text(error)
+                    .font(.caption)
+                    .padding(10)
+                    .background(Color.red.opacity(0.2), in: .rect(cornerRadius: 10))
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+            }
+        }
+    }
+
+    // MARK: Layouts
+
+    private func uprightLayout(_ track: Track) -> some View {
                 VStack(spacing: 0) {
                     Spacer(minLength: 8)
-                    artwork(track)
+                    media(track)
+                    videoSwitch(track)
+                        .padding(.top, 12)
                     Spacer(minLength: 16)
                     titleBlock(track)
                         .padding(.horizontal, 32)
@@ -41,26 +102,61 @@ struct NowPlayingView: View {
                     Spacer(minLength: 16)
                 }
                 .padding(.bottom, 12)
-            } else {
-                EmptyStateView(
-                    icon: "music.note",
-                    title: "Nothing playing",
-                    message: "Pick something from your library."
-                )
+    }
+
+    /// Side by side: the picture on the left at the height the screen has,
+    /// everything you press on the right. Stacked, as upright, the artwork
+    /// would be a thumbnail above a column of controls running off the bottom.
+    private func sidewaysLayout(_ track: Track) -> some View {
+        HStack(spacing: 24) {
+            VStack(spacing: 10) {
+                media(track)
+                    .frame(maxHeight: .infinity)
+                videoSwitch(track)
             }
+            .frame(maxWidth: .infinity)
+
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                titleBlock(track)
+                scrubber
+                    .padding(.top, 10)
+                transport
+                    .padding(.top, 2)
+                volume
+                    .padding(.top, 4)
+                secondaryControls
+                    .padding(.top, 2)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: 400)
         }
-        .presentationDragIndicator(.visible)
-        .sheet(isPresented: $showingQueue) { QueueView() }
-        .sheet(isPresented: $showingDevices) { DevicesSheet() }
-        .overlay(alignment: .top) {
-            if let error = player.lastError {
-                Text(error)
-                    .font(.caption)
-                    .padding(10)
-                    .background(Color.red.opacity(0.2), in: .rect(cornerRadius: 10))
-                    .padding(.horizontal, 20)
-                    .padding(.top, 8)
-            }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+    }
+
+    private func enterFullScreen() {
+        stayOutOfFullScreen = false
+        fullScreenVideo = true
+        // Pressed with the phone upright: turn the picture sideways, which
+        // is what the button is for.
+        if !isSideways, let track = player.currentTrack, track.videoAspect > 1 {
+            InterfaceOrientation.request(.landscape)
+        }
+    }
+
+    private func leaveFullScreen() {
+        guard fullScreenVideo else { return }
+        fullScreenVideo = false
+        // Only while the video is still playing: one that ended — Audio
+        // Only, a next song without one — leaves the phone as it is held,
+        // showing the sideways Now Playing.
+        if isSideways, player.isPlayingVideo {
+            // Left with a button, not by turning the phone: back upright, as
+            // the video apps do, and not straight back into full screen if
+            // the phone is still held sideways.
+            stayOutOfFullScreen = true
+            InterfaceOrientation.request(.portrait)
         }
     }
 
@@ -107,6 +203,94 @@ struct NowPlayingView: View {
             }
         }
         .ignoresSafeArea()
+    }
+
+    /// The video, while one is playing; the artwork otherwise.
+    @ViewBuilder private func media(_ track: Track) -> some View {
+        if player.isPlayingVideo {
+            Group {
+                // One picture at a time: while full screen shows the video,
+                // this spot holds its shape in black.
+                if fullScreenVideo {
+                    Color.black
+                } else {
+                    VideoSurface(player: player.videoPlayer)
+                }
+            }
+            .aspectRatio(track.videoAspect, contentMode: .fit)
+            .background(.black)
+            .clipShape(.rect(cornerRadius: 14, style: .continuous))
+            .shadow(color: .black.opacity(0.6), radius: 28, y: 14)
+            .overlay { if player.isBuffering { bufferingOverlay } }
+            .overlay(alignment: .bottomTrailing) { expandButton }
+            .contentShape(.rect)
+            .onTapGesture { enterFullScreen() }
+            // Bounds the picture; the frame itself stays clear, so a 4:3
+            // video is not boxed into the 16:9-ish space around it.
+            .frame(maxWidth: isSideways ? .infinity : 520, maxHeight: isSideways ? .infinity : 340)
+            .padding(.horizontal, isSideways ? 0 : 16)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Music video for \(track.title)")
+            .transition(.opacity)
+        } else {
+            artwork(track)
+                .transition(.opacity)
+        }
+    }
+
+    private var expandButton: some View {
+        Button { enterFullScreen() } label: {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.footnote.weight(.bold))
+                .foregroundStyle(.white)
+                .frame(width: 32, height: 32)
+                .background(.black.opacity(0.45), in: .circle)
+                .frame(width: 44, height: 44)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .padding(4)
+        .accessibilityLabel("Full screen")
+        .accessibilityHint("Shows the music video on the whole screen")
+    }
+
+    /// Video or audio, for a song that has a video — and, when the network
+    /// is what keeps it from playing, a word saying so. Nothing at all for a
+    /// song without one, or with videos turned off in Settings.
+    @ViewBuilder private func videoSwitch(_ track: Track) -> some View {
+        if track.hasVideo, app.videoPolicy.setting != .off {
+            if app.videoPolicy.allowed {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.25)) { player.prefersVideo.toggle() }
+                } label: {
+                    Label(
+                        player.isPlayingVideo ? "Audio Only" : "Watch Video",
+                        systemImage: player.isPlayingVideo ? "music.note" : "play.rectangle"
+                    )
+                    .font(.footnote.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Theme.surfaceRaised.opacity(0.8), in: .capsule)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.primaryText)
+                .accessibilityHint(player.isPlayingVideo
+                    ? "Plays the song without its video"
+                    : "Plays the song's music video")
+            } else if app.videoPolicy.blockedByNetwork {
+                Label("Music video plays on Wi-Fi", systemImage: "wifi")
+                    .font(.caption)
+                    .foregroundStyle(Theme.tertiaryText)
+            }
+        }
+    }
+
+    private var bufferingOverlay: some View {
+        ProgressView()
+            .controlSize(.large)
+            .tint(.white)
+            .padding(18)
+            .background(.black.opacity(0.35), in: .circle)
     }
 
     private func artwork(_ track: Track) -> some View {
@@ -186,39 +370,7 @@ struct NowPlayingView: View {
     }
 
     private var scrubber: some View {
-        VStack(spacing: 4) {
-            Slider(
-                value: Binding(
-                    get: { player.displayTime },
-                    set: { player.scrubTime = $0 }
-                ),
-                in: 0...max(player.duration, 1),
-                onEditingChanged: { editing in
-                    if editing {
-                        player.scrubTime = player.currentTime
-                        player.isScrubbing = true
-                    } else {
-                        let target = player.scrubTime
-                        player.isScrubbing = false
-                        player.seek(to: target)
-                    }
-                }
-            )
-            .tint(Theme.accent)
-            .accessibilityLabel("Playback position")
-            .accessibilityValue(
-                "\(Int(player.displayTime)) seconds of \(Int(player.duration)) seconds"
-            )
-
-            HStack {
-                Text(player.displayTime.asPlaybackDuration)
-                Spacer()
-                Text("-" + max(0, player.duration - player.displayTime).asPlaybackDuration)
-            }
-            .font(.caption2.monospacedDigit())
-            .foregroundStyle(Theme.tertiaryText)
-            .accessibilityHidden(true)
-        }
+        PlaybackScrubber(player: player)
     }
 
     private var transport: some View {

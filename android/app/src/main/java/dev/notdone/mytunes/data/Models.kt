@@ -82,7 +82,30 @@ data class Track(
     val favorite: Boolean = false,
     /** Absent, not zero, when the server has not measured the file (§11.1). */
     @SerialName("gain_db") val gainDb: Double? = null,
+    /** The song's music video, or how far finding one has got (§18); null when nobody has asked. */
+    val video: TrackVideo? = null,
 )
+
+/** A song's music video, or where finding one has got to (§18.1). */
+@Serializable
+data class TrackVideo(
+    /** `searching`, `downloading`, `available`, `not_found` or `failed`; anything else is no video. */
+    val status: String = "",
+    /** Server-relative, like [Track.streamUrl]; the token is attached when it is opened. */
+    @SerialName("stream_url") val streamUrl: String? = null,
+    val error: String? = null,
+) {
+    /** Only an available video plays; every other status means "no video yet". */
+    val isAvailable: Boolean get() = status == "available" && !streamUrl.isNullOrEmpty()
+    /** Being looked for or fetched: asking again would change nothing. */
+    val isPending: Boolean get() = status == "searching" || status == "downloading"
+}
+
+@Serializable
+data class VideoResponse(val video: TrackVideo? = null)
+
+@Serializable
+data class AlbumVideosResponse(val requested: Int = 0)
 
 @Serializable
 data class AlbumDetail(val album: Album, val tracks: List<Track> = emptyList())
@@ -152,7 +175,15 @@ data class Provider(
 )
 
 @Serializable
-data class ProvidersResponse(val providers: List<Provider> = emptyList())
+data class ProvidersResponse(
+    val providers: List<Provider> = emptyList(),
+    /** Whether this account may ask for music videos (§18); never for a child, who can still watch them. */
+    val videos: Boolean = false,
+)
+
+/** `GET /sync` (§17): one opaque fingerprint per area, compared only for equality. */
+@Serializable
+data class SyncFingerprints(val library: String? = null)
 
 @Serializable
 data class ServerErrorEnvelope(val error: ServerErrorBody)

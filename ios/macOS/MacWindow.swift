@@ -65,3 +65,56 @@ private struct MacWindowConfigurator: NSViewRepresentable {
         }
     }
 }
+
+// MARK: - Finding the window
+
+/// Hands back the `NSWindow` a view is in.
+///
+/// Told by AppKit the moment the view joins a window, rather than asked: at
+/// `makeNSView` the view is in no window yet, and SwiftUI calls
+/// `updateNSView` only when something it passed in changes — so asking from
+/// either can find nothing.
+struct WindowReader: NSViewRepresentable {
+    @Binding var window: NSWindow?
+
+    func makeNSView(context: Context) -> ReportingView {
+        let view = ReportingView()
+        view.onWindow = { found in
+            Task { @MainActor in
+                if window !== found { window = found }
+            }
+        }
+        return view
+    }
+
+    func updateNSView(_ view: ReportingView, context: Context) {}
+
+    final class ReportingView: NSView {
+        var onWindow: ((NSWindow?) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            // Only ever a window, never its absence: SwiftUI takes the view
+            // out of its window for a moment while the window goes full
+            // screen, and passing that nil on lost the window for good.
+            if let window { onWindow?(window) }
+        }
+    }
+}
+
+// MARK: - Main window state
+
+/// What the main window is showing that more than one view, or a menu, needs
+/// to know: whether Now Playing has the window.
+///
+/// Now Playing is part of the main window rather than a window of its own. A
+/// second window that pops up over the library is one more thing to move
+/// out of the way; this is the library window turning to the song, the way it
+/// turns to an album, with the playback bar still underneath.
+@MainActor @Observable
+final class MacMainWindowState {
+    var showingNowPlaying = false
+    /// The video has the whole window — no details beside it, no playback
+    /// bar — without the window going full screen.
+    var videoFillsWindow = false
+}

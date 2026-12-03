@@ -30,6 +30,8 @@ actor APIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
     private var streamToken: String?
     private var streamTokenExpiry: Date?
     private var streamTokenTask: Task<String, Error>?
+    /// From the last `GET /providers`: whether this account may ask for music videos.
+    private var videosEnabled = false
 
     // MARK: Init
 
@@ -374,7 +376,36 @@ actor APIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
     /// `GET /providers`. The app's entire knowledge of what the server can
     /// acquire, and the only reason it draws a search UI at all.
     func providers() async throws -> [ProviderInfo] {
-        try await send(.get, "providers", as: ProvidersEnvelope.self).providers
+        let envelope = try await send(.get, "providers", as: ProvidersEnvelope.self)
+        videosEnabled = envelope.videos
+        return envelope.providers
+    }
+
+    func canRequestVideos() async -> Bool { videosEnabled }
+
+    // MARK: - MyTunesAPI: music videos
+
+    func requestVideo(trackID: Int) async throws -> TrackVideo? {
+        struct Envelope: Decodable, Sendable { let video: TrackVideo? }
+        return try await send(.post, "library/tracks/\(trackID)/video", as: Envelope.self).video
+    }
+
+    func requestAlbumVideos(albumID: Int) async throws -> Int {
+        struct Envelope: Decodable, Sendable { let requested: Int }
+        return try await send(.post, "library/albums/\(albumID)/videos", as: Envelope.self).requested
+    }
+
+    func removeVideo(trackID: Int) async throws {
+        try await sendNoContent(.delete, "library/tracks/\(trackID)/video")
+    }
+
+    func videoURL(for track: Track) async throws -> URL {
+        let token = try await currentStreamToken()
+        guard let path = track.video?.streamURL,
+              let url = mediaURL(forPath: path, token: token, size: nil) else {
+            throw APIError.transport("Track \(track.id) has no video to play")
+        }
+        return url
     }
 
     // MARK: - MyTunesAPI: search & requests

@@ -11,7 +11,12 @@ struct ArtistDetailView: View {
     @Environment(AppModel.self) private var app
     @State private var model: ArtistDetailViewModel?
 
-    private let columns = [GridItem(.adaptive(minimum: 150, maximum: 240), spacing: 16)]
+    @Environment(\.isSideways) private var isSideways
+
+    /// Smaller tiles sideways, as in the library.
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: isSideways ? 120 : 150, maximum: isSideways ? 160 : 240), spacing: 16)]
+    }
 
     var body: some View {
         ScrollView {

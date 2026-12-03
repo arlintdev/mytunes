@@ -600,6 +600,13 @@ struct Track: Codable, Sendable, Identifiable, Hashable {
     /// volume equalisation existed.
     var gainDB: Double?
 
+    /// The song's music video, or how far finding one has got (docs/API.md
+    /// §18). `nil` when nobody has asked for one.
+    var video: TrackVideo?
+
+    /// Whether this song has a video to play.
+    var hasVideo: Bool { video?.isAvailable == true }
+
     enum CodingKeys: String, CodingKey {
         case id
         case albumID = "album_id"
@@ -609,6 +616,7 @@ struct Track: Codable, Sendable, Identifiable, Hashable {
         case streamURL = "stream_url"
         case favorite
         case gainDB = "gain_db"
+        case video
     }
 
     init(from decoder: any Decoder) throws {
@@ -627,13 +635,16 @@ struct Track: Codable, Sendable, Identifiable, Hashable {
         streamURL = try c.decodeIfPresent(String.self, forKey: .streamURL) ?? "/api/v1/tracks/\(id)/stream"
         favorite = try c.decodeIfPresent(Bool.self, forKey: .favorite) ?? false
         gainDB = try c.decodeIfPresent(Double.self, forKey: .gainDB)
+        // Lenient: a video the app cannot make sense of is no video, never a
+        // track that fails to decode.
+        video = (try? c.decodeIfPresent(TrackVideo.self, forKey: .video)) ?? nil
     }
 
     init(
         id: Int, albumID: Int, artist: String, album: String, title: String, disc: Int = 1,
         number: Int, durationS: Int, format: String? = nil, bitrate: Int? = nil,
         size: Int? = nil, streamURL: String? = nil, favorite: Bool = false,
-        gainDB: Double? = nil
+        gainDB: Double? = nil, video: TrackVideo? = nil
     ) {
         self.id = id
         self.albumID = albumID
@@ -649,6 +660,7 @@ struct Track: Codable, Sendable, Identifiable, Hashable {
         self.streamURL = streamURL ?? "/api/v1/tracks/\(id)/stream"
         self.favorite = favorite
         self.gainDB = gainDB
+        self.video = video
     }
 
     var qualityLabel: String? {
@@ -807,4 +819,41 @@ struct ConnectedAgent: Decodable, Sendable, Identifiable, Hashable {
         case createdAt = "created_at"
         case lastUsedAt = "last_used_at"
     }
+}
+
+// MARK: - Music videos (docs/API.md §18)
+
+/// A song's music video, or where finding one has got to.
+struct TrackVideo: Codable, Sendable, Hashable {
+    enum Status: String, Codable, Sendable {
+        case searching, downloading, available
+        case notFound = "not_found"
+        case failed
+        /// A status this build does not know yet: treated as "no video".
+        case unknown
+
+        init(from decoder: any Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Status(rawValue: raw) ?? .unknown
+        }
+    }
+
+    var status: Status
+    var progress: Double?
+    /// Server-relative, like `Track.streamURL`; the token is appended at play time.
+    var streamURL: String?
+    var width: Int?
+    var height: Int?
+    var durationS: Int?
+    var error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case status, progress, width, height, error
+        case streamURL = "stream_url"
+        case durationS = "duration_s"
+    }
+
+    var isAvailable: Bool { status == .available && streamURL != nil }
+    /// Still being found or fetched.
+    var isUnderWay: Bool { status == .searching || status == .downloading }
 }

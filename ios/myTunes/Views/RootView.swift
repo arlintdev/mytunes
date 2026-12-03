@@ -34,6 +34,9 @@ struct RootView: View {
         // server's configuration can change while the app is backgrounded, and
         // the app's own shape follows from it.
         .onChange(of: scenePhase) { _, phase in
+            // A video nobody can see is data spent for nothing: in the
+            // background the song carries on as audio.
+            app.player.isInForeground = phase != .background
             guard phase == .active else { return }
             Task { await app.applicationDidBecomeActive() }
             // Anything that changed while the app was away shows up now, not
@@ -150,6 +153,12 @@ struct SignedInView: View {
         .overlay(alignment: .top) {
             if let banner = app.banner {
                 BannerView(message: banner) { app.banner = nil }
+            } else if let notice = app.notice {
+                BannerView(message: notice, style: .info) { app.notice = nil }
+                    .task(id: notice) {
+                        try? await Task.sleep(for: .seconds(4))
+                        if app.notice == notice { withAnimation { app.notice = nil } }
+                    }
             }
         }
         // Started here rather than in AppModel because this view exists only
@@ -197,13 +206,16 @@ private struct MiniPlayerAccessory: ViewModifier {
 // MARK: - Banner
 
 struct BannerView: View {
+    enum Style { case error, info }
+
     let message: String
+    var style: Style = .error
     let dismiss: () -> Void
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: "exclamationmark.circle.fill")
-                .foregroundStyle(Theme.accent)
+            Image(systemName: style == .error ? "exclamationmark.circle.fill" : "info.circle.fill")
+                .foregroundStyle(style == .error ? Theme.accent : Theme.secondaryText)
             Text(message)
                 .font(.footnote)
                 .foregroundStyle(Theme.primaryText)

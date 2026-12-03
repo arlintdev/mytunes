@@ -162,8 +162,10 @@ final class PlayerEngine {
     /// because the multiplier is per track: the whole point is that the next
     /// track is set differently from this one.
     private func applyVolume() {
+        // A video's soundtrack is a different file from the one the gain was
+        // measured on, so it plays at its own level.
         let multiplier = Loudness.multiplier(
-            forGainDB: currentTrack?.gainDB, enabled: volumeEqualization
+            forGainDB: isPlayingVideo ? nil : currentTrack?.gainDB, enabled: volumeEqualization
         )
         player.volume = Float(max(0, min(1, volume * multiplier)))
     }
@@ -203,6 +205,50 @@ final class PlayerEngine {
     /// True while the current item is a local offline copy, so a failure can
     /// fall back to streaming rather than look like a dead track.
     private(set) var isPlayingLocalCopy = false
+
+    // MARK: Music videos (docs/API.md §18.4)
+
+    /// True while the current item is the song's music video rather than its
+    /// audio. The video's own soundtrack is what plays, so there is one item
+    /// and one clock: nothing to keep in sync.
+    private(set) var isPlayingVideo = false
+
+    /// The person's choice in Now Playing, for this session: false plays the
+    /// audio even where a video could play.
+    var prefersVideo = true {
+        didSet { if prefersVideo != oldValue { reconcileVideo() } }
+    }
+
+    /// Whether the setting and the network allow a video now. Set by the app
+    /// from `VideoPolicy`.
+    var videoAllowed = false {
+        didSet { if videoAllowed != oldValue { reconcileVideo() } }
+    }
+
+    /// Whether anyone can see the app. A video nobody is looking at is data
+    /// spent for nothing, so going to the background switches to the audio.
+    var isInForeground = true {
+        didSet { if isInForeground != oldValue { reconcileVideo() } }
+    }
+
+    /// The player a video surface draws from.
+    var videoPlayer: AVPlayer { player }
+
+    /// Songs whose video would not play this session. They stay on audio
+    /// rather than failing again on every replay.
+    private var videoFailedTrackIDs: Set<Int> = []
+
+    /// Where to start the item being installed, and whether to play once
+    /// there. Applied when the item is ready: AVPlayer only seeks an item it
+    /// has loaded, and starting it before the seek would play a moment of the
+    /// song's opening first.
+    private var pendingStart: (seconds: Double, play: Bool)?
+
+    /// Whether this track should play as its video right now.
+    func wantsVideo(for track: Track) -> Bool {
+        track.hasVideo && videoAllowed && prefersVideo && isInForeground
+            && !videoFailedTrackIDs.contains(track.id)
+    }
     private var nowPlayingArtworkKey: Int?
     private var retriedCurrentItemAfterAuthFailure = false
 
@@ -385,6 +431,23 @@ final class PlayerEngine {
         }
     }
 
+    /// Seeks a freshly installed item to where the other source was, then
+    /// plays if it was playing.
+    private func startAt(_ seconds: Double, play: Bool) {
+        let clamped = max(0, min(seconds, duration > 0 ? duration - 1 : seconds))
+        currentTime = clamped
+        player.seek(
+            to: CMTime(seconds: clamped, preferredTimescale: 600),
+            toleranceBefore: .zero, toleranceAfter: .zero
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if play { self.player.play() }
+                self.updateNowPlayingPlaybackState()
+            }
+        }
+    }
+
     func skip(by seconds: Double) {
         seek(to: currentTime + seconds)
     }
@@ -407,6 +470,9 @@ final class PlayerEngine {
         duration = 0
         isPlaying = false
         isPlayingLocalCopy = false
+        isPlayingVideo = false
+        pendingStart = nil
+        videoFailedTrackIDs = []
         queueSource = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped
@@ -558,10 +624,21 @@ final class PlayerEngine {
         playStartedAt = Date()
         playedMilliseconds = 0
         updateNowPlayingInfo(for: track)
+        pendingStart = nil
+        isPlayingVideo = wantsVideo(for: track)
         // Per track, before the item is installed: the gain belongs to the
         // file, so a queue that mixes a loud remaster with a quiet rip is set
         // differently for each one.
         applyVolume()
+
+        // The video, where it may play, beats even an offline copy: a person
+        // on Wi-Fi with the video on has asked to see it. Offline copies are
+        // audio only.
+        if isPlayingVideo {
+            isPlayingLocalCopy = false
+            resolveAndInstall(track, video: true, autoPlay: autoPlay, startAt: nil)
+            return
+        }
 
         // An offline copy beats the network every time. The check is per track
         // rather than per queue, so a queue that mixes kept and unkept tracks
@@ -592,7 +669,64 @@ final class PlayerEngine {
         }
     }
 
-    private func install(url: URL, autoPlay: Bool) {
+    /// Swaps the current song between its video and its audio when what is
+    /// wanted no longer matches what is playing — the network left Wi-Fi, the
+    /// app went to the background, the person flipped the switch — from the
+    /// same second, and playing only if it was.
+    private func reconcileVideo() {
+        guard let track = currentTrack else { return }
+        let want = wantsVideo(for: track)
+        guard want != isPlayingVideo else { return }
+        let at = currentTime
+        let wasPlaying = isPlaying || player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        log.notice("Switching track \(track.id, privacy: .public) to its \(want ? "video" : "audio", privacy: .public) at \(Int(at))s")
+        isPlayingVideo = want
+        applyVolume()
+        isBuffering = true
+        if !want, let local = offline.localURL(for: track) {
+            isPlayingLocalCopy = true
+            install(url: local, autoPlay: wasPlaying, startAt: at)
+            return
+        }
+        isPlayingLocalCopy = false
+        resolveAndInstall(track, video: want, autoPlay: wasPlaying, startAt: at)
+    }
+
+    /// Fetches a tokened URL for the track's audio or video, then installs it.
+    private func resolveAndInstall(_ track: Track, video: Bool, autoPlay: Bool, startAt: Double?) {
+        let api = self.api
+        Task { [weak self] in
+            do {
+                let url = video ? try await api.videoURL(for: track) : try await api.streamURL(for: track)
+                guard let self, self.currentTrack?.id == track.id, self.isPlayingVideo == video else { return }
+                self.install(url: url, autoPlay: autoPlay, startAt: startAt)
+            } catch {
+                guard let self else { return }
+                self.isBuffering = false
+                self.lastError = (error as? LocalizedError)?.errorDescription
+                    ?? error.localizedDescription
+                log.error("Could not resolve a \(video ? "video" : "stream", privacy: .public) URL: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Mirrors a song's video into the queue, so a video that finished
+    /// downloading while its song was queued — or playing — is picked up.
+    func updateVideos(from tracks: [Track]) {
+        let byID = Dictionary(tracks.map { ($0.id, $0.video) }, uniquingKeysWith: { first, _ in first })
+        var changedCurrent = false
+        for index in queue.indices {
+            guard let video = byID[queue[index].id], queue[index].video != video else { continue }
+            queue[index].video = video
+            if index == currentIndex { changedCurrent = true }
+        }
+        for index in unshuffledQueue.indices {
+            if let video = byID[unshuffledQueue[index].id] { unshuffledQueue[index].video = video }
+        }
+        if changedCurrent { reconcileVideo() }
+    }
+
+    private func install(url: URL, autoPlay: Bool, startAt: Double? = nil) {
         let asset = AVURLAsset(url: url, options: [
             AVURLAssetPreferPreciseDurationAndTimingKey: true
         ])
@@ -614,6 +748,14 @@ final class PlayerEngine {
         item.preferredForwardBufferDuration = 0
         observeStatus(of: item)
         observeLifecycle(of: item)
+        if let startAt, startAt > 0.5 {
+            pendingStart = (startAt, autoPlay)
+            player.replaceCurrentItem(with: item)
+            if autoPlay { activateAudioSession() }
+            updateNowPlayingPlaybackState()
+            return
+        }
+        pendingStart = nil
         player.replaceCurrentItem(with: item)
         if autoPlay {
             activateAudioSession()
@@ -638,6 +780,24 @@ final class PlayerEngine {
     /// needing AVPlayer to produce one.
     func handleItemFailure(code: Int?, underlyingCode: Int?, description: String?) {
         log.error("Player item failed: \(description ?? "unknown", privacy: .public)")
+
+        // A video that will not play falls back to the song's audio, from the
+        // same second, and the song stays on audio for the rest of the
+        // session. The person came for the music; the video was extra.
+        if isPlayingVideo, let track = currentTrack {
+            videoFailedTrackIDs.insert(track.id)
+            log.error("The video of track \(track.id, privacy: .public) would not play; playing its audio instead")
+            let at = currentTime
+            isPlayingVideo = false
+            applyVolume()
+            if let local = offline.localURL(for: track) {
+                isPlayingLocalCopy = true
+                install(url: local, autoPlay: true, startAt: at)
+            } else {
+                resolveAndInstall(track, video: false, autoPlay: true, startAt: at)
+            }
+            return
+        }
 
         // A local copy that will not play is a corrupt file, or one whose name
         // promises a format its bytes are not. Throw it away and stream the
@@ -772,6 +932,10 @@ final class PlayerEngine {
                     self.isBuffering = false
                     if item.duration.seconds.isFinite, item.duration.seconds > 0 {
                         self.duration = item.duration.seconds
+                    }
+                    if let start = self.pendingStart, self.player.currentItem === item {
+                        self.pendingStart = nil
+                        self.startAt(start.seconds, play: start.play)
                     }
                     self.updateNowPlayingPlaybackState()
                 case .failed:

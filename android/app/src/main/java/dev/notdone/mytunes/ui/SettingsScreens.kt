@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -28,6 +29,8 @@ import androidx.compose.material.icons.outlined.PersonRemove
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -53,12 +56,14 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import dev.notdone.mytunes.MyTunesApp
 import dev.notdone.mytunes.data.ApiException
 import dev.notdone.mytunes.data.ConnectedAgent
 import dev.notdone.mytunes.data.Health
+import dev.notdone.mytunes.data.MusicVideos
 import dev.notdone.mytunes.data.Provider
 import dev.notdone.mytunes.data.Role
 import kotlinx.coroutines.async
@@ -179,6 +184,8 @@ fun SettingsScreen(onBack: () -> Unit, onFamily: () -> Unit, onAgents: () -> Uni
                     "Evens out the jumps between tracks by turning loud ones down; quiet ones are never turned up. " +
                         "Tracks the server has not measured yet play at their own level.",
                 )
+
+                MusicVideosRow(app)
 
                 OfflineSection(app)
                 SecuritySection(app, onLocked = onBack)
@@ -345,6 +352,28 @@ fun ConnectedAgentsScreen(onBack: () -> Unit) {
             dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } },
         )
     }
+}
+
+/** Settings › Music Videos: when a song's video may play in place of its audio (docs/API.md §18.4). */
+@Composable
+private fun MusicVideosRow(app: MyTunesApp) {
+    val setting by app.preferences.musicVideos.collectAsState()
+    var choosing by remember { mutableStateOf(false) }
+    Box {
+        Row(Modifier.fillMaxWidth().clickable { choosing = true }.padding(16.dp, 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Music Videos", Modifier.weight(1f))
+            Text(setting.label, color = Palette.secondaryText)
+        }
+        DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }, offset = DpOffset(16.dp, 0.dp)) {
+            MusicVideos.entries.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option.label, color = if (option == setting) Palette.accent else Palette.primaryText) },
+                    onClick = { choosing = false; app.preferences.setMusicVideos(option) },
+                )
+            }
+        }
+    }
+    Footnote("Videos use much more data than songs; on Wi-Fi Only, a hotspot or Data Saver counts as cellular.")
 }
 
 @Composable

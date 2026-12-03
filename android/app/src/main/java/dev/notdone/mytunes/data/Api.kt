@@ -199,6 +199,18 @@ class Api(
         }
     }
 
+    private val _libraryChanges = MutableStateFlow<String?>(null)
+    /**
+     * The library's fingerprint from `GET /sync` (§17). It moves whenever the
+     * library does, a music video finishing or failing included, so a screen
+     * that reloads on it shows the change without being reopened.
+     */
+    val libraryChanges: StateFlow<String?> = _libraryChanges
+
+    suspend fun checkForChanges() {
+        get<SyncFingerprints>("sync").library?.let { _libraryChanges.value = it }
+    }
+
     /** Called after a favourite changes, so offline copies can follow. */
     @Volatile var onFavoritesChanged: (() -> Unit)? = null
     suspend fun album(id: Long): AlbumDetail = get("library/albums/$id")
@@ -217,6 +229,21 @@ class Api(
             .addQueryParameter("token", token).build().toString()
     }
 
+    // MARK: Music videos (§18)
+
+    /** Asks the server to find a song's video. It is fetched in the background; the answer says how far it got. */
+    suspend fun requestVideo(trackId: Long): TrackVideo? =
+        json.decodeFromString(VideoResponse.serializer(), call("POST", "library/tracks/$trackId/video")).video
+
+    /** The same for every song on an album. Returns how many searches started. */
+    suspend fun requestAlbumVideos(albumId: Long): Int =
+        json.decodeFromString(AlbumVideosResponse.serializer(), call("POST", "library/albums/$albumId/videos")).requested
+
+    /** Takes a song's video away and keeps the song. */
+    suspend fun removeVideo(trackId: Long) {
+        call("DELETE", "library/tracks/$trackId/video")
+    }
+
     suspend fun recordPlay(trackId: Long, msPlayed: Long) {
         val now = java.time.Instant.now().toString()
         call("POST", "history", body = buildJsonObject {
@@ -226,8 +253,15 @@ class Api(
 
     // MARK: Search and requests
 
+    private val _canRequestVideos = MutableStateFlow(false)
+    /**
+     * Whether this account may ask the server for music videos, from
+     * `GET /providers` (§18). Watching one that is already there needs nothing.
+     */
+    val canRequestVideos: StateFlow<Boolean> = _canRequestVideos
+
     suspend fun providers(): List<Provider> = try {
-        get<ProvidersResponse>("providers").providers
+        get<ProvidersResponse>("providers").also { _canRequestVideos.value = it.videos }.providers
     } catch (e: ApiException) {
         // A server from before provider discovery: no search, nothing broken.
         if (e.status == 404) emptyList() else throw e

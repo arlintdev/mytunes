@@ -69,6 +69,7 @@ struct SettingsView: View {
                 }
 
                 playbackSection
+                videoSection
 
                 offlineSection
 
@@ -236,6 +237,29 @@ struct SettingsView: View {
                 "Evens out the jumps between tracks by turning loud ones down; quiet ones "
                 + "are never turned up. Tracks the server has not measured yet play at "
                 + "their own level."
+            )
+        }
+    }
+
+    // MARK: Music videos
+
+    /// The one setting music videos need, with the big services' default:
+    /// videos on Wi-Fi, the song alone on cellular.
+    private var videoSection: some View {
+        Section {
+            Picker(selection: Binding(
+                get: { app.videoPolicy.setting },
+                set: { app.videoPolicy.setting = $0 }
+            )) {
+                ForEach(VideoPolicy.Setting.allCases) { Text($0.label).tag($0) }
+            } label: {
+                Label("Music Videos", systemImage: "play.rectangle")
+            }
+        } footer: {
+            Text(
+                "Songs with a music video play it in Now Playing. A video uses many times "
+                + "the data of its song, so on Wi-Fi Only, a phone's hotspot and Low Data "
+                + "Mode count as cellular. Offline favourites are audio only."
             )
         }
     }

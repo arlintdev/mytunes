@@ -12,6 +12,7 @@ import dev.notdone.mytunes.data.Preferences
 import dev.notdone.mytunes.ui.AppLock
 import dev.notdone.mytunes.data.SessionStore
 import dev.notdone.mytunes.playback.Handoff
+import dev.notdone.mytunes.playback.VideoPolicy
 import dev.notdone.mytunes.data.StoredSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +40,7 @@ class MyTunesApp : Application(), SingletonImageLoader.Factory {
     val handoff by lazy { Handoff(this) }
     val offline by lazy { OfflineStore(this) }
     val lock by lazy { AppLock(this) }
+    val videos by lazy { VideoPolicy(this, preferences) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private val _phase = MutableStateFlow<Phase>(Phase.Launching)
