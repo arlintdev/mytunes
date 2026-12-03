@@ -31,6 +31,7 @@ import (
 	"github.com/austinarlint/mytunes/server/internal/store"
 	"github.com/austinarlint/mytunes/server/internal/testaudio"
 	"github.com/austinarlint/mytunes/server/internal/trash"
+	"github.com/austinarlint/mytunes/server/internal/video"
 )
 
 const (
@@ -49,6 +50,7 @@ type env struct {
 	fake     *fake.Provider
 	limiter  *auth.LoginLimiter
 	remover  *library.Remover
+	videos   *video.Fetcher
 	musicDir string
 	trashDir string
 	cfg      *config.Config
@@ -152,6 +154,11 @@ func newEnv(t *testing.T, opts ...func(*config.Config)) *env {
 		t.Fatalf("oidc.NewRegistry: %v", err)
 	}
 
+	var videos *video.Fetcher
+	if cfg.Videos {
+		videos = video.New(st, cfg.YTDLURL, cfg.YTDLToken, musicDir, cfg.VideoMaxHeight, quiet)
+	}
+
 	limiter := auth.NewLoginLimiter()
 	apiServer, err := httpapi.New(httpapi.Deps{
 		Store:        st,
@@ -163,6 +170,7 @@ func newEnv(t *testing.T, opts ...func(*config.Config)) *env {
 		Remover:      remover,
 		Artwork:      artCache,
 		OIDC:         oidcRegistry,
+		Videos:       videos,
 		Config:       cfg,
 		Logger:       quiet,
 	})
@@ -175,7 +183,7 @@ func newEnv(t *testing.T, opts ...func(*config.Config)) *env {
 
 	e := &env{
 		t: t, srv: srv, store: st, scanner: scanner, fake: fakeProv,
-		limiter: limiter, remover: remover,
+		limiter: limiter, remover: remover, videos: videos,
 		musicDir: musicDir, trashDir: cfg.TrashDir, cfg: cfg,
 	}
 

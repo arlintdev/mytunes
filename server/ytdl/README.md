@@ -33,10 +33,11 @@ All JSON. `Authorization: Bearer $YTDL_TOKEN` on everything except `/healthz`
 | | |
 |---|---|
 | `GET /healthz` | `{ status, yt_dlp, ffmpeg, node, music_root, jobs }`. `status` is `ok` only when both yt-dlp and ffmpeg answer. |
-| `GET /search?q=&limit=` | `{ results: [ { id, title, channel, duration, url, upload_date, track, artist, album } ] }`. See [Search](#search-is-two-routes-not-one) — about a second in the good case. |
+| `GET /search?q=&limit=&kind=` | `{ results: [ { id, title, channel, duration, url, upload_date, track, artist, album } ] }`. `kind` is `songs` (the default) or `videos`, which searches for music videos instead. See [Search](#search-is-two-routes-not-one) — about a second in the good case. |
 | `GET /videos/:id` | One video's metadata. `404` for an unavailable, private or removed video. |
 | `POST /jobs` | `{ video_id, dir, filename, tags: { artist, album, title } }` → `201 { id, state }`. `dir` is one to three `/`-separated components relative to the music root; `filename` has no extension (the chosen audio format decides it). |
-| `GET /jobs/:id` | `{ id, state, progress, detail, error, path }`. |
+| `POST /jobs` (video) | `{ kind: "video", video_id, max_height? }` → `201 { id, state }`. See [Music videos](#music-videos). |
+| `GET /jobs/:id` | `{ id, state, progress, detail, error, path }`, plus `video: { width, height, duration }` for a finished video job. |
 | `DELETE /jobs/:id` | `204`. Kills the download and removes the partial files. |
 
 Job states: `queued` → `downloading` (with `progress` 0.0–1.0) → `importing` →
@@ -110,6 +111,27 @@ Nothing is ever overwritten. A name already taken gets ` [<video id>]`
 appended; if that is taken too the job fails rather than touching the existing
 file.
 
+## Music videos
+
+A `video` job fetches a song's music video for myTunes to play beside the
+song (docs/API.md §18). myTunes chooses which upload; this service only fetches
+it and makes it streamable:
+
+1. yt-dlp picks the best stream no taller than `max_height` (itself capped by
+   `VIDEO_MAX_HEIGHT`), preferring H.264 video with AAC audio, which every
+   phone decodes in hardware.
+2. ffmpeg writes it as MP4, copying each stream that is already H.264 (no
+   taller than the cap) or AAC and re-encoding only one that is not (libx264,
+   AAC). Either way the index goes at the front of the file (`+faststart`), so
+   a player starts on the first few hundred kilobytes and seeks with Range
+   requests.
+3. The file is filed as `<music root>/.mytunes-video/<video id>.mp4`. The
+   leading dot keeps the scanner from indexing it as a song; the fixed name
+   means a second request for the same upload finds it already there.
+
+The finished job reports `path` (relative to the music root) and `video:
+{ width, height, duration }`.
+
 ## Path safety
 
 Everything written is checked twice: once by the Go provider
@@ -137,6 +159,7 @@ be inside the music root regardless.
 | `SEARCH_TIMEOUT_MS` | `60000` | Caps one search or metadata fetch. |
 | `DOWNLOAD_TIMEOUT_MS` | `1800000` | Caps one download. |
 | `JOB_TTL_MS` | `3600000` | How long a finished job is remembered. |
+| `VIDEO_MAX_HEIGHT` | `1080` | Tallest music video fetched, whatever a job asks for. |
 
 ## Development
 

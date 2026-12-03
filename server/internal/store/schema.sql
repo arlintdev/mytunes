@@ -159,6 +159,33 @@ CREATE TABLE IF NOT EXISTS track_loudness (
     analysed_at TEXT NOT NULL
 );
 
+-- Music videos (docs/API.md §18): one per track at most, found and fetched on
+-- request. The file lives under the music root in a hidden folder the scanner
+-- skips (.mp4 is also an audio container it would otherwise index), so this
+-- row is the only thing that knows which song a video belongs to. Several
+-- tracks may share one file: the same video, filed once, for a song that is
+-- in the library twice.
+CREATE TABLE IF NOT EXISTS track_videos (
+    track_id     INTEGER PRIMARY KEY REFERENCES tracks (id) ON DELETE CASCADE,
+    status       TEXT    NOT NULL,
+    -- The upload the video came from (a YouTube video id), and the sidecar
+    -- job fetching it while that is under way.
+    source_id    TEXT    NOT NULL DEFAULT '',
+    job_id       TEXT    NOT NULL DEFAULT '',
+    path         TEXT    NOT NULL DEFAULT '',
+    width        INTEGER NOT NULL DEFAULT 0,
+    height       INTEGER NOT NULL DEFAULT 0,
+    duration_s   INTEGER NOT NULL DEFAULT 0,
+    size         INTEGER NOT NULL DEFAULT 0,
+    progress     REAL,
+    error        TEXT    NOT NULL DEFAULT '',
+    attempts     INTEGER NOT NULL DEFAULT 0,
+    requested_by INTEGER REFERENCES users (id) ON DELETE SET NULL,
+    created_at   TEXT    NOT NULL,
+    updated_at   TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS track_videos_status ON track_videos (status);
+
 -- Playback handoff: where each of a user's devices is in the music.
 --
 -- One row per device per user, upserted by the client's own stable device id.

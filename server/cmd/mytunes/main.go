@@ -36,6 +36,7 @@ import (
 	"github.com/austinarlint/mytunes/server/internal/reconcile"
 	"github.com/austinarlint/mytunes/server/internal/store"
 	"github.com/austinarlint/mytunes/server/internal/trash"
+	"github.com/austinarlint/mytunes/server/internal/video"
 )
 
 func main() {
@@ -155,6 +156,12 @@ func run() error {
 		log.Info("oidc sign-in configured", "providers", names, "public_url", cfg.PublicURL)
 	}
 
+	// Music videos, when the sidecar that fetches them is configured.
+	var videos *video.Fetcher
+	if cfg.Videos {
+		videos = video.New(st, cfg.YTDLURL, cfg.YTDLToken, cfg.MusicRoot, cfg.VideoMaxHeight, log)
+	}
+
 	srv, err := httpapi.New(httpapi.Deps{
 		Store:        st,
 		Signer:       signer,
@@ -165,6 +172,7 @@ func run() error {
 		Remover:      remover,
 		Artwork:      artCache,
 		OIDC:         oidcRegistry,
+		Videos:       videos,
 		Config:       cfg,
 		Logger:       log,
 	})
@@ -198,6 +206,13 @@ func run() error {
 		defer wg.Done()
 		runHousekeeping(ctx, st, limiter, log)
 	}()
+	if videos != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			videos.Run(ctx)
+		}()
+	}
 
 	log.Info("mytunes starting",
 		"version", config.Version,

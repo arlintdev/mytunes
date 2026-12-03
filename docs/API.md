@@ -1464,3 +1464,93 @@ they change the data. A child's library fingerprint is of their shared music,
 so sharing something with them is a change they are told about.
 
 Compare fingerprints only for equality; their contents mean nothing.
+
+## 18. Music videos
+
+A song can have its music video beside it. The server finds and fetches the
+video on request; the apps decide when it is worth playing. That split is the
+design: whether a video is worth its data — Wi-Fi or cellular, Low Data Mode,
+the person's own setting — is something only the device knows, so the API
+offers the video and never chooses for the client.
+
+Videos need the `mytunes-ytdl` sidecar (`MYTUNES_YTDL_URL`), which does the
+fetching. With it configured they are on; `MYTUNES_VIDEOS=false` turns them
+off and leaves the sidecar serving the `youtube` provider.
+`GET /api/v1/providers` says `"videos": true` when this account can ask for
+them — never for a child account, which can still watch any video already in
+the library on a song it can see.
+
+### 18.1 On a track
+
+Every track object may carry a `video`:
+
+```json
+"video": {
+  "status": "available",
+  "stream_url": "/api/v1/tracks/42/video",
+  "width": 1920, "height": 1080, "duration_s": 244, "size": 92540179
+}
+```
+
+Absent when nobody has asked. Otherwise `status` is one of:
+
+| status | meaning |
+|---|---|
+| `searching` | looking for the official video |
+| `downloading` | found, and being fetched; `progress` is 0.0–1.0 |
+| `available` | playable at `stream_url` |
+| `not_found` | nothing found was a good enough match; `error` says so |
+| `failed` | found, but it could not be fetched; `error` says why |
+
+A client plays a video only when `status` is `available`, and treats every
+other status as "this song has no video yet".
+
+The library fingerprint in `GET /sync` (§17) moves whenever a video's status
+does, so a video that finishes downloading appears without a reopen.
+
+### 18.2 Endpoints
+
+- `POST /api/v1/library/tracks/{id}/video` — find this song's video. `202`
+  with `{"video": …}` when a search started; `200` with the same shape when it
+  was already available or under way, which is left alone. Asking again after
+  `not_found` or `failed` searches afresh. `403` for a child account, `404`
+  when the server has no videos.
+- `POST /api/v1/library/albums/{id}/videos` — the same for every song on the
+  album. `202` with `{"requested": n, "tracks": m}`.
+- `DELETE /api/v1/library/tracks/{id}/video` — remove the video and keep the
+  song. The file goes to the trash like a deleted track. `204`.
+- `GET|HEAD /api/v1/tracks/{id}/video` — the video itself, on the same terms
+  as `/stream`: a Bearer token or `?token=`, and `Range` requests.
+
+### 18.3 What is fetched
+
+One MP4 per video: H.264 video and AAC audio — the pair AVPlayer on every
+iPhone and Mac and ExoPlayer on every Android phone decode in hardware — no
+taller than `MYTUNES_VIDEO_MAX_HEIGHT` (1080 by default), with its index at the
+front of the file so a player starts after the first few hundred kilobytes.
+Roughly 60 to 120 MB a song at 1080p; 720 about halves it.
+
+Choosing the upload is conservative, because a wrong video is worse than none:
+the title has to name the song and the title or channel the artist; lyric
+videos, Art Tracks, live takes, covers, remixes and visualisers are refused;
+and the length has to be close to the song's. Among what is left, the artist's
+own channel and "official video" win.
+
+Deleting a song deletes its video. Videos are filed under the music root in
+`.mytunes-video/`, which the scanner skips — `.mp4` is also an audio container,
+and a video in plain sight would be indexed as a second copy of the song.
+
+### 18.4 What the apps do
+
+Modelled on the big streaming services:
+
+- **Settings › Music Videos**: *Wi-Fi only* (the default), *Wi-Fi and
+  cellular*, or *Off*. A network the system calls expensive or constrained —
+  a phone hotspot, Low Data Mode, Android's Data Saver — counts as cellular.
+- When the song playing has a video and the network allows it, Now Playing
+  shows the video in place of the artwork, and the video's soundtrack is what
+  plays, from the same second. A button switches between video and audio.
+- Leaving Wi-Fi mid-video switches back to the audio at the same second. So
+  does going to the background: a video nobody is looking at is data spent
+  for nothing.
+- Offline copies are audio only.

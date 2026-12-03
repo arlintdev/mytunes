@@ -107,6 +107,13 @@ type Config struct {
 	YTDLURL   string
 	YTDLToken string
 
+	// Music videos (docs/API.md §18). On whenever the sidecar is configured,
+	// since that is what fetches them; MYTUNES_VIDEOS=false turns them off
+	// with the sidecar still serving the youtube provider. VideoMaxHeight is
+	// the tallest picture kept, in lines.
+	Videos         bool
+	VideoMaxHeight int
+
 	// Volume equalisation. The analyser is a worker, not a user: it has no
 	// myTunes account and authenticates with a shared key on its own two
 	// endpoints. Leave WorkerKey empty and those endpoints are not registered
@@ -190,6 +197,15 @@ func Load() (*Config, error) {
 	}
 
 	var err error
+
+	c.Videos = c.YTDLURL != "" && envBool("VIDEOS", true)
+	c.VideoMaxHeight, err = envInt("VIDEO_MAX_HEIGHT", 1080)
+	if err != nil {
+		return nil, err
+	}
+	if c.VideoMaxHeight < 144 || c.VideoMaxHeight > 2160 {
+		return nil, fmt.Errorf("%sVIDEO_MAX_HEIGHT must be between 144 and 2160", envPrefix)
+	}
 
 	var target float64
 	target, err = envFloat("LOUDNESS_TARGET_LUFS", audio.DefaultTargetLUFS)

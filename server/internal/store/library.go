@@ -309,11 +309,13 @@ const trackSelect = `
 SELECT t.id, t.album_id, t.artist, al.title, t.title, t.disc, t.number,
        t.duration_s, t.format, t.bitrate, t.size, t.path,
        EXISTS (SELECT 1 FROM favorites f WHERE f.user_id = ? AND f.track_id = t.id) AS favorite,
-       l.lufs, l.peak_dbtp
+       l.lufs, l.peak_dbtp,
+       v.status, v.progress, v.path, v.width, v.height, v.duration_s, v.size, v.error
   FROM tracks t
   JOIN albums al ON al.id = t.album_id
   JOIN artists ar ON ar.id = al.artist_id
-  LEFT JOIN track_loudness l ON l.path = t.path AND l.mtime = t.mtime`
+  LEFT JOIN track_loudness l ON l.path = t.path AND l.mtime = t.mtime
+  LEFT JOIN track_videos v ON v.track_id = t.id`
 
 // TrackFilter narrows /library/tracks.
 type TrackFilter struct {
@@ -417,10 +419,30 @@ func (s *Store) scanTracks(rows *sql.Rows) ([]model.Track, error) {
 func (s *Store) scanTrack(sc scanner) (model.Track, error) {
 	var t model.Track
 	var lufs, peak sql.NullFloat64
+	var vStatus, vPath, vError sql.NullString
+	var vProgress sql.NullFloat64
+	var vWidth, vHeight, vDuration, vSize sql.NullInt64
 	err := sc.Scan(&t.ID, &t.AlbumID, &t.Artist, &t.Album, &t.Title, &t.Disc, &t.Number,
-		&t.DurationS, &t.Format, &t.Bitrate, &t.Size, &t.Path, &t.Favorite, &lufs, &peak)
+		&t.DurationS, &t.Format, &t.Bitrate, &t.Size, &t.Path, &t.Favorite, &lufs, &peak,
+		&vStatus, &vProgress, &vPath, &vWidth, &vHeight, &vDuration, &vSize, &vError)
 	if err != nil {
 		return t, err
+	}
+	if vStatus.Valid {
+		v := &model.TrackVideo{
+			Status:    model.VideoStatus(vStatus.String),
+			Path:      vPath.String,
+			Width:     int(vWidth.Int64),
+			Height:    int(vHeight.Int64),
+			DurationS: int(vDuration.Int64),
+			Size:      vSize.Int64,
+			Error:     vError.String,
+		}
+		if vProgress.Valid && v.Status == model.VideoDownloading {
+			p := vProgress.Float64
+			v.Progress = &p
+		}
+		t.Video = v
 	}
 	if lufs.Valid {
 		measured := lufs.Float64

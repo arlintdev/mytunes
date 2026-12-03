@@ -15,11 +15,15 @@
 // The API, all JSON:
 //
 //   GET    /healthz          { status, yt_dlp, ffmpeg, node, jobs }
-//   GET    /search?q=&limit= { results: [ { id, title, channel, duration, url } ] }
+//   GET    /search?q=&limit=&kind=songs|videos
+//                            { results: [ { id, title, channel, duration, url } ] }
 //   GET    /videos/:id       { id, title, channel, duration, url, upload_date }
 //   POST   /jobs             { video_id, dir, filename, tags: { artist, album, title } }
 //                            -> 201 { id, state }
-//   GET    /jobs/:id         { id, state, progress, detail, error, path }
+//   POST   /jobs             { kind: "video", video_id, max_height? }
+//                            -> 201 { id, state }; a music video, filed as
+//                            .mytunes-video/<video_id>.mp4 (fast-start H.264/AAC)
+//   GET    /jobs/:id         { id, state, progress, detail, error, path, video? }
 //   DELETE /jobs/:id         -> 204, kills the download and removes partials
 //
 // Jobs live in memory. A restart forgets them, which the provider handles: an
@@ -63,11 +67,22 @@ const JOB_TTL_MS = Number(process.env.JOB_TTL_MS ?? 60 * 60_000)
 // resolve is its own Python process.
 const MAX_SEARCH_RESOLVE = Number(process.env.MAX_SEARCH_RESOLVE ?? 10)
 const SEARCH_RESOLVE_CONCURRENCY = Number(process.env.SEARCH_RESOLVE_CONCURRENCY ?? 4)
+// The tallest music video kept, in lines. 1080 is a sharp picture on any phone
+// or laptop at a size a library can afford — about 60 to 120 MB a song; 720
+// roughly halves that. A job may ask for less, never for more.
+const VIDEO_MAX_HEIGHT = clampHeight(Number(process.env.VIDEO_MAX_HEIGHT ?? 1080), 1080)
 // Partial downloads land here, inside the music root so the final move is a
 // rename on the same filesystem rather than a copy. The leading dot keeps the
 // directory invisible to the myTunes scanner, which skips dot-directories — a
 // half-downloaded file must never be indexed as a track.
 const WORK_DIR = path.join(MUSIC_ROOT, '.mytunes-ytdl')
+// Music videos, one file per YouTube video, named by its id. Hidden for the
+// same reason: .mp4 is also an audio container the scanner reads, and a video
+// in plain sight would be indexed as a second copy of the song. myTunes finds
+// a video by the path this service reports, never by scanning for it. Named by
+// id rather than by song, so nothing in a song's folder or title has to be a
+// safe file name, and a song asked for twice reuses the file.
+const VIDEO_DIR = path.join(MUSIC_ROOT, '.mytunes-video')
 
 // yt-dlp needs a JS runtime to solve YouTube's player challenges; this image
 // ships Node, so point it there rather than letting it hunt for Deno. Without
@@ -162,12 +177,12 @@ function toVideo(meta) {
  * search working at all, and the fast path takes over again by itself the day
  * YouTube's search endpoint starts answering.
  */
-async function search(query, limit) {
+async function search(query, limit, kind = 'songs') {
   const direct = await ytsearch(query, limit)
   if (direct.length > 0) return withChannels(direct)
 
-  log(`[search] ytsearch returned nothing for ${JSON.stringify(query)}; trying YouTube Music`)
-  const ids = await musicSearchIDs(query, Math.min(limit, MAX_SEARCH_RESOLVE))
+  log(`[search] ytsearch returned nothing for ${JSON.stringify(query)}; trying YouTube Music ${kind}`)
+  const ids = await musicSearchIDs(query, Math.min(limit, MAX_SEARCH_RESOLVE), kind)
   if (ids.length === 0) return []
 
   const resolved = await resolveMany(ids)
@@ -220,11 +235,14 @@ async function ytsearch(query, limit) {
 }
 
 /**
- * YouTube Music's "songs" search, which returns ids and titles only. The `#songs`
- * fragment is what selects the songs tab rather than videos and playlists.
+ * YouTube Music's search, which returns ids and titles only. The fragment
+ * selects the tab: `#songs` for studio recordings (a download's source), or
+ * `#videos` for music videos, which is the tab a "songs" search would never
+ * return — its hits are Art Tracks, a still picture over the audio.
  */
-async function musicSearchIDs(query, limit) {
-  const url = `https://music.youtube.com/search?q=${encodeURIComponent(query)}#songs`
+async function musicSearchIDs(query, limit, kind = 'songs') {
+  const tab = kind === 'videos' ? 'videos' : 'songs'
+  const url = `https://music.youtube.com/search?q=${encodeURIComponent(query)}#${tab}`
   const out = await run('yt-dlp', [
     ...YTDLP_BASE,
     '--flat-playlist',
@@ -286,6 +304,8 @@ class Job {
     this.detail = 'queued'
     this.error = ''
     this.path = ''
+    // For a music video: { width, height, duration } once it is filed.
+    this.video = null
     this.proc = null
     this.cancelled = false
     this.finishedAt = 0
@@ -300,6 +320,7 @@ class Job {
       detail: this.detail,
       error: this.error,
       path: this.path,
+      ...(this.video ? { video: this.video } : {}),
     }
   }
 
@@ -331,7 +352,7 @@ function pump() {
     const job = queue.shift()
     if (job.cancelled) continue
     active++
-    runJob(job)
+    ;(job.spec.kind === 'video' ? runVideoJob(job) : runJob(job))
       .catch((err) => {
         logErr(`[job ${job.id}] unexpected failure:`, err)
         job.set('failed', 'the download failed', { error: String(err.message ?? err) })
@@ -377,45 +398,61 @@ const SIZE_ONLY = /\[download\]\s+([\d.]+)%/
 
 /** Download the best audio stream, reporting progress as it goes. */
 function download(job, id) {
-  return new Promise((resolve, reject) => {
-    const args = [
-      ...YTDLP_BASE,
-      '--no-playlist',
-      '--newline', // one progress line each, rather than carriage returns
-      '--progress',
-      '--no-mtime', // keep the file's mtime as "now", not the upload date
-      '--retries',
-      '3',
-      '--socket-timeout',
-      '30',
-      // Prefer a native AAC stream so the step below is a remux rather than a
-      // re-encode. The fallbacks descend from "already m4a", to "any AAC
-      // codec", to "anything" — only the last can require transcoding.
-      '-f',
-      'bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best',
-      // Always land on AAC-in-MP4. ffmpeg copies the stream when it is already
-      // AAC and re-encodes only when it is not, so the common path costs
-      // nothing and the output always plays on iOS.
-      '-x',
-      '--audio-format',
-      'm4a',
-      '--audio-quality',
-      '0',
-      // A cover image for the album, written as cover.jpg below. The scanner
-      // picks up sidecar covers, so the library gets artwork for free.
-      '--write-thumbnail',
-      '--convert-thumbnails',
-      'jpg',
-      '-o',
-      path.join(job.workDir, 'audio.%(ext)s'),
-      // The thumbnail gets its own name. Without this it is written as
-      // audio.jpg, which collides with the audio output template and leaves
-      // two files called audio.* in the work directory.
-      '-o',
-      `thumbnail:${path.join(job.workDir, 'cover.%(ext)s')}`,
-      videoURL(id),
-    ]
+  return ytdlp(job, [
+    ...YTDLP_BASE,
+    '--no-playlist',
+    '--newline', // one progress line each, rather than carriage returns
+    '--progress',
+    '--no-mtime', // keep the file's mtime as "now", not the upload date
+    '--retries',
+    '3',
+    '--socket-timeout',
+    '30',
+    // Prefer a native AAC stream so the step below is a remux rather than a
+    // re-encode. The fallbacks descend from "already m4a", to "any AAC
+    // codec", to "anything" — only the last can require transcoding.
+    '-f',
+    'bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best',
+    // Always land on AAC-in-MP4. ffmpeg copies the stream when it is already
+    // AAC and re-encodes only when it is not, so the common path costs
+    // nothing and the output always plays on iOS.
+    '-x',
+    '--audio-format',
+    'm4a',
+    '--audio-quality',
+    '0',
+    // A cover image for the album, written as cover.jpg below. The scanner
+    // picks up sidecar covers, so the library gets artwork for free.
+    '--write-thumbnail',
+    '--convert-thumbnails',
+    'jpg',
+    '-o',
+    path.join(job.workDir, 'audio.%(ext)s'),
+    // The thumbnail gets its own name. Without this it is written as
+    // audio.jpg, which collides with the audio output template and leaves
+    // two files called audio.* in the work directory.
+    '-o',
+    `thumbnail:${path.join(job.workDir, 'cover.%(ext)s')}`,
+    videoURL(id),
+  ], async (entries) => {
+    // By extension, not just by name: yt-dlp also writes a thumbnail, and
+    // depending on whether it converted one it may name it after the audio
+    // output template. Handing a JPEG to the tagging step fails in a way
+    // that looks like an ffmpeg bug ("-map 0:a matches no streams").
+    const audio = entries.find(
+      (e) => e.startsWith('audio.') && AUDIO_EXTS.has(path.extname(e).toLowerCase()),
+    )
+    if (!audio) throw new Error(`yt-dlp produced no audio file (got: ${entries.join(', ')})`)
+    return path.join(job.workDir, audio)
+  })
+}
 
+/**
+ * Run yt-dlp for a job, turning its progress lines into job state, and hand
+ * the work directory's listing to `pick` for the file it produced.
+ */
+function ytdlp(job, args, pick) {
+  return new Promise((resolve, reject) => {
     const proc = spawn('yt-dlp', args, { stdio: ['ignore', 'pipe', 'pipe'] })
     job.proc = proc
     let err = ''
@@ -430,7 +467,7 @@ function download(job, id) {
         return
       }
       if (/^\[ExtractAudio\]/.test(line) || /^\[Merger\]/.test(line)) {
-        job.set('importing', 'extracting the audio stream')
+        job.set('importing', job.spec.kind === 'video' ? 'joining the picture and sound' : 'extracting the audio stream')
       }
     }
 
@@ -466,18 +503,7 @@ function download(job, id) {
         return reject(new Error(firstError(err) || `yt-dlp exited with ${code ?? signal}`))
       }
       try {
-        const entries = await fs.readdir(job.workDir)
-        // By extension, not just by name: yt-dlp also writes a thumbnail, and
-        // depending on whether it converted one it may name it after the audio
-        // output template. Handing a JPEG to the tagging step fails in a way
-        // that looks like an ffmpeg bug ("-map 0:a matches no streams").
-        const audio = entries.find(
-          (e) => e.startsWith('audio.') && AUDIO_EXTS.has(path.extname(e).toLowerCase()),
-        )
-        if (!audio) {
-          return reject(new Error(`yt-dlp produced no audio file (got: ${entries.join(', ')})`))
-        }
-        resolve(path.join(job.workDir, audio))
+        resolve(await pick(await fs.readdir(job.workDir)))
       } catch (e) {
         reject(e)
       }
@@ -651,6 +677,160 @@ async function cancel(job) {
   log(`[job ${job.id}] cancelled`)
 }
 
+// --- music videos -----------------------------------------------------------
+//
+// A music video is filed as <music root>/.mytunes-video/<video id>.mp4, one
+// MP4 that every client can play as it streams:
+//
+//   - H.264 video and AAC audio, because that pair is the one AVPlayer on
+//     every iPhone and Mac and ExoPlayer on every Android phone decode in
+//     hardware. YouTube offers it for almost every video up to 1080p, so the
+//     common case is a remux; VP9 and AV1 are transcoded only when there is
+//     nothing else.
+//   - The index ("moov") at the front of the file (`+faststart`), so a player
+//     can start after the first few hundred kilobytes rather than reading to
+//     the end of a 100 MB file to find out where anything is.
+//   - No taller than VIDEO_MAX_HEIGHT.
+
+function clampHeight(h, fallback) {
+  if (!Number.isFinite(h) || h <= 0) return fallback
+  return Math.max(144, Math.min(2160, Math.trunc(h)))
+}
+
+async function runVideoJob(job) {
+  const { video_id: id } = job.spec
+  const height = Math.min(job.spec.max_height ?? VIDEO_MAX_HEIGHT, VIDEO_MAX_HEIGHT)
+
+  await fs.mkdir(job.workDir, { recursive: true })
+  try {
+    job.set('downloading', 'starting the download', { progress: 0 })
+    const downloaded = await downloadVideo(job, id, height)
+    if (job.cancelled) return
+
+    job.set('importing', 'preparing the video for streaming')
+    const ready = await streamable(job, downloaded, height)
+    if (job.cancelled) return
+
+    const finalPath = await placeVideo(id, ready)
+    const probed = await probeVideo(finalPath)
+    job.set('done', 'in the library', { path: path.relative(MUSIC_ROOT, finalPath), video: probed })
+    log(`[job ${job.id}] video done: ${path.relative(MUSIC_ROOT, finalPath)} (${probed.width}x${probed.height})`)
+  } catch (err) {
+    if (job.cancelled) return
+    const msg = String(err?.message ?? err)
+    logErr(`[job ${job.id}] video failed: ${msg}`)
+    job.set('failed', 'the download failed', { error: msg })
+  } finally {
+    await fs.rm(job.workDir, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+function downloadVideo(job, id, height) {
+  const h = `[height<=${height}]`
+  return ytdlp(job, [
+    ...YTDLP_BASE,
+    '--no-playlist',
+    '--newline',
+    '--progress',
+    '--no-mtime',
+    '--retries',
+    '3',
+    '--socket-timeout',
+    '30',
+    // H.264 + AAC first, so the step after is a remux. Then any MP4, then
+    // anything at all, which streamable() transcodes.
+    '-f',
+    [
+      `bv*${h}[vcodec^=avc1]+ba[acodec^=mp4a]`,
+      `b${h}[vcodec^=avc1][acodec^=mp4a]`,
+      `bv*${h}+ba`,
+      `b${h}`,
+      'b',
+    ].join('/'),
+    '--merge-output-format',
+    'mp4',
+    '-o',
+    path.join(job.workDir, 'video.%(ext)s'),
+    videoURL(id),
+  ], async (entries) => {
+    const found = entries.find((e) => e.startsWith('video.') && !e.endsWith('.part') && !e.includes('.f'))
+      ?? entries.find((e) => e.startsWith('video.') && !e.endsWith('.part'))
+    if (!found) throw new Error(`yt-dlp produced no video file (got: ${entries.join(', ')})`)
+    return path.join(job.workDir, found)
+  })
+}
+
+/** The codecs and size of a file's first video and audio streams. */
+async function probeStreams(file) {
+  const out = await run('ffprobe', [
+    '-v', 'error',
+    '-show_entries', 'stream=codec_type,codec_name,width,height:format=duration',
+    '-of', 'json',
+    file,
+  ])
+  const meta = JSON.parse(out)
+  const streams = meta.streams ?? []
+  const v = streams.find((x) => x.codec_type === 'video')
+  const a = streams.find((x) => x.codec_type === 'audio')
+  return {
+    video: v?.codec_name ?? '',
+    audio: a?.codec_name ?? '',
+    width: v?.width ?? 0,
+    height: v?.height ?? 0,
+    duration: Math.round(Number(meta.format?.duration ?? 0)),
+  }
+}
+
+async function probeVideo(file) {
+  const p = await probeStreams(file)
+  return { width: p.width, height: p.height, duration: p.duration }
+}
+
+/**
+ * Turn whatever yt-dlp produced into a fast-start H.264/AAC MP4 — copying the
+ * streams that are already right and re-encoding only the ones that are not.
+ */
+async function streamable(job, file, height) {
+  const p = await probeStreams(file)
+  if (!p.video) throw new Error('that upload has no picture')
+  const copyVideo = p.video === 'h264' && p.height <= height
+  const copyAudio = p.audio === 'aac'
+  if (!copyVideo) {
+    logErr(`[job ${job.id}] ${p.video} ${p.width}x${p.height} is not streamable everywhere; transcoding to H.264`)
+    job.set('importing', 'converting the video so every device can play it')
+  }
+  const out = path.join(job.workDir, 'ready.mp4')
+  await run('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error', '-nostdin',
+    '-i', file,
+    '-map', '0:v:0', '-map', '0:a:0?',
+    '-map_metadata', '-1',
+    ...(copyVideo
+      ? ['-c:v', 'copy']
+      : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p',
+          '-vf', `scale=-2:'min(${height},ih)'`]),
+    ...(copyAudio ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k']),
+    '-movflags', '+faststart',
+    '-metadata', `comment=https://youtu.be/${job.spec.video_id}`,
+    out,
+  ], { timeoutMs: DOWNLOAD_TIMEOUT_MS })
+  return out
+}
+
+/**
+ * File a finished video. Unlike a song, a video replaces a file of the same
+ * name: the name is the video's id, so it can only be the same video, and the
+ * new copy is the one just prepared to this service's current rules.
+ */
+async function placeVideo(id, ready) {
+  await fs.mkdir(VIDEO_DIR, { recursive: true })
+  await fs.chmod(VIDEO_DIR, 0o755).catch(() => {})
+  const target = path.join(VIDEO_DIR, `${id}.mp4`)
+  await fs.rename(ready, target)
+  await fs.chmod(target, 0o644).catch(() => {})
+  return target
+}
+
 // --- health -----------------------------------------------------------------
 
 let toolCache = { at: 0, yt_dlp: '', ffmpeg: '' }
@@ -717,8 +897,9 @@ async function route(req, res, url) {
     let limit = Number(url.searchParams.get('limit') ?? 25)
     if (!Number.isFinite(limit) || limit <= 0) limit = 25
     limit = Math.min(Math.trunc(limit), 50)
+    const kind = url.searchParams.get('kind') === 'videos' ? 'videos' : 'songs'
     try {
-      return send(res, 200, { results: await search(q, limit) })
+      return send(res, 200, { results: await search(q, limit, kind) })
     } catch (err) {
       return fail(res, 502, String(err.message ?? err))
     }
@@ -741,6 +922,7 @@ async function route(req, res, url) {
   if (req.method === 'POST' && pathname === '/jobs') {
     const body = await readJSON(req)
     if (!isVideoID(body.video_id)) return fail(res, 400, 'video_id must be a youtube video id')
+    if (body.kind === 'video') return createVideoJob(res, body)
     const tags = body.tags ?? {}
     for (const k of ['artist', 'album', 'title']) {
       if (typeof tags[k] !== 'string' || tags[k].trim() === '') {
@@ -779,6 +961,27 @@ async function route(req, res, url) {
   }
 
   return fail(res, 404, 'no such endpoint')
+}
+
+/**
+ * POST /jobs with kind "video": { kind, video_id, max_height? }. The video
+ * lands at .mytunes-video/<video id>.mp4 under the music root, and the job's
+ * `path` says so once it is done.
+ */
+function createVideoJob(res, body) {
+  let maxHeight = VIDEO_MAX_HEIGHT
+  if (body.max_height !== undefined) {
+    if (typeof body.max_height !== 'number') return fail(res, 400, 'max_height must be a number')
+    maxHeight = clampHeight(body.max_height, VIDEO_MAX_HEIGHT)
+  }
+  const { job, reused } = enqueue({
+    kind: 'video',
+    video_id: body.video_id,
+    max_height: maxHeight,
+  })
+  if (reused) return send(res, 200, { id: job.id, state: job.state })
+  log(`[job ${job.id}] queued music video ${body.video_id}`)
+  return send(res, 201, { id: job.id, state: job.state })
 }
 
 const server = createServer((req, res) => {

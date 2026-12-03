@@ -204,10 +204,10 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// decorateTracks fills in the response-only stream_url.
+// decorateTracks fills in the response-only stream_url, and the video's.
 func decorateTracks(tracks []model.Track) {
 	for i := range tracks {
-		tracks[i].StreamURL = trackStreamURL(tracks[i].ID)
+		withStreamURL(&tracks[i])
 	}
 }
 

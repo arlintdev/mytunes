@@ -11,6 +11,10 @@ import (
 
 type providersResponse struct {
 	Providers []provider.Description `json:"providers"`
+	// Videos is whether this account can ask for music videos. A server
+	// without them, and a child account, say false; a video already in the
+	// library plays for anyone who can see its song either way.
+	Videos bool `json:"videos"`
 }
 
 // handleProviders implements GET /api/v1/providers (docs/PLUGINS.md).
@@ -38,7 +42,7 @@ func (s *Server) handleProviders(w http.ResponseWriter, r *http.Request) error {
 	// it from knowing about providers. The endpoints themselves refuse a child
 	// as well; this is what keeps the UI from offering what would be refused.
 	if u, ok := userFrom(r.Context()); ok && u.Role == model.RoleChild {
-		return writeJSON(w, http.StatusOK, map[string]any{"providers": []provider.Description{}})
+		return writeJSON(w, http.StatusOK, providersResponse{Providers: []provider.Description{}})
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -51,5 +55,5 @@ func (s *Server) handleProviders(w http.ResponseWriter, r *http.Request) error {
 		// empty array, not by failing to decode one.
 		descriptions = []provider.Description{}
 	}
-	return writeJSON(w, http.StatusOK, providersResponse{Providers: descriptions})
+	return writeJSON(w, http.StatusOK, providersResponse{Providers: descriptions, Videos: s.Videos != nil})
 }

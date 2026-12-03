@@ -177,9 +177,58 @@ type Track struct {
 	// re-running the analyser.
 	LoudnessLUFS *float64 `json:"loudness_lufs,omitempty"`
 
+	// Video is the track's music video, or where finding one has got to.
+	// Absent when nobody has asked for one. A client plays it only when its
+	// status is VideoAvailable, and only on a network it is allowed to.
+	Video *TrackVideo `json:"video,omitempty"`
+
 	// Path is the on-disk location. It is internal and never serialised: the
 	// filesystem layout is not part of the API.
 	Path string `json:"-"`
+}
+
+// VideoStatus is where a track's music video has got to.
+type VideoStatus string
+
+const (
+	// VideoSearching means myTunes is looking for the official video.
+	VideoSearching VideoStatus = "searching"
+	// VideoDownloading means a video was chosen and is being fetched.
+	VideoDownloading VideoStatus = "downloading"
+	// VideoAvailable means the video is in the library and can be streamed.
+	VideoAvailable VideoStatus = "available"
+	// VideoNotFound means nothing found was a good enough match to be this
+	// song's video. Asking again searches again.
+	VideoNotFound VideoStatus = "not_found"
+	// VideoFailed means a video was found but could not be fetched.
+	VideoFailed VideoStatus = "failed"
+)
+
+// Terminal reports whether the status will not change on its own.
+func (s VideoStatus) Terminal() bool {
+	return s == VideoAvailable || s == VideoNotFound || s == VideoFailed
+}
+
+// TrackVideo is a track's music video (docs/API.md §18).
+type TrackVideo struct {
+	Status VideoStatus `json:"status"`
+	// Progress is 0.0–1.0 while downloading, absent otherwise.
+	Progress *float64 `json:"progress,omitempty"`
+	// StreamURL is set only when the video is available. Like stream_url,
+	// it carries no token; the client appends the stream token it holds.
+	StreamURL string `json:"stream_url,omitempty"`
+	Width     int    `json:"width,omitempty"`
+	Height    int    `json:"height,omitempty"`
+	DurationS int    `json:"duration_s,omitempty"`
+	Size      int64  `json:"size,omitempty"`
+	// Error says why a failed or not-found search ended, in words a person
+	// can act on.
+	Error string `json:"error,omitempty"`
+
+	// Internal: where the file is, and which upload it came from.
+	Path     string `json:"-"`
+	SourceID string `json:"-"`
+	JobID    string `json:"-"`
 }
 
 // Request is an acquisition request (§4).

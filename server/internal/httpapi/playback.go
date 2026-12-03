@@ -317,6 +317,9 @@ func withStreamURL(t *model.Track) {
 		return
 	}
 	t.StreamURL = trackStreamURL(t.ID)
+	if t.Video != nil && t.Video.Status == model.VideoAvailable {
+		t.Video.StreamURL = trackVideoURL(t.ID)
+	}
 }
 
 func truncate(s string, max int) string {

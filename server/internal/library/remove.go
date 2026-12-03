@@ -114,6 +114,15 @@ func (r *Remover) apply(ctx context.Context, plan *store.DeletionPlan, by Actor)
 	if plan.ArtPath != "" {
 		paths = append(paths, plan.ArtPath)
 	}
+	// A song's music video goes with it, unless another copy of the song in
+	// the library still uses the same file. Read before the rows go: the
+	// video rows cascade with their tracks, and after that nothing knows
+	// which file was whose.
+	videos, err := r.store.VideoPaths(ctx, plan.TrackIDs)
+	if err != nil {
+		return nil, fmt.Errorf("reading the music videos of %s %q: %w", plan.Kind, plan.Subject, err)
+	}
+	paths = append(paths, videos...)
 
 	receipt, err := r.bin.Discard(ctx, trash.Manifest{
 		Kind:      plan.Kind,
@@ -165,6 +174,36 @@ func (r *Remover) apply(ctx context.Context, plan *store.DeletionPlan, by Actor)
 		"trash", receipt.Dir)
 
 	return removal, nil
+}
+
+// RemoveVideo removes a track's music video and leaves the song alone. The
+// file goes to the trash like any other, unless another copy of the song
+// still uses it. store.ErrNotFound when the track has no video.
+func (r *Remover) RemoveVideo(ctx context.Context, trackID int64, by Actor) error {
+	v, err := r.store.TrackVideo(ctx, trackID)
+	if err != nil {
+		return err
+	}
+	if v.Path != "" {
+		used, err := r.store.VideoPathUsed(ctx, v.Path, []int64{trackID})
+		if err != nil {
+			return err
+		}
+		if !used {
+			if _, err := r.bin.Discard(ctx, trash.Manifest{
+				Kind:      "video",
+				DeletedBy: by.String(),
+				TrackIDs:  []int64{trackID},
+			}, []string{v.Path}); err != nil {
+				return err
+			}
+		}
+	}
+	if err := r.store.DeleteVideo(ctx, trackID); err != nil {
+		return err
+	}
+	r.log.InfoContext(ctx, "removed a music video", "track_id", trackID, "by", by.String(), "path", v.Path)
+	return nil
 }
 
 // pruneEmptyDirs removes the album and artist directories a delete emptied.

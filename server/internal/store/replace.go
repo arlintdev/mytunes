@@ -86,7 +86,8 @@ func (s *Store) ClearReplacement(ctx context.Context, requestID int64, detail st
 func (s *Store) FindReplacementTrack(ctx context.Context, albumID int64, want string, excludeTrackID int64) (*model.Track, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT t.id, t.album_id, t.artist, al.title, t.title, t.disc, t.number,
-		       t.duration_s, t.format, t.bitrate, t.size, t.path, 0, NULL, NULL
+		       t.duration_s, t.format, t.bitrate, t.size, t.path, 0, NULL, NULL,
+		       NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 		  FROM tracks t
 		  JOIN albums al ON al.id = t.album_id
 		 WHERE t.album_id = ? AND t.id <> ?`, albumID, excludeTrackID)
@@ -236,7 +237,8 @@ func (s *Store) SwapTrack(ctx context.Context, oldID, newID int64) error {
 func (s *Store) TrackByID(ctx context.Context, id int64) (*model.Track, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT t.id, t.album_id, t.artist, al.title, t.title, t.disc, t.number,
-		       t.duration_s, t.format, t.bitrate, t.size, t.path, 0, NULL, NULL
+		       t.duration_s, t.format, t.bitrate, t.size, t.path, 0, NULL, NULL,
+		       NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 		  FROM tracks t
 		  JOIN albums al ON al.id = t.album_id
 		 WHERE t.id = ?`, id)

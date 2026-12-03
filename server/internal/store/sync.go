@@ -33,10 +33,12 @@ func (s *Store) SyncState(ctx context.Context, viewer int64) (SyncState, error) 
 
 	// Count, highest id, sum of ids and newest scan between them catch an
 	// addition, a removal, a remove-one-add-one that keeps the count, and a
-	// file rewritten in place.
+	// file rewritten in place. The music videos' newest change rides along,
+	// so a video that finishes downloading appears without a reopen.
 	vis, visArgs := visibleTrack("t", viewer)
 	lib, err := s.fingerprint(ctx, `
-		SELECT COUNT(*), COALESCE(MAX(t.id), 0), COALESCE(SUM(t.id), 0), COALESCE(MAX(t.scanned_at), '')
+		SELECT COUNT(*), COALESCE(MAX(t.id), 0), COALESCE(SUM(t.id), 0), COALESCE(MAX(t.scanned_at), ''),
+		       (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), '') FROM track_videos)
 		  FROM tracks t WHERE `+vis, visArgs...)
 	if err != nil {
 		return out, err

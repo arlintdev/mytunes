@@ -198,6 +198,8 @@ falls back to the default instead of binding port 80.
 | `MYTUNES_OIDC_APP_REDIRECTS` | `mytunes://auth/callback` | Redirect URIs the apps may finish OIDC sign-in at. |
 | `MYTUNES_WORKER_KEY` | — | Shared key for the loudness analyser. Its endpoints are not registered while this is empty. |
 | `MYTUNES_LOUDNESS_TARGET_LUFS` | `-14` | The loudness tracks are normalised towards. Applied on read, so a change needs no re-analysis. |
+| `MYTUNES_VIDEOS` | `true` | Music videos (docs/API.md §18). On only when `MYTUNES_YTDL_URL` is set too: the sidecar finds and fetches them. A video is fetched only when someone asks for it, never for the whole library. |
+| `MYTUNES_VIDEO_MAX_HEIGHT` | `1080` | Tallest video fetched, 144–2160. A 1080p music video is roughly 60–120 MB. The sidecar's own `VIDEO_MAX_HEIGHT` caps it as well. |
 
 Generate the secrets with:
 

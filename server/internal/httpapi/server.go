@@ -23,6 +23,7 @@ import (
 	"github.com/austinarlint/mytunes/server/internal/oidc"
 	"github.com/austinarlint/mytunes/server/internal/provider"
 	"github.com/austinarlint/mytunes/server/internal/store"
+	"github.com/austinarlint/mytunes/server/internal/video"
 )
 
 // APIPrefix is the versioned base path for every JSON endpoint.
@@ -44,7 +45,11 @@ type Deps struct {
 	Artwork *artwork.Cache
 	// OIDC is the configured sign-in providers. Optional: nil behaves as a
 	// server with none, where username and password is the only way in.
-	OIDC   *oidc.Registry
+	OIDC *oidc.Registry
+	// Videos finds and fetches music videos. Optional: nil is a server
+	// without them, where the routes that ask for one answer 404 and
+	// /providers says videos are off.
+	Videos *video.Fetcher
 	Config *config.Config
 	Logger *slog.Logger
 }
@@ -150,6 +155,12 @@ func (s *Server) Handler() http.Handler {
 	// see alternatives.go.
 	api("GET", "/library/tracks/{id}/alternatives", s.handleTrackAlternatives)
 
+	// Music videos: ask for one song's, or a whole album's, and take one
+	// away. Found and fetched in the background; see video.go.
+	api("POST", "/library/tracks/{id}/video", s.handleRequestVideo)
+	api("DELETE", "/library/tracks/{id}/video", s.handleDeleteVideo)
+	api("POST", "/library/albums/{id}/videos", s.handleRequestAlbumVideos)
+
 	// Deleting from the library. The audio moves to a trash directory under
 	// the data directory and is swept after the retention; see delete.go.
 	api("DELETE", "/library/tracks/{id}", s.handleDeleteTrack)
@@ -213,6 +224,8 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle(method+" "+APIPrefix+path, s.requireMediaUser(s.wrap(h)))
 	}
 	media("GET", "/tracks/{id}/stream", s.handleStream)
+	media("GET", "/tracks/{id}/video", s.handleVideo)
+	media("HEAD", "/tracks/{id}/video", s.handleVideo)
 	media("GET", "/albums/{id}/art", s.handleAlbumArt)
 	media("GET", "/artists/{id}/art", s.handleArtistArt)
 	media("GET", "/requests/{id}/art", s.handleRequestArt)
@@ -399,6 +412,10 @@ func storeError(err error, what string, args ...any) error {
 
 func trackStreamURL(id int64) string {
 	return fmt.Sprintf("%s/tracks/%d/stream", APIPrefix, id)
+}
+
+func trackVideoURL(id int64) string {
+	return fmt.Sprintf("%s/tracks/%d/video", APIPrefix, id)
 }
 
 func albumArtURL(id int64) string {
