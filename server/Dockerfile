@@ -9,7 +9,7 @@
 # Built on the build machine's own platform and cross-compiled to the target
 # (TARGETOS/TARGETARCH below), so a multi-arch build never runs the Go
 # toolchain under emulation.
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27 AS build
 
 WORKDIR /src
 
