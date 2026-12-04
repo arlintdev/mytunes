@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0e0e11">
+<title>myTunes</title>
+<link rel="icon" type="image/png" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/assets/base.css">
+<link rel="stylesheet" href="/assets/home.css">
+<script type="module" src="/assets/home.js"></script>
+</head>
+<body>
+<main class="home">
+
+  <header class="hero">
+    <img class="hero-icon" src="/assets/icon-256.png" alt="" width="96" height="96">
+    <h1>myTunes</h1>
+    <p class="lede">Your music, on your server, in native apps.</p>
+    <div class="hero-actions">
+      <a class="button primary" href="/app/">Open the web player</a>
+      <a class="button" href="#get-the-apps">Get the apps</a>
+    </div>
+    <p class="server-status" id="server-status" hidden></p>
+  </header>
+
+  <section class="address" aria-labelledby="address-title">
+    <h2 id="address-title">This server's address</h2>
+    <p>Every app asks for it the first time you open it.</p>
+    <div class="address-box">
+      <code id="server-url">this page's address</code>
+      <button type="button" class="button small" id="copy-url">Copy</button>
+    </div>
+  </section>
+
+  <section id="get-the-apps" aria-labelledby="apps-title">
+    <h2 id="apps-title">Get the apps</h2>
+    <div class="cards">
+
+      <article class="card">
+        <h3>Mac</h3>
+        <p class="req">macOS 26 or later</p>
+        <a class="button primary" id="dl-mac" href="https://github.com/arlintdev/mytunes/releases/latest">Download for Mac</a>
+        <p class="meta" id="dl-mac-meta"></p>
+        <ol class="steps">
+          <li>Open the downloaded <code>.dmg</code> and drag <b>myTunes</b> into <b>Applications</b>.</li>
+          <li>Open myTunes from Applications. It's notarized by Apple, so it opens like any other app.</li>
+        </ol>
+      </article>
+
+      <article class="card">
+        <h3>Android</h3>
+        <p class="req">Android 10 or later</p>
+        <a class="button primary" id="dl-android" href="https://github.com/arlintdev/mytunes/releases/latest">Download for Android</a>
+        <p class="meta" id="dl-android-meta"></p>
+        <ol class="steps">
+          <li>Open this page on your phone and download the <code>.apk</code>.</li>
+          <li>Tap the download to install it. The first time, Android asks you to allow installs from your browser: allow it, then go back and tap Install.</li>
+          <li>Later versions install over the top and keep you signed in.</li>
+        </ol>
+      </article>
+
+      <article class="card">
+        <h3>iPhone</h3>
+        <p class="req">iOS 26 or later</p>
+        <span class="button disabled" aria-disabled="true">App Store: coming soon</span>
+        <p class="meta">Until then, use the web player in Safari. Tap Share, then <b>Add to Home Screen</b> to open it like an app.</p>
+      </article>
+
+      <article class="card">
+        <h3>Web</h3>
+        <p class="req">Any modern browser</p>
+        <a class="button primary" href="/app/">Open the web player</a>
+        <p class="meta">Browse, search, make playlists and request music, right here. Nothing to install.</p>
+      </article>
+
+    </div>
+    <p class="all-releases">
+      Every version, with checksums, is on
+      <a href="https://github.com/arlintdev/mytunes/releases">GitHub Releases</a>.
+    </p>
+  </section>
+
+  <section aria-labelledby="setup-title">
+    <h2 id="setup-title">Set up</h2>
+    <ol class="setup">
+      <li>
+        <h3>Get an account</h3>
+        <p>Whoever runs this server creates accounts for the household in the
+        app, under <b>Settings › Family</b>. Ask them for a username and password.
+        If the server offers sign-in with Google or another provider, that button
+        appears on the sign-in screen too.</p>
+      </li>
+      <li>
+        <h3>Point the app at this server</h3>
+        <p>Open myTunes and enter <code class="server-url-inline">this server's address</code>
+        as the server. Then sign in.</p>
+      </li>
+      <li>
+        <h3>Listen</h3>
+        <p>The library is everything in the server's music folder. Search for
+        music that isn't there yet and request it; the request shows under
+        <b>Requests</b> until it lands. Favourites and playlists follow you
+        between devices.</p>
+      </li>
+    </ol>
+  </section>
+
+  <section class="admin" aria-labelledby="admin-title">
+    <h2 id="admin-title">Running this server?</h2>
+    <p>Sign in once as the administrator, then create everyone's accounts under
+    <b>Settings › Family</b> in the app. Kid accounts see only what you share
+    with them. HTTPS, sign-in providers, requests, backups and upgrades are
+    covered in the
+    <a href="https://github.com/arlintdev/mytunes/blob/main/docs/SELF_HOSTING.md">self-hosting guide</a>.</p>
+  </section>
+
+  <footer class="footer">
+    <p>myTunes is free software under the GPL-3.0.
+    <a href="https://github.com/arlintdev/mytunes">Source code</a> ·
+    <a href="https://github.com/arlintdev/mytunes/blob/main/PRIVACY.md">Privacy</a></p>
+  </footer>
+</main>
+</body>
+</html>

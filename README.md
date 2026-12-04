@@ -2,7 +2,8 @@
 
 **Your music, on your server, in native apps.**
 
-myTunes is a self-hosted music server with native iPhone, Mac and Android apps. Point it
+myTunes is a self-hosted music server with native iPhone, Mac and Android apps,
+and a web player built into the server. Point it
 at a folder of music and it becomes a library you can stream anywhere: albums,
 artists, playlists, favourites — and requests for the music you don't have yet,
 which the server fetches through whichever sources its admin has set up.
@@ -35,6 +36,9 @@ keeps everything in one SQLite file, and never phones home.
   the library or request an album.
 - **Live updates** — lists refresh by themselves when something changes on
   another device.
+- **A home page and a web player** — the server's own address is a page to
+  download the apps from, with setup steps, and `/app/` is a web player for
+  any browser.
 
 ## Screenshots
 
@@ -60,6 +64,7 @@ The screenshots use the apps' demo mode, so every artist and album in them is in
 | iPhone | App Store — coming soon |
 | Mac | App Store — coming soon, or a notarized `.dmg` from [GitHub Releases](https://github.com/arlintdev/mytunes/releases) |
 | Android | A signed `.apk` from [GitHub Releases](https://github.com/arlintdev/mytunes/releases), to sideload. See [android/README.md](android/README.md). |
+| Web | Built into the server: open `http://<your server>/app/` in any browser. |
 
 The iPhone and Mac apps need iOS 26 / macOS 26 or later, and have a demo mode
 so you can look around before you have a server. The Android app needs
@@ -87,8 +92,10 @@ Then start it:
 docker compose -f compose.example.yaml up -d
 ```
 
-Open the app, enter `http://<your server's address>:8080`, and sign in as
-`admin`. The server scans your music folder on start.
+Open `http://<your server's address>:8080` in a browser: it's a page to
+download the apps from, with this server's address and setup steps, and a link
+to the web player. Enter that address in the app and sign in as `admin`. The
+server scans your music folder on start.
 
 That's the minimum. [**docs/SELF_HOSTING.md**](docs/SELF_HOSTING.md) covers the
 rest: HTTPS and a reverse proxy (needed to use the apps away from home),

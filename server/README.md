@@ -59,6 +59,9 @@ internal/
   reconcile/              poller reconciling open requests against providers
   store/                  SQLite persistence (pure Go, no cgo)
   testaudio/              builds real container bytes for tests
+  web/                    the home page at / (app downloads and setup) and
+                          the web player at /app/: plain HTML, CSS and JS
+                          modules compiled in with go:embed, no build step
 ytdl/                     the mytunes-ytdl sidecar: a small Node service over
                           yt-dlp and ffmpeg, its own container, not Go
 ```

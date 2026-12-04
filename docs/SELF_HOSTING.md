@@ -55,8 +55,14 @@ curl http://localhost:8080/healthz
 
 ## 4. Sign in, then hand the admin account to the app
 
-Install the app, enter `http://<the machine's LAN address>:8080` as the server
-(for example `192.168.1.10:8080`), and sign in with the admin account.
+Open `http://<the machine's LAN address>:8080` in a browser (for example
+`192.168.1.10:8080`). That page is the server's home page: download links for
+the Mac and Android apps, this server's address, and setup steps — the page to
+send the rest of the household to. The web player is at `/app/` on the same
+address.
+
+Install the app, enter that address as the server, and sign in with the admin
+account.
 
 While `MYTUNES_ADMIN_PASSWORD` is set it is **authoritative**: every restart
 resets the account to that password. That's useful for recovering a lost
