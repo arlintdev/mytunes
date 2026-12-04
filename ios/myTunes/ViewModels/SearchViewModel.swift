@@ -99,6 +99,12 @@ final class SearchViewModel {
         Task { await search() }
     }
 
+    /// How long typing has to stop before a search starts. A provider search
+    /// can take seconds and is not free (yt-dlp, a Lidarr indexer), so a pause
+    /// in the middle of a word must not start one; submitting searches at once.
+    /// The web player and the Android app use the same delay.
+    static let debounce: Duration = .milliseconds(800)
+
     /// Debounced: `.searchable` fires on every keystroke.
     func queryChanged() {
         searchTask?.cancel()
@@ -111,10 +117,17 @@ final class SearchViewModel {
             return
         }
         searchTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(350))
+            try? await Task.sleep(for: Self.debounce)
             guard !Task.isCancelled else { return }
             await self?.search()
         }
+    }
+
+    /// The keyboard's Search key: search now, and drop the pending debounced
+    /// search so the same query is not sent twice.
+    func submit() {
+        searchTask?.cancel()
+        searchTask = Task { [weak self] in await self?.search() }
     }
 
     func search() async {

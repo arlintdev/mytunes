@@ -53,8 +53,18 @@ import dev.notdone.mytunes.data.ApiException
 import dev.notdone.mytunes.data.ArtSize
 import dev.notdone.mytunes.data.MusicRequest
 import dev.notdone.mytunes.data.SearchResult
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/**
+ * How long typing has to stop before a search starts. A provider search can
+ * take seconds and is not free (yt-dlp, a Lidarr indexer), so a pause in the
+ * middle of a word must not start one; the keyboard's Search key searches at
+ * once. The web player and the iPhone and Mac apps use the same delay.
+ */
+private const val SEARCH_DEBOUNCE_MS = 800L
+private const val SEARCH_MIN_CHARS = 2
 
 /** Finds music that isn't in the library yet, so it can be requested. */
 @Composable
@@ -68,22 +78,38 @@ fun SearchScreen(onAlbum: (Long) -> Unit, onRequested: () -> Unit) {
     var searching by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val requested = remember { mutableStateListOf<String>() }
+    // The search in flight, and the query it was for. A newer search cancels
+    // the older one, so a slow answer can never replace a newer one.
+    var job by remember { mutableStateOf<Job?>(null) }
+    var lastSearched by remember { mutableStateOf<String?>(null) }
 
-    fun run() {
-        val q = query.trim()
+    fun run(q: String, fromKeyboard: Boolean) {
         if (q.isEmpty()) return
-        focus.clearFocus()
-        keyboard?.hide()
+        if (fromKeyboard) {
+            focus.clearFocus()
+            keyboard?.hide()
+        }
+        job?.cancel()
+        lastSearched = q
         searching = true; error = null
-        scope.launch {
+        job = scope.launch {
             try {
                 results = api.search(q)
+                searching = false
             } catch (e: ApiException) {
                 error = if (e.isProviderUnavailable) "Search isn't available right now. Your library still plays as normal." else e.message
-            } finally {
                 searching = false
             }
         }
+    }
+
+    // Search as you type, once typing stops. Keyed on the query, so every
+    // keystroke cancels the pending wait and starts a new one.
+    LaunchedEffect(query) {
+        val q = query.trim()
+        if (q.length < SEARCH_MIN_CHARS || q == lastSearched) return@LaunchedEffect
+        delay(SEARCH_DEBOUNCE_MS)
+        run(q, fromKeyboard = false)
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -95,11 +121,11 @@ fun SearchScreen(onAlbum: (Long) -> Unit, onRequested: () -> Unit) {
             query, { query = it },
             placeholder = { Text("Artists, albums, songs") },
             leadingIcon = { Icon(Icons.Filled.Search, null) },
-            trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = ""; results = null }) { Icon(Icons.Filled.Close, "Clear") } },
+            trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { job?.cancel(); query = ""; lastSearched = null; searching = false; results = null }) { Icon(Icons.Filled.Close, "Clear") } },
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { run() }),
+            keyboardActions = KeyboardActions(onSearch = { run(query.trim(), fromKeyboard = true) }),
             colors = TextFieldDefaults.colors(
                 focusedIndicatorColor = Palette.surface, unfocusedIndicatorColor = Palette.surface,
                 focusedContainerColor = Palette.surface, unfocusedContainerColor = Palette.surface,
@@ -110,7 +136,7 @@ fun SearchScreen(onAlbum: (Long) -> Unit, onRequested: () -> Unit) {
             searching -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator(Modifier.padding(top = 48.dp), color = Palette.secondaryText)
             }
-            error != null -> Message(Icons.Outlined.CloudOff, "Couldn't search", error, "Try again") { run() }
+            error != null -> Message(Icons.Outlined.CloudOff, "Couldn't search", error, "Try again") { run(query.trim(), fromKeyboard = true) }
             results == null -> Message(Icons.Filled.Search, "Find something new", "Search for an artist or album and request it. It appears in your library when it arrives.")
             results!!.isEmpty() -> Message(Icons.Filled.Search, "No results", "Try a different spelling, or just the artist's name.")
             else -> LazyColumn(contentPadding = PaddingValues(vertical = 12.dp)) {

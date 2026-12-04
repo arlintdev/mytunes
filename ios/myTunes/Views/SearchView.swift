@@ -154,7 +154,7 @@ struct SearchView: View {
             alwaysVisible: true
         )
         .onChange(of: model.query) { _, _ in model.queryChanged() }
-        .onSubmit(of: .search) { Task { await model.search() } }
+        .onSubmit(of: .search) { model.submit() }
         .animation(.easeInOut(duration: 0.2), value: model.results)
     }
 
