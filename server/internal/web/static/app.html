@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0e0e11">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="myTunes">
+<title>myTunes</title>
+<link rel="icon" type="image/png" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/assets/base.css">
+<link rel="stylesheet" href="/assets/app.css">
+<script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+
+<!-- Sign in. Shown until there is a session. -->
+<div id="login" class="login" hidden>
+  <form id="login-form" class="login-card" autocomplete="on">
+    <img src="/assets/icon-256.png" alt="" width="72" height="72" class="login-icon">
+    <h1>Sign in to myTunes</h1>
+    <p class="login-server" id="login-server"></p>
+    <label for="login-username">Username</label>
+    <input id="login-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+    <label for="login-password">Password</label>
+    <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+    <p class="login-error" id="login-error" role="alert" hidden></p>
+    <button class="button primary" type="submit" id="login-submit">Sign in</button>
+    <p class="login-help">No account? Ask whoever runs this server. <a href="/">Get the apps</a></p>
+  </form>
+</div>
+
+<!-- The player. -->
+<div id="shell" class="shell" hidden>
+  <nav class="sidebar" aria-label="Library">
+    <a class="brand" href="#/albums" aria-label="myTunes"><img src="/assets/icon-64.png" alt="" width="28" height="28"><span>myTunes</span></a>
+    <div class="search-box">
+      <input id="search-input" type="search" placeholder="Search" aria-label="Search" autocomplete="off">
+    </div>
+    <div class="nav-group">
+      <a href="#/albums" data-nav="albums">Albums</a>
+      <a href="#/artists" data-nav="artists">Artists</a>
+      <a href="#/songs" data-nav="songs">Songs</a>
+      <a href="#/favorites" data-nav="favorites">Favourites</a>
+      <a href="#/playlists" data-nav="playlists">Playlists</a>
+      <a href="#/requests" data-nav="requests" id="nav-requests" hidden>Requests</a>
+    </div>
+    <div class="nav-group nav-bottom">
+      <a href="#/settings" data-nav="settings" id="nav-settings">Settings</a>
+    </div>
+  </nav>
+
+  <main id="view" class="view" tabindex="-1"></main>
+
+  <aside id="queue-panel" class="queue-panel" hidden aria-label="Up next">
+    <div class="queue-head">
+      <h2>Up next</h2>
+      <button class="button small" id="queue-clear" type="button">Clear</button>
+    </div>
+    <ol id="queue-list" class="queue-list"></ol>
+  </aside>
+
+  <footer class="player" id="player" aria-label="Player">
+    <div class="np">
+      <div class="np-art" id="np-art" title="Now Playing"></div>
+      <div class="np-text" id="np-text" title="Now Playing">
+        <div class="np-title" id="np-title">Not playing</div>
+        <div class="np-artist" id="np-artist"></div>
+      </div>
+      <button class="icon-btn" id="np-fav" type="button" aria-label="Favourite" hidden>♡</button>
+    </div>
+    <div class="controls">
+      <div class="buttons">
+        <button class="icon-btn" id="btn-shuffle" type="button" aria-label="Shuffle" title="Shuffle">⤮</button>
+        <button class="icon-btn" id="btn-prev" type="button" aria-label="Previous" title="Previous">⏮</button>
+        <button class="icon-btn play" id="btn-play" type="button" aria-label="Play" title="Play">▶</button>
+        <button class="icon-btn" id="btn-next" type="button" aria-label="Next" title="Next">⏭</button>
+        <button class="icon-btn" id="btn-repeat" type="button" aria-label="Repeat" title="Repeat">↻</button>
+      </div>
+      <div class="seek">
+        <span id="time-now">0:00</span>
+        <input id="seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Seek">
+        <span id="time-total">0:00</span>
+      </div>
+    </div>
+    <div class="extras">
+      <button class="icon-btn" id="btn-video" type="button" aria-label="Watch the music video" title="Watch the music video" hidden>🎬</button>
+      <button class="icon-btn" id="btn-queue" type="button" aria-label="Up next" title="Up next">☰</button>
+      <input id="volume" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume">
+    </div>
+  </footer>
+</div>
+
+<!-- The music video element. While a video plays it is moved to where the
+     artwork would be; otherwise it waits here, out of sight. -->
+<div id="video-park" hidden><video id="video" playsinline preload="auto"></video></div>
+
+<!-- One shared menu for track actions. -->
+<div id="menu" class="menu" hidden role="menu"></div>
+
+<div id="toast" class="toast" role="status" hidden></div>
+
+<audio id="audio" preload="auto"></audio>
+</body>
+</html>

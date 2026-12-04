@@ -1,0 +1,64 @@
+/* Shared by the home page and the web player. The palette is the apps' own
+   (ios/myTunes/Views/Theme.swift), so all of them read as one thing. */
+
+:root {
+  color-scheme: dark;
+  --accent: #fa3d6b;
+  --accent-2: #fc8c59;
+  --accent-gradient: linear-gradient(135deg, var(--accent), var(--accent-2));
+  --bg: #0e0e11;
+  --surface: #19191e;
+  --surface-raised: #25252b;
+  --text: #ffffff;
+  --text-2: rgba(255, 255, 255, 0.62);
+  --text-3: rgba(255, 255, 255, 0.38);
+  --hairline: rgba(255, 255, 255, 0.08);
+  --danger: #ff6b81;
+  --radius: 12px;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, sans-serif;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+
+body {
+  font: 15px/1.45 var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+
+a { color: var(--accent-2); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+code {
+  font: 0.92em ui-monospace, "SF Mono", Menlo, monospace;
+  background: var(--surface-raised);
+  padding: 0.1em 0.35em;
+  border-radius: 6px;
+}
+
+button, input, select { font: inherit; color: inherit; }
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 18px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.button:hover { text-decoration: none; filter: brightness(1.12); }
+.button.primary { background: var(--accent-gradient); border-color: transparent; color: #fff; }
+.button.small { padding: 6px 12px; font-size: 13px; }
+.button.disabled, .button:disabled { opacity: 0.5; cursor: default; filter: none; }
+
+:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+
+[hidden] { display: none !important; }

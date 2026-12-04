@@ -24,6 +24,7 @@ import (
 	"github.com/austinarlint/mytunes/server/internal/provider"
 	"github.com/austinarlint/mytunes/server/internal/store"
 	"github.com/austinarlint/mytunes/server/internal/video"
+	"github.com/austinarlint/mytunes/server/internal/web"
 )
 
 // APIPrefix is the versioned base path for every JSON endpoint.
@@ -259,6 +260,11 @@ func (s *Server) Handler() http.Handler {
 	api("DELETE", "/me", s.handleDeleteMe)
 	api("GET", "/me/agents", s.handleListAgents)
 	api("DELETE", "/me/agents/{id}", s.handleRevokeAgent)
+
+	// The server's own pages: the home page at /, where people download the
+	// apps and find this server's address, and the web player at /app/. Static
+	// files compiled into the binary; see internal/web.
+	web.New().Register(mux)
 
 	mux.Handle("/", s.wrap(func(w http.ResponseWriter, r *http.Request) error {
 		return apierr.NotFound("no route for %s %s", r.Method, r.URL.Path)
