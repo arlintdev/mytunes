@@ -64,7 +64,7 @@ struct SettingsView: View {
                             Label("Connected Agents", systemImage: "sparkles")
                         }
                     } footer: {
-                        Text("Let an AI agent like Claude search, request and organise your music.")
+                        Text("Let an AI agent like Claude search, add to Wanted and organise your music.")
                     }
                 }
 
@@ -141,7 +141,7 @@ struct SettingsView: View {
                         }
                         .disabled(deletingAccount)
                     } footer: {
-                        Text("Deletes your account on this server, with your playlists, favourites and requests. The music in the library stays.")
+                        Text("Deletes your account on this server, with your playlists, favourites and Wanted list. The music in the library stays.")
                     }
                 }
 
@@ -186,7 +186,7 @@ struct SettingsView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Your playlists, favourites and requests on this server are deleted for good, and you are signed out on every device.")
+                Text("Your playlists, favourites and Wanted list on this server are deleted for good, and you are signed out on every device.")
             }
             .alert(
                 "Could not delete your account",

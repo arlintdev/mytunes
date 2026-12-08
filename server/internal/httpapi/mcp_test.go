@@ -362,7 +362,8 @@ func TestMCPToolsAsAnAdult(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"library_overview", "search_library", "search_catalog", "request_music",
-		"create_playlist", "add_to_playlist", "reorder_playlist", "set_favorite", "delete_track", "find_alternatives"} {
+		"add_to_wanted", "list_wanted", "remove_from_wanted", "list_requests", "cancel_request",
+		"recommend_music", "get_mix", "create_playlist", "add_to_playlist", "reorder_playlist", "set_favorite", "delete_track", "find_alternatives"} {
 		if !names[want] {
 			t.Errorf("missing tool %s", want)
 		}
@@ -440,6 +441,47 @@ func TestMCPToolsAsAnAdult(t *testing.T) {
 		t.Error("request_music returned no request")
 	}
 
+	// The Wanted names are the same tools: what request_music added is on
+	// list_wanted, and add_to_wanted adds the next one.
+	var wanted struct {
+		Wanted struct {
+			ID int64 `json:"id"`
+		} `json:"wanted"`
+	}
+	call(t, s, "add_to_wanted", map[string]any{"ref": results.Results[1].Ref}, &wanted)
+	if wanted.Wanted.ID == 0 {
+		t.Error("add_to_wanted returned nothing")
+	}
+	var listed struct {
+		Wanted []struct {
+			ID int64 `json:"id"`
+		} `json:"wanted"`
+		Total int `json:"total"`
+	}
+	call(t, s, "list_wanted", map[string]any{}, &listed)
+	if listed.Total != 2 {
+		t.Errorf("list_wanted = %+v, want both", listed)
+	}
+	call(t, s, "remove_from_wanted", map[string]any{"id": wanted.Wanted.ID}, nil)
+
+	var recs struct {
+		TopArtists        []string `json:"top_artists"`
+		Rediscover        []any    `json:"rediscover"`
+		SuggestionsStatus string   `json:"suggestions_status"`
+	}
+	call(t, s, "recommend_music", map[string]any{}, &recs)
+	if len(recs.Rediscover) == 0 || recs.SuggestionsStatus == "" {
+		t.Errorf("recommend_music = %+v", recs)
+	}
+	var mix struct {
+		Title  string `json:"title"`
+		Tracks []any  `json:"tracks"`
+	}
+	call(t, s, "get_mix", map[string]any{"id": fmt.Sprintf("track-%d", found.Tracks[0].ID)}, &mix)
+	if len(mix.Tracks) == 0 || mix.Title != "15 Step Radio" {
+		t.Errorf("get_mix = %+v", mix)
+	}
+
 	// A bad reorder is refused with a sentence the agent can act on.
 	msg := call(t, s, "reorder_playlist", map[string]any{"playlist_id": pl.Playlist.ID, "track_ids": []int64{}}, nil)
 	if !strings.Contains(msg, "get_playlist") {
@@ -473,6 +515,7 @@ func TestMCPToolsAsAChild(t *testing.T) {
 	for name, args := range map[string]map[string]any{
 		"search_catalog":    {"query": "anything"},
 		"request_music":     {"ref": "provider:fake:album:a1"},
+		"add_to_wanted":     {"ref": "provider:fake:album:a1"},
 		"delete_track":      {"id": f.everything},
 		"find_alternatives": {"id": f.everything},
 	} {

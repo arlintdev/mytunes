@@ -74,7 +74,7 @@ The endpoint that makes the client generic. Authenticated.
 
 ### Required client behaviour
 
-1. **No providers, or none with `search`** → the Search and Requests tabs are
+1. **No providers, or none with `search`** → the Search and Wanted tabs are
    **not rendered at all**. The app is a library browser and player.
 2. **Exactly one** → a plain search field. The provider is not named beyond
    `display_name` in a subtitle.

@@ -54,6 +54,16 @@ struct ArtistDetailView: View {
                             .padding(.horizontal, 16)
                         }
                     }
+
+                    if !model.related.isEmpty {
+                        HomeRow("Fans also like") {
+                            ForEach(model.related) { other in
+                                NavigationLink(value: other) { ArtistCard(artist: other, width: 110) }
+                                    .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.top, 10)
+                    }
                 }
             }
             .padding(.bottom, 28)
@@ -66,7 +76,7 @@ struct ArtistDetailView: View {
             if model == nil { model = ArtistDetailViewModel(api: app.api, artistID: artist.id) }
             await model?.load()
         }
-        // Changed elsewhere — an agent, another device, a finished request —
+        // Changed elsewhere — an agent, another device, something Wanted arriving —
         // while this screen is open: show it. See LiveUpdates.
         .onChange(of: app.live.library) { _, _ in Task { await model?.reload() } }
     }
@@ -91,6 +101,25 @@ struct ArtistDetailView: View {
             Text("\(artist.albumCount) album\(artist.albumCount == 1 ? "" : "s") · \(artist.trackCount) tracks")
                 .font(.caption)
                 .foregroundStyle(Theme.secondaryText)
+
+            // This artist and the ones that go with them, different each time
+            // (docs/API.md §19.3). Beside the name rather than among Play and
+            // Shuffle: those play this artist; radio plays a neighbourhood.
+            if app.hasMixes {
+                Button {
+                    Task { await app.startRadio(mixID: Mix.artistRadioID(artist.id), for: artist.name) }
+                } label: {
+                    Label("Radio", systemImage: "dot.radiowaves.left.and.right")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 6)
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .tint(Theme.accent)
+                .accessibilityLabel("\(artist.name) Radio")
+                .accessibilityHint("Plays \(artist.name) and artists like them")
+                .padding(.top, 2)
+            }
         }
         .padding(.horizontal, 24)
     }

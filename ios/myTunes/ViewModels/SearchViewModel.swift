@@ -2,6 +2,15 @@
 //  SearchViewModel.swift
 //  myTunes
 //
+//  One search, two answers: what is already in the library, first, and then
+//  what a provider could fetch ("Find something new"). The library half needs
+//  nothing but the library, so Search exists on every server — on one with no
+//  provider, or for a child's account, it is simply a library search.
+//
+//  The provider half is exactly what Search always was: `results`,
+//  `hasSearched` and the source selection all describe it, and nothing about
+//  it changed except that it now shares a query with the library.
+//
 
 import Foundation
 import Observation
@@ -10,7 +19,20 @@ import Observation
 @Observable
 final class SearchViewModel {
     var query: String = ""
-    var scope: SearchScope = .all
+
+    // MARK: In your library
+
+    /// Songs in the library matching the query, as `GET /library/tracks?q=`
+    /// returns them.
+    private(set) var libraryTracks: [Track] = []
+    /// The distinct albums those songs are on, in the order they first
+    /// appear — the same grouping the web player makes.
+    private(set) var libraryAlbums: [Album] = []
+    private(set) var isSearchingLibrary = false
+    private(set) var hasSearchedLibrary = false
+    private(set) var libraryError: String?
+
+    // MARK: Find something new
 
     private(set) var results: [SearchResult] = []
     private(set) var isSearching = false
@@ -51,9 +73,9 @@ final class SearchViewModel {
         return sources.first
     }
 
-    /// The scope filter the chosen source supports. Empty means it deals in
-    /// one kind of thing and a filter would be noise.
-    var scopes: [SearchScope] { selectedSource?.searchScopes ?? [] }
+    /// Whether there is a provider half at all. With no source that can
+    /// search, Search is a library search and says nothing about providers.
+    var searchesProviders: Bool { !sources.isEmpty }
 
     /// True when the chosen source is known to be down. The library is
     /// unaffected by this, and says so on screen.
@@ -64,7 +86,7 @@ final class SearchViewModel {
 
     /// Whether this source accepts requests at all. A catalogue that cannot
     /// acquire anything is still worth searching — the results may already be
-    /// in the library — but it must not be offered a Request button.
+    /// in the library — but it must not be offered a Want button.
     var canRequest: Bool { selectedSource?.capabilities.request ?? false }
 
     /// Called whenever the app re-reads `GET /providers`.
@@ -78,12 +100,9 @@ final class SearchViewModel {
             results = []
             hasSearched = false
         }
-        // Nor can a scope the newly chosen source does not deal in.
-        let available = scopes
-        if !available.isEmpty, !available.contains(scope) {
-            scope = .all
-        } else if available.isEmpty, scope != .all {
-            scope = .all
+        if list.isEmpty {
+            results = []
+            hasSearched = false
         }
     }
 
@@ -94,9 +113,12 @@ final class SearchViewModel {
         hasSearched = false
         errorMessage = nil
         providerUnavailable = false
-        if !scopes.contains(scope) { scope = .all }
         guard !isSourceUnavailable else { return }
-        Task { await search() }
+        // Only the provider half: the library's answer does not depend on
+        // which source is picked.
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else { return }
+        Task { await searchProvider(trimmed) }
     }
 
     /// How long typing has to stop before a search starts. A provider search
@@ -114,6 +136,10 @@ final class SearchViewModel {
             hasSearched = false
             errorMessage = nil
             providerUnavailable = false
+            libraryTracks = []
+            libraryAlbums = []
+            hasSearchedLibrary = false
+            libraryError = nil
             return
         }
         searchTask = Task { [weak self] in
@@ -130,9 +156,40 @@ final class SearchViewModel {
         searchTask = Task { [weak self] in await self?.search() }
     }
 
+    /// Both halves at once. The library answers in milliseconds and a
+    /// provider can take seconds, so neither waits for the other: the library
+    /// section fills in first, and the provider's below it when it comes.
     func search() async {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        async let library: Void = searchLibrary(trimmed)
+        async let provider: Void = searchProvider(trimmed)
+        _ = await (library, provider)
+    }
+
+    func searchLibrary(_ trimmed: String) async {
+        isSearchingLibrary = true
+        libraryError = nil
+        do {
+            let page = try await api.tracks(albumID: nil, artistID: nil, query: trimmed, limit: 50, offset: 0)
+            // A newer keystroke has taken over; its answer is the one to show.
+            guard !Task.isCancelled else { return }
+            libraryTracks = page.items
+            libraryAlbums = Self.albums(in: page.items)
+            hasSearchedLibrary = true
+        } catch is CancellationError {
+        } catch {
+            guard !Task.isCancelled else { return }
+            libraryError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            hasSearchedLibrary = true
+        }
+        isSearchingLibrary = false
+    }
+
+    func searchProvider(_ trimmed: String) async {
+        // No provider that can search: this is a library search, and there is
+        // nobody to ask.
+        guard searchesProviders else { return }
         // A source the server has told us is down is not worth asking.
         guard !isSourceUnavailable else { return }
         isSearching = true
@@ -142,12 +199,14 @@ final class SearchViewModel {
             // The source's own `name`, handed back unread. Always sent when we
             // have one: the server's default provider is not necessarily the
             // one that can search.
-            results = try await api.search(
+            let found = try await api.search(
                 query: trimmed,
-                scope: scope,
-                limit: 50,
+                scope: .all,
+                limit: 25,
                 source: selectedSource?.name
             )
+            guard !Task.isCancelled else { return }
+            results = found
             hasSearched = true
         } catch is CancellationError {
         } catch let error as APIError where error.isProviderUnavailable {
@@ -155,13 +214,42 @@ final class SearchViewModel {
             results = []
             hasSearched = true
         } catch {
+            guard !Task.isCancelled else { return }
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             hasSearched = true
         }
         isSearching = false
     }
 
-    /// `POST /requests`. Optimistically flips the row to "Requested" and rolls
+    /// The albums a list of songs is on, each once, in the order the songs
+    /// first mention them. Built from the songs rather than fetched, so the
+    /// albums shown are exactly the ones the songs below came from.
+    ///
+    /// The album is a stub — an id, a title, an artist — which is all a tile
+    /// needs; the album page loads the rest, as it does for a search result
+    /// already in the library.
+    nonisolated static func albums(in tracks: [Track], limit: Int = 12) -> [Album] {
+        var seen: Set<Int> = []
+        var out: [Album] = []
+        for track in tracks where !seen.contains(track.albumID) {
+            seen.insert(track.albumID)
+            out.append(Album(
+                id: track.albumID, artistID: 0, artist: track.artist,
+                title: track.album.isEmpty ? track.title : track.album,
+                trackCount: 0, durationS: 0
+            ))
+            if out.count == limit { break }
+        }
+        return out
+    }
+
+    /// A song's heart changed from a search result: keep the row in step.
+    func favoriteChanged(_ track: Track, to favorite: Bool) {
+        guard let index = libraryTracks.firstIndex(where: { $0.id == track.id }) else { return }
+        libraryTracks[index].favorite = favorite
+    }
+
+    /// `POST /requests`. Optimistically flips the row to "Wanted" and rolls
     /// back on failure. A 409 means somebody already asked, which is a success
     /// from the user's point of view, so the row stays flipped.
     func request(_ result: SearchResult, note: String? = nil) async {
@@ -172,10 +260,10 @@ final class SearchViewModel {
         do {
             let created = try await api.createRequest(ref: result.ref, note: note)
             apply(requestID: created.id, to: result.ref)
-            lastRequestConfirmation = "Requested \(result.title)"
+            lastRequestConfirmation = "Added \(result.title) to Wanted"
         } catch let error as APIError where error.code == .conflict {
             apply(requestID: result.requestID, to: result.ref)
-            lastRequestConfirmation = "\(result.title) was already requested"
+            lastRequestConfirmation = "\(result.title) was already in Wanted"
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }

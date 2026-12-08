@@ -67,6 +67,7 @@ import dev.notdone.mytunes.data.MusicVideos
 import dev.notdone.mytunes.data.Provider
 import dev.notdone.mytunes.data.Role
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -116,10 +117,14 @@ fun SettingsScreen(onBack: () -> Unit, onFamily: () -> Unit, onAgents: () -> Uni
     LaunchedEffect(api, generation) {
         refreshing = true
         try {
-            val h = async { api.health() }
-            val p = async { api.providers() }
-            val u = async { runCatching { api.refreshMe() } }
-            health = h.await(); providers = p.await(); u.await()
+            // In a scope of their own: a failed async would otherwise cancel
+            // this effect and crash the app, past the catch below.
+            coroutineScope {
+                val h = async { api.health() }
+                val p = async { api.providers() }
+                val u = async { runCatching { api.refreshMe() } }
+                health = h.await(); providers = p.await(); u.await()
+            }
             serverError = null
         } catch (e: ApiException) {
             serverError = e.message
@@ -167,7 +172,7 @@ fun SettingsScreen(onBack: () -> Unit, onFamily: () -> Unit, onAgents: () -> Uni
 
                 HorizontalDivider(color = Palette.hairline, modifier = Modifier.padding(top = 8.dp))
                 LinkRow(Icons.Outlined.AutoAwesome, "Connected Agents", onClick = onAgents)
-                Footnote("Let an AI agent like Claude search, request and organise your music.")
+                Footnote("Let an AI agent like Claude search, add to Wanted and organise your music.")
 
                 SectionLabel("Playback", Modifier.padding(top = 12.dp))
                 Row(
@@ -264,7 +269,7 @@ fun SettingsScreen(onBack: () -> Unit, onFamily: () -> Unit, onAgents: () -> Uni
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete your account?") },
-            text = { Text("Your playlists, favourites and requests on this server are deleted for good, and you are signed out on every device.") },
+            text = { Text("Your playlists, favourites and Wanted list on this server are deleted for good, and you are signed out on every device.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
@@ -310,7 +315,7 @@ fun ConnectedAgentsScreen(onBack: () -> Unit) {
                 }
                 Footnote(
                     "Add this address as a connector in Claude or another MCP client. It will open a myTunes sign-in page; " +
-                        "once you allow it, the agent can search, request and organise music as you, with what your account can do.",
+                        "once you allow it, the agent can search, add to Wanted and organise music as you, with what your account can do.",
                 )
                 SectionLabel("Connected", Modifier.padding(top = 12.dp))
                 error?.let { Footnote(it) }

@@ -22,8 +22,8 @@ data class User(
 
 enum class Role(val wire: String, val title: String, val summary: String) {
     Admin("admin", "Admin", "Everything, plus creating accounts and sharing music."),
-    Member("member", "Adult", "The whole library. Can search, request and delete."),
-    Child("child", "Child", "Only music you share with them. Cannot search, request or delete.");
+    Member("member", "Adult", "The whole library. Can search, add to Wanted and delete."),
+    Child("child", "Child", "Only music you share with them. Cannot search, add to Wanted or delete.");
 
     companion object {
         fun from(wire: String?) = entries.firstOrNull { it.wire == wire }
@@ -143,6 +143,7 @@ data class SearchResult(
 @Serializable
 data class SearchResponse(val results: List<SearchResult> = emptyList())
 
+/** A Wanted item (§4). The wire type is still a Request: only the name changed. */
 @Serializable
 data class MusicRequest(
     val id: Long,
@@ -183,7 +184,14 @@ data class ProvidersResponse(
 
 /** `GET /sync` (§17): one opaque fingerprint per area, compared only for equality. */
 @Serializable
-data class SyncFingerprints(val library: String? = null)
+data class SyncFingerprints(
+    val library: String? = null,
+    val playlists: String? = null,
+    val favorites: String? = null,
+    val requests: String? = null,
+    /** `requests` under its new name; only a server that has `/wanted` sends it (§4). */
+    val wanted: String? = null,
+)
 
 @Serializable
 data class ServerErrorEnvelope(val error: ServerErrorBody)
@@ -291,3 +299,86 @@ data class PlaybackTransfer(
 
 @Serializable
 data class DevicesResponse(val devices: List<PlaybackDevice> = emptyList())
+
+// MARK: Home, mixes and recommendations (§19)
+
+/** `GET /home`. Every list may be empty, and the app hides a row whose list is. */
+@Serializable
+data class Home(
+    @SerialName("favorites_count") val favoritesCount: Int = 0,
+    @SerialName("recently_played") val recentlyPlayed: List<Album> = emptyList(),
+    @SerialName("jump_back_in") val jumpBackIn: List<Album> = emptyList(),
+    val mixes: List<Mix> = emptyList(),
+    @SerialName("top_artists") val topArtists: List<Artist> = emptyList(),
+    /** "Because you listen to …"; null when there is not enough to say. */
+    @SerialName("fans_also_like") val fansAlsoLike: FansAlsoLike? = null,
+    val rediscover: List<RecAlbum> = emptyList(),
+    @SerialName("recently_added") val recentlyAdded: List<Album> = emptyList(),
+    val suggestions: List<Suggestion> = emptyList(),
+    @SerialName("suggestions_status") val suggestionsStatus: String = SuggestionsStatus.READY,
+    val wanted: List<MusicRequest> = emptyList(),
+    @SerialName("wanted_open") val wantedOpen: Int = 0,
+)
+
+@Serializable
+data class FansAlsoLike(val artist: Artist, val items: List<Artist> = emptyList())
+
+/** A mix of library songs (§19.3), made for this account. */
+@Serializable
+data class Mix(
+    val id: String,
+    /** `daily`, `on_repeat`, `forgotten`, `fresh`, `discover`, `artist_radio` or `track_radio`; anything else is drawn like `daily`. */
+    val kind: String = "daily",
+    val title: String,
+    val subtitle: String? = null,
+    /** Up to four album covers, for a collage. */
+    @SerialName("art_urls") val artUrls: List<String> = emptyList(),
+    @SerialName("track_count") val trackCount: Int = 0,
+) {
+    companion object {
+        fun artistRadio(artistId: Long) = "artist-$artistId"
+        fun trackRadio(trackId: Long) = "track-$trackId"
+    }
+}
+
+@Serializable
+data class MixDetail(val mix: Mix, val tracks: List<Track> = emptyList())
+
+/** An album worth coming back to (§19.5): an Album with a line saying why. */
+@Serializable
+data class RecAlbum(
+    val id: Long,
+    @SerialName("artist_id") val artistId: Long? = null,
+    val artist: String = "",
+    val title: String,
+    val year: Int? = null,
+    @SerialName("art_url") val artUrl: String? = null,
+    val reason: String? = null,
+)
+
+/** Music not in the library, by an artist who is (§19.6): a search result and the artist it was found through. */
+@Serializable
+data class Suggestion(
+    val ref: String,
+    val type: String = "album",
+    val title: String,
+    val artist: String? = null,
+    val year: Int? = null,
+    @SerialName("art_url") val artUrl: String? = null,
+    val requested: Boolean = false,
+    val because: String? = null,
+)
+
+@Serializable
+data class SuggestionsPage(
+    val items: List<Suggestion> = emptyList(),
+    val total: Int = 0,
+    val status: String = SuggestionsStatus.READY,
+)
+
+/** `status` on suggestions (§19.6). Anything unrecognised is taken as `ready`. */
+object SuggestionsStatus {
+    const val READY = "ready"
+    const val PENDING = "pending"
+    const val UNAVAILABLE = "unavailable"
+}

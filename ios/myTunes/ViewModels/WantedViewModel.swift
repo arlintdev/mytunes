@@ -1,17 +1,21 @@
 //
-//  RequestsViewModel.swift
+//  WantedViewModel.swift
 //  myTunes
+//
+//  The Wanted list. Its items are `MusicRequest`s and the endpoints are the
+//  `/requests` ones: the server answers to both names (docs/API.md §4), and
+//  the older one is the one every myTunes server has.
 //
 
 import Foundation
 import Observation
 import OSLog
 
-private let log = Logger(subsystem: "dev.notdone.mytunes", category: "requests")
+private let log = Logger(subsystem: "dev.notdone.mytunes", category: "wanted")
 
 @MainActor
 @Observable
-final class RequestsViewModel {
+final class WantedViewModel {
     private(set) var requests: [MusicRequest] = []
     private(set) var isLoading = false
     private(set) var errorMessage: String?

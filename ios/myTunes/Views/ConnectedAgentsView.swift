@@ -51,7 +51,7 @@ struct ConnectedAgentsView: View {
                 } footer: {
                     Text(
                         "Add this address as a connector in Claude or another MCP client. It will open a "
-                        + "myTunes sign-in page; once you allow it, the agent can search, request and organise "
+                        + "myTunes sign-in page; once you allow it, the agent can search, add to Wanted and organise "
                         + "music as you, with what your account can do."
                     )
                 }

@@ -104,7 +104,26 @@ fetches one on login, caches it, and refreshes it when a media request returns
 
 ---
 
-## 4. Search and requests
+## 4. Search and Wanted
+
+**Wanted** is the list of music a person wants that is not in the library yet.
+It was called *requests*; the apps now say Wanted, and the API has both names.
+`/wanted` and `/requests` are the same endpoints with the same bodies and
+responses — including the `requests` key in the list response and the
+`requested`/`request_id` fields on search results — so an app from before the
+rename keeps working unchanged against a newer server. New clients use
+`/wanted`. Stored data did not change: a Wanted item is a Request object.
+
+| Wanted | older name |
+|---|---|
+| `POST /wanted` | `POST /requests` |
+| `GET /wanted` | `GET /requests` |
+| `DELETE /wanted/{id}` | `DELETE /requests/{id}` |
+| `GET /wanted/{id}/art` | `GET /requests/{id}/art` |
+| `GET /sync` → `wanted` | `GET /sync` → `requests` (always equal) |
+| MCP `add_to_wanted`, `list_wanted`, `remove_from_wanted` | `request_music`, `list_requests`, `cancel_request` |
+
+The sections below use the older paths, which are the same thing.
 
 ### `GET /search?q=<query>&type=<artist|album|video|all>&limit=<n>`
 Proxies to the active provider. `limit` defaults to 25, max 100.
@@ -1371,8 +1390,9 @@ the catalog, request or delete.
 | `search_library`, `list_albums`, `get_album`, `list_artists` | Browsing. |
 | `list_favorites`, `set_favorite` | This account's favourites. |
 | `list_playlists`, `get_playlist`, `create_playlist`, `add_to_playlist`, `remove_from_playlist`, `rename_playlist`, `reorder_playlist`, `delete_playlist` | This account's playlists; shared ones are read-only. |
-| `search_catalog`, `request_music`, `list_requests`, `cancel_request` | Getting new music. |
-| `find_alternatives` | A better copy of a track, swapped in via `request_music`'s `replaces_track_id`. |
+| `search_catalog`, `add_to_wanted`, `list_wanted`, `remove_from_wanted` | Getting new music (§4). `request_music`, `list_requests` and `cancel_request` are the same three tools under their names from before Wanted, kept so existing setups keep working. |
+| `recommend_music`, `get_mix` | What to listen to, from the library and this account's listening (§19): albums to rediscover, mixes and radio, and music by artists they play that is not in the library yet. |
+| `find_alternatives` | A better copy of a track, swapped in via `add_to_wanted`'s `replaces_track_id`. |
 | `delete_track`, `delete_album` | To the trash, recoverable for 30 days — but gone from the library for everyone. Marked destructive, so clients ask before calling. |
 
 Results are compact on purpose: every byte a tool returns is spent from the
@@ -1447,7 +1467,9 @@ because the issuer and the resource are named by it.
 
 ## 17. Noticing changes
 
-`GET /api/v1/sync` → `{"library": "…", "playlists": "…", "favorites": "…", "requests": "…"}`
+`GET /api/v1/sync` → `{"library": "…", "playlists": "…", "favorites": "…", "requests": "…", "wanted": "…"}`
+
+`wanted` is `requests` under its new name (§4) and always equal to it.
 
 An opaque fingerprint per area, as the caller sees it. Clients poll it — the
 apps every 15 seconds and on returning to the foreground — and reload only the
@@ -1554,3 +1576,159 @@ Modelled on the big streaming services:
   does going to the background: a video nobody is looking at is data spent
   for nothing.
 - Offline copies are audio only.
+
+## 19. Home, mixes and recommendations
+
+A home screen in the spirit of the big streaming services, made only from what
+the server already knows: this household's library, each account's play history
+(`POST /history`, §6), favourites and playlists. There is no outside metadata
+service — no genres, no audio analysis, no one else's listening. The one thing
+that reaches outside is **suggestions**: music by artists you play that is not in
+the library, found through the configured provider's search, ready to add to
+Wanted in one tap.
+
+Every list respects the account's visibility (§14): a child's home screen is
+made of shared music, and has no suggestions and no Wanted.
+
+### 19.1 Cost on a large library
+
+Nothing here scans the library or a person's whole history. The server reads a
+fixed window of the newest rows (the last 10,000 plays, the last 2,000
+favourites) through indexes, samples the album id range with index probes to
+find music never played, and loads the rest by id. The result is cached per
+account until that account plays something new, a favourite changes, a scan
+adds or removes albums, the day turns over, or 15 minutes pass. "Fans also
+like" is a household graph rebuilt at most every six hours from the newest
+20,000 plays and playlist entries. Suggestions are provider searches run in the
+background, two at a time, and cached per artist for a day; a request never
+waits for one.
+
+### 19.2 `GET /api/v1/home`
+
+→ `200`. Every list is present and may be empty; a client hides a row whose list
+is empty, and must ignore keys it does not know.
+
+```json
+{
+  "generated_at": "2026-12-07T18:00:00Z",
+  "favorites_count": 128,
+  "recently_played": [ Album ],
+  "jump_back_in": [ Album ],
+  "mixes": [ Mix ],
+  "top_artists": [ Artist ],
+  "fans_also_like": { "artist": Artist, "items": [ Artist ] },
+  "rediscover": [ RecAlbum ],
+  "recently_added": [ Album ],
+  "suggestions": [ Suggestion ],
+  "suggestions_status": "ready",
+  "wanted": [ Request ],
+  "wanted_open": 3
+}
+```
+
+| key | what |
+|---|---|
+| `favorites_count` | for a Liked Songs tile, which opens `GET /library/favorites` |
+| `recently_played` | the newest distinct albums played, up to 8 — the tile grid under the greeting |
+| `jump_back_in` | the next albums back in history, up to 12 |
+| `mixes` | "Made for you" (§19.3) |
+| `top_artists` | who this account plays most, recent plays weighted higher, up to 10. Empty until there is history |
+| `fans_also_like` | "Because you listen to *artist*": artists that go with one of the top three, rotating daily. `null` when there is not enough to say |
+| `rediscover` | the first page of §19.5 |
+| `recently_added` | the newest albums in the library, up to 12 |
+| `suggestions`, `suggestions_status` | the first page of §19.6 and its status |
+| `wanted`, `wanted_open` | open Wanted items (not available, failed or cancelled), newest first, up to 10; and how many are open in all |
+
+The greeting ("Good evening") is the client's: only it knows the person's time
+of day.
+
+### 19.3 Mixes
+
+```json
+{
+  "id": "daily-1",
+  "kind": "daily",
+  "title": "Daily Mix 1",
+  "subtitle": "Radiohead, Portishead, Massive Attack and more",
+  "art_urls": ["/api/v1/albums/12/art", "/api/v1/albums/40/art"],
+  "track_count": 50
+}
+```
+
+`art_urls` holds up to four album covers for a collage; draw one if there is
+only one. `kind` is one of the values below, and **a client must treat an
+unknown kind like `daily`**.
+
+| kind | id | what |
+|---|---|---|
+| `daily` | `daily-1` … `daily-6` | built around one of your top artists and the artists that go with it; new each day |
+| `on_repeat` | `on-repeat` | most played in the last 30 days |
+| `forgotten` | `forgotten` | played a lot or favourited, not heard for two months |
+| `fresh` | `fresh` | unplayed songs from albums added in the last 30 days |
+| `discover` | `discover` | songs in the library never played, leaning to artists you like; new each week |
+| `artist_radio` | `artist-<artist id>` | an artist and the artists that go with it; different each time |
+| `track_radio` | `track-<track id>` | artist radio that starts with that song |
+
+A mix appears on the home screen only when it has at least 5 songs. Radio is
+not on the home screen; the apps offer it on artist pages and track menus.
+
+### 19.4 `GET /api/v1/mixes/{id}`
+
+→ `200` `{"mix": Mix, "tracks": [ Track ]}`, tracks in play order. A daily or
+home mix is the one the home screen described, for the whole day. → `404` for an
+id that is not a mix for this account (including a home mix that has dropped
+below five songs).
+
+### 19.5 `GET /api/v1/recommendations/rediscover?limit=&offset=`
+
+→ `200` `{"items": [ RecAlbum ], "total": n}`. Albums in the library worth coming
+back to, best first: ones played a lot but not for a month or more, ones holding
+favourites that have not been played lately, and ones never played — by artists
+you like first, then from anywhere. A RecAlbum is an Album with one more key:
+
+```json
+{ "id": 12, "title": "Mezzanine", "artist": "Massive Attack", …, "reason": "You played this 14 times, last in March 2026" }
+```
+
+`reason` is a short line for a person; show it as the subtitle.
+
+### 19.6 `GET /api/v1/recommendations/suggestions?limit=&offset=`
+
+→ `200` `{"items": [ Suggestion ], "total": n, "status": "ready"}`. Music not in
+the library, by artists you play. A Suggestion is a search result (§4) with one
+more key, `because`: the library artist it was found through. Add one to Wanted
+with `POST /wanted {"ref": "…"}`; it then leaves this list.
+
+`status`:
+
+| status | meaning |
+|---|---|
+| `ready` | every lookup has finished |
+| `pending` | lookups are running in the background; ask again in a few seconds (the apps retry once, after about 5 seconds) |
+| `unavailable` | nothing will be suggested: a child account, or no provider here can search. Hide the row |
+
+Suggestions need history: with no plays and no favourites the list is empty and
+`ready`.
+
+### 19.7 `GET /api/v1/library/artists/{id}/related?limit=`
+
+→ `200` `{"items": [ Artist ], "total": n}`, up to 20, best first. "Fans also
+like" for an artist page: artists this household listens to in the same
+sittings (plays with no gap over 30 minutes) or files into the same playlists,
+normalised so the most played artist in the house is not related to everyone.
+Empty for an artist nobody has played alongside anything yet.
+
+### 19.8 What the apps do
+
+- **Home** is the first tab and where the app opens. Library, Search, Wanted and
+  Playlists keep their tabs.
+- The greeting and the tile grid: Liked Songs first when there are favourites,
+  then `recently_played`. A tile plays or opens its album.
+- Then, each row hidden when empty: Made for you (mixes), Jump back in, Your top
+  artists, Because you listen to …, Rediscover (with *See all* paging
+  §19.5), You might like (each with a one-tap **Want** button; hidden when
+  `unavailable`), Recently added, and Wanted (open items with their progress,
+  linking to the Wanted tab).
+- Artist pages get a **Radio** button (`artist-<id>`) and a Fans also like row
+  (§19.7). Track menus get **Start radio** (`track-<id>`).
+

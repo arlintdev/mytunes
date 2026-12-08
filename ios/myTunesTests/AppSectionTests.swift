@@ -31,15 +31,30 @@ final class AppSectionTests: XCTestCase {
 
     // MARK: - A server with no providers
 
-    func testAServerThatCannotSearchHasNeitherSearchNorRequests() {
+    func testAServerThatCannotSearchHasALibrarySearchButNoWanted() {
         let available = sections(canSearch: false, hasQueue: false)
 
-        XCTAssertEqual(available, [.library, .playlists])
-        XCTAssertFalse(available.contains(.search))
-        XCTAssertFalse(available.contains(.requests))
+        // Search is a library search there — a child's account, or a server
+        // with no providers, still wants to find a song it already has.
+        XCTAssertEqual(available, [.home, .library, .search, .playlists])
+        XCTAssertFalse(available.contains(.wanted))
     }
 
-    func testTheLibraryAndPlaylistsAreAlwaysThere() {
+    func testHomeIsFirstAndAlwaysThere() {
+        // Home is where the app opens (docs/API.md §19.8), so it has to exist
+        // under every condition — including a server with no providers, where
+        // it is made of the library alone.
+        for canSearch in [true, false] {
+            for hasQueue in [true, false] {
+                XCTAssertEqual(
+                    sections(canSearch: canSearch, hasQueue: hasQueue).first, .home,
+                    "home not first with canSearch=\(canSearch) hasQueue=\(hasQueue)"
+                )
+            }
+        }
+    }
+
+    func testTheLibrarySearchAndPlaylistsAreAlwaysThere() {
         // Every combination of conditions there is.
         for canSearch in [true, false] {
             for hasQueue in [true, false] {
@@ -47,6 +62,10 @@ final class AppSectionTests: XCTestCase {
                 XCTAssertTrue(
                     available.contains(.library),
                     "library missing with canSearch=\(canSearch) hasQueue=\(hasQueue)"
+                )
+                XCTAssertTrue(
+                    available.contains(.search),
+                    "search missing with canSearch=\(canSearch) hasQueue=\(hasQueue)"
                 )
                 XCTAssertTrue(
                     available.contains(.playlists),
@@ -58,24 +77,23 @@ final class AppSectionTests: XCTestCase {
 
     // MARK: - A server that can search
 
-    func testSearchAndRequestsArriveTogether() {
+    func testWantedArrivesWithAProviderThatCanSearch() {
         let available = sections(canSearch: true, hasQueue: false)
 
-        XCTAssertEqual(available, [.library, .search, .requests, .playlists])
+        XCTAssertEqual(available, [.home, .library, .search, .wanted, .playlists])
     }
 
-    func testRequestsNeverExistsWithoutSearch() {
-        // They are two halves of one capability: you request what a search
-        // found. A Requests screen on a server that cannot search would list
-        // nothing and offer nothing.
-        XCTAssertEqual(
-            AppSection.requests.exists(under: .init(canSearch: false, hasQueue: true)),
-            AppSection.search.exists(under: .init(canSearch: false, hasQueue: true))
-        )
-        XCTAssertEqual(
-            AppSection.requests.exists(under: .init(canSearch: true, hasQueue: true)),
-            AppSection.search.exists(under: .init(canSearch: true, hasQueue: true))
-        )
+    func testWantedExistsExactlyWhenAProviderCanSearch() {
+        // You want what a provider's search found. A Wanted screen on a
+        // server that cannot search would list nothing and offer nothing.
+        XCTAssertFalse(AppSection.wanted.exists(under: .init(canSearch: false, hasQueue: true)))
+        XCTAssertTrue(AppSection.wanted.exists(under: .init(canSearch: true, hasQueue: true)))
+    }
+
+    func testTheWantedSectionSaysWanted() {
+        // Renamed from Requests; the person never reads the old word.
+        XCTAssertEqual(AppSection.wanted.title, "Wanted")
+        XCTAssertFalse(AppSection.allCases.contains { $0.title == "Requests" })
     }
 
     // MARK: - The queue
@@ -88,7 +106,7 @@ final class AppSectionTests: XCTestCase {
     func testEverythingAtOnce() {
         XCTAssertEqual(
             sections(canSearch: true, hasQueue: true),
-            [.library, .search, .requests, .playlists, .queue]
+            [.home, .library, .search, .wanted, .playlists, .queue]
         )
     }
 

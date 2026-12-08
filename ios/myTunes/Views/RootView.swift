@@ -63,49 +63,66 @@ private struct LaunchView: View {
 
 struct SignedInView: View {
     @Environment(AppModel.self) private var app
-    @State private var selection: TabIdentifier = .library
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    // Home is where the app opens (docs/API.md §19.8).
+    @State private var selection: TabIdentifier = .home
     @State private var showingNowPlaying = false
     @State private var showingDevices = false
     // Held here so a rebuild of the tab tree (which happens once, when the
     // mini player first appears) does not throw away where the user was.
+    @State private var homePath = NavigationPath()
     @State private var libraryPath = NavigationPath()
     @State private var searchPath = NavigationPath()
-    @State private var requestsPath = NavigationPath()
+    @State private var wantedPath = NavigationPath()
     @State private var playlistsPath = NavigationPath()
     @State private var queuePath = NavigationPath()
 
     enum TabIdentifier: Hashable {
-        case library, search, requests, playlists, queue
+        case home, library, search, wanted, playlists, queue
     }
 
-    /// The queue is a tab only when there is a queue.
+    /// The queue is a tab only when there is a queue, and room for it.
     ///
-    /// Same rule as Search and Requests above: when there is nothing to show,
+    /// Same rule as Wanted above: when there is nothing to show,
     /// the tab is **not constructed** rather than hidden or disabled. An empty
-    /// Queue tab would be a permanent fifth item in the bottom bar whose only
+    /// Queue tab would be a permanent extra item in the bottom bar whose only
     /// content is the words "nothing queued".
-    private var hasQueue: Bool { !app.player.queue.isEmpty }
+    ///
+    /// Room: an iPhone tab bar holds five before iOS folds the rest into a
+    /// More tab, and Home, Library, Search, Wanted and Playlists are already
+    /// five. There the queue stays where it also always is — the Now Playing
+    /// screen's queue sheet — rather than pushing Playlists behind "More".
+    /// A regular-width iPad has room, and a server without Wanted leaves it.
+    private var hasQueue: Bool {
+        guard !app.player.queue.isEmpty else { return false }
+        return horizontalSizeClass == .regular || !app.canSearch
+    }
 
     var body: some View {
         TabView(selection: $selection) {
+            Tab("Home", systemImage: "house", value: TabIdentifier.home) {
+                HomeView(path: $homePath, openWanted: { selection = .wanted })
+            }
             Tab("Library", systemImage: "square.stack", value: TabIdentifier.library) {
                 LibraryView(path: $libraryPath)
             }
-            // Searching and requesting exist only because some provider on
-            // this server can do them. With none that can, these two tabs are
-            // never constructed — not hidden, not disabled, not present. A
-            // myTunes server with no providers is a personal media server and
-            // its client, and this is the app being exactly that: a complete
-            // library browser and player with nothing missing from it.
+            // Search searches the library on every server; on one with a
+            // provider that can search it also finds something new.
+            Tab("Search", systemImage: "magnifyingglass", value: TabIdentifier.search) {
+                SearchView(path: $searchPath)
+            }
+            // Wanting exists only because some provider on this server can
+            // search. With none that can, this tab is never constructed — not
+            // hidden, not disabled, not present. A myTunes server with no
+            // providers is a personal media server and its client, and this is
+            // the app being exactly that: a complete library browser and player
+            // with nothing missing from it.
             //
             // Nothing here names a provider or asks which one it is; the only
             // question is whether any of them reported `search`.
             if app.canSearch {
-                Tab("Search", systemImage: "magnifyingglass", value: TabIdentifier.search) {
-                    SearchView(path: $searchPath)
-                }
-                Tab("Requests", systemImage: "arrow.down.circle", value: TabIdentifier.requests) {
-                    RequestsView(path: $requestsPath)
+                Tab("Wanted", systemImage: "arrow.down.circle", value: TabIdentifier.wanted) {
+                    WantedView(path: $wantedPath)
                 }
             }
             Tab("Playlists", systemImage: "music.note.list", value: TabIdentifier.playlists) {
@@ -122,13 +139,13 @@ struct SignedInView: View {
         // often than a provider disappears — it happens every time playback
         // runs out — so this is the common case, not the defensive one.
         .onChange(of: app.canSearch) { _, canSearch in
-            if !canSearch, selection == .search || selection == .requests {
-                selection = .library
+            if !canSearch, selection == .wanted {
+                selection = .home
             }
         }
         .onChange(of: hasQueue) { _, queued in
             if !queued, selection == .queue {
-                selection = .library
+                selection = .home
                 // The path goes too: a destination pushed from the queue is
                 // reachable from Library, but coming back to a stack that was
                 // built under a tab that no longer exists is not a state

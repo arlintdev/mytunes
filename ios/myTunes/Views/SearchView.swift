@@ -2,9 +2,15 @@
 //  SearchView.swift
 //  myTunes
 //
-//  Searches the server (which proxies the active provider) and lets the user
-//  request anything that is neither already in the library nor already
-//  requested, so a duplicate is never offered.
+//  One search over two places. "In your library" comes first — the albums
+//  and songs you already have — and then "Find something new": the server's
+//  provider search, where anything neither in the library nor already wanted
+//  can be added to Wanted, so a duplicate is never offered.
+//
+//  The kinds filter (All / Artists / Albums) that used to sit above the
+//  results is gone: with the library first, one list answers the question,
+//  and a filter that applied to only half of it read as if it applied to all. The wire calls it a request
+//  (`requested`, `request_id`); the person reads "Want" and "Wanted".
 //
 
 import SwiftUI
@@ -41,106 +47,24 @@ struct SearchView: View {
 
     @ViewBuilder
     private func content(_ model: SearchViewModel) -> some View {
+        let trimmed = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
         List {
-            // More than one source that can search: offer a choice, built
-            // entirely from what the server sent. With exactly one there is no
-            // selector — the search field is the whole UI.
-            //
-            // The kinds filter sits beside it, in the list. The system's
-            // `.searchScopes` bar is drawn over the list's first rows once the
-            // search field is active, so it covered this very selector.
-            if model.showsSourceSelector || !model.scopes.isEmpty {
-                Section {
-                    if model.showsSourceSelector {
-                        SourceSelector(model: model)
-                    }
-                    if !model.scopes.isEmpty {
-                        ScopePicker(model: model)
-                            .listRowSeparator(.hidden)
-                    }
-                }
-                .listRowBackground(Theme.background)
-                .listRowSeparator(.hidden)
-            }
-
-            // A source that is down is a fact about that source. Said plainly,
-            // and said here rather than anywhere near the library.
-            if let source = model.selectedSource, !source.healthy {
+            if trimmed.count < 2 {
                 Section {
                     EmptyStateView(
-                        icon: "antenna.radiowaves.left.and.right.slash",
-                        title: "\(source.displayName) is unavailable",
-                        message: "The server cannot reach this source right now. Your library is unaffected — everything you already have still plays."
+                        icon: model.searchesProviders ? "sparkle.magnifyingglass" : "magnifyingglass",
+                        title: "Search",
+                        message: model.searchesProviders
+                            ? "Search your library, or find something new — tap Want on anything you don't already have, and the server will go and get it."
+                            : "Search your library by artist, album or song."
                     )
-                }
-                .listRowBackground(Theme.background)
-                .listRowSeparator(.hidden)
-            } else if let error = model.errorMessage {
-                Section {
-                    InlineErrorView(message: error) { Task { await model.search() } }
-                }
-                .listRowBackground(Theme.background)
-                .listRowSeparator(.hidden)
-            } else if model.providerUnavailable {
-                Section {
-                    EmptyStateView(
-                        icon: "antenna.radiowaves.left.and.right.slash",
-                        title: "Provider unavailable",
-                        message: "The server could not reach its music provider. Your library is unaffected — you can still play everything you already have.",
-                        actionTitle: "Try Again",
-                        action: { Task { await model.search() } }
-                    )
-                }
-                .listRowBackground(Theme.background)
-                .listRowSeparator(.hidden)
-            } else if model.results.isEmpty {
-                Section {
-                    if model.isSearching {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text("Searching…").foregroundStyle(Theme.secondaryText)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 30)
-                    } else if model.hasSearched {
-                        EmptyStateView(
-                            icon: "magnifyingglass",
-                            title: "No results",
-                            message: "Nothing matched “\(model.query)”. Try the artist's name on its own."
-                        )
-                    } else {
-                        EmptyStateView(
-                            icon: "sparkle.magnifyingglass",
-                            title: "Find something new",
-                            message: "Search by artist or album. Anything you don't already have can be requested, and the server will go and get it."
-                        )
-                    }
                 }
                 .listRowBackground(Theme.background)
                 .listRowSeparator(.hidden)
             } else {
-                Section {
-                    ForEach(model.results) { result in
-                        SearchResultRow(
-                            result: result,
-                            isSubmitting: model.isSubmitting(result),
-                            canRequest: model.canRequest,
-                            onRequest: {
-                                Task {
-                                    await model.request(result)
-                                    if let message = model.lastRequestConfirmation {
-                                        showToast(message)
-                                        model.lastRequestConfirmation = nil
-                                    }
-                                }
-                            }
-                        )
-                        .listRowBackground(Theme.background)
-                        .listRowSeparatorTint(Theme.hairline)
-                    }
-                } header: {
-                    Text("\(model.results.count) result\(model.results.count == 1 ? "" : "s")")
-                        .foregroundStyle(Theme.tertiaryText)
+                librarySection(model)
+                if model.searchesProviders {
+                    providerSection(model)
                 }
             }
         }
@@ -148,14 +72,171 @@ struct SearchView: View {
         .scrollContentBackground(.hidden)
         .librarySearchable(
             text: Binding(get: { model.query }, set: { model.query = $0 }),
-            prompt: model.showsSourceSelector
-                ? "Search \(model.selectedSource?.displayName ?? "")"
-                : "Search",
+            prompt: model.searchesProviders ? "Artists, albums, songs" : "Search your library",
             alwaysVisible: true
         )
         .onChange(of: model.query) { _, _ in model.queryChanged() }
         .onSubmit(of: .search) { model.submit() }
         .animation(.easeInOut(duration: 0.2), value: model.results)
+        .animation(.easeInOut(duration: 0.2), value: model.libraryTracks)
+    }
+
+    // MARK: In your library
+
+    /// What is already here comes first: the albums the matching songs are
+    /// on, as a shelf, then the songs. Playing one queues the rest of the
+    /// list, like every other list of songs in the app.
+    @ViewBuilder
+    private func librarySection(_ model: SearchViewModel) -> some View {
+        Section {
+            if let error = model.libraryError {
+                InlineErrorView(message: error) { model.submit() }
+                    .listRowBackground(Theme.background)
+                    .listRowSeparator(.hidden)
+            } else if model.libraryTracks.isEmpty {
+                Group {
+                    if model.isSearchingLibrary || !model.hasSearchedLibrary {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("Searching your library…").foregroundStyle(Theme.secondaryText)
+                        }
+                    } else {
+                        Text("Nothing in your library matches “\(model.query)”.")
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+                }
+                .font(.subheadline)
+                .padding(.vertical, 6)
+                .listRowBackground(Theme.background)
+                .listRowSeparator(.hidden)
+            } else {
+                if !model.libraryAlbums.isEmpty {
+                    ScrollView(.horizontal) {
+                        LazyHStack(alignment: .top, spacing: 14) {
+                            ForEach(model.libraryAlbums) { album in
+                                AlbumCardLink(album: album)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 4)
+                    }
+                    .scrollIndicators(.hidden)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Theme.background)
+                    .listRowSeparator(.hidden)
+                }
+                let tracks = model.libraryTracks
+                ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                    TrackRow(
+                        track: track,
+                        showsArtwork: true,
+                        showsAlbum: true,
+                        isCurrent: app.player.currentTrack?.id == track.id,
+                        onPlay: { app.player.play(tracks, startingAt: index, source: "Search") },
+                        onToggleFavorite: {
+                            Task {
+                                if await app.setFavorite(track, to: !track.favorite) {
+                                    model.favoriteChanged(track, to: !track.favorite)
+                                }
+                            }
+                        }
+                    )
+                    .listRowBackground(Theme.background)
+                    .listRowSeparatorTint(Theme.hairline)
+                }
+            }
+        } header: {
+            sectionHeader("In your library")
+        }
+    }
+
+    // MARK: Find something new
+
+    @ViewBuilder
+    private func providerSection(_ model: SearchViewModel) -> some View {
+        Section {
+            // More than one source that can search: offer a choice, built
+            // entirely from what the server sent. With exactly one there is no
+            // selector. It sits in this section because it chooses only what
+            // this section searches; the library has one answer.
+            if model.showsSourceSelector {
+                SourceSelector(model: model)
+                    .listRowBackground(Theme.background)
+                    .listRowSeparator(.hidden)
+            }
+
+            // A source that is down is a fact about that source. Said plainly,
+            // and said here rather than anywhere near the library.
+            if let source = model.selectedSource, !source.healthy {
+                EmptyStateView(
+                    icon: "antenna.radiowaves.left.and.right.slash",
+                    title: "\(source.displayName) is unavailable",
+                    message: "The server cannot reach this source right now. Your library is unaffected — everything you already have still plays."
+                )
+                .listRowBackground(Theme.background)
+                .listRowSeparator(.hidden)
+            } else if let error = model.errorMessage {
+                InlineErrorView(message: error) { model.submit() }
+                    .listRowBackground(Theme.background)
+                    .listRowSeparator(.hidden)
+            } else if model.providerUnavailable {
+                EmptyStateView(
+                    icon: "antenna.radiowaves.left.and.right.slash",
+                    title: "Provider unavailable",
+                    message: "The server could not reach its music provider. Your library is unaffected — you can still play everything you already have.",
+                    actionTitle: "Try Again",
+                    action: { model.submit() }
+                )
+                .listRowBackground(Theme.background)
+                .listRowSeparator(.hidden)
+            } else if model.results.isEmpty {
+                Group {
+                    if model.isSearching || !model.hasSearched {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("Searching…").foregroundStyle(Theme.secondaryText)
+                        }
+                    } else {
+                        Text("Nothing new matched “\(model.query)”. Try the artist's name on its own.")
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+                }
+                .font(.subheadline)
+                .padding(.vertical, 6)
+                .listRowBackground(Theme.background)
+                .listRowSeparator(.hidden)
+            } else {
+                ForEach(model.results) { result in
+                    SearchResultRow(
+                        result: result,
+                        isSubmitting: model.isSubmitting(result),
+                        canRequest: model.canRequest,
+                        onRequest: {
+                            Task {
+                                await model.request(result)
+                                if let message = model.lastRequestConfirmation {
+                                    showToast(message)
+                                    model.lastRequestConfirmation = nil
+                                }
+                            }
+                        }
+                    )
+                    .listRowBackground(Theme.background)
+                    .listRowSeparatorTint(Theme.hairline)
+                }
+            }
+        } header: {
+            sectionHeader("Find something new")
+        }
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.title3.bold())
+            .foregroundStyle(Theme.primaryText)
+            .textCase(nil)
+            .padding(.top, 8)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func showToast(_ message: String) {
@@ -216,23 +297,6 @@ private struct SourceSelector: View {
 
     private func menuTitle(_ source: ProviderInfo) -> String {
         source.healthy ? source.displayName : "\(source.displayName) (unavailable)"
-    }
-}
-
-/// The kinds filter: whatever the chosen source said it deals in. A source
-/// with one kind of thing in it gets no filter at all.
-private struct ScopePicker: View {
-    let model: SearchViewModel
-
-    var body: some View {
-        Picker("Show", selection: Binding(get: { model.scope }, set: { newValue in
-            model.scope = newValue
-            Task { await model.search() }
-        })) {
-            ForEach(model.scopes) { Text($0.label).tag($0) }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
     }
 }
 
@@ -319,20 +383,20 @@ struct SearchResultRow: View {
             // app could not name anyway.
             EmptyView()
         } else if result.requested {
-            Label("Requested", systemImage: "clock.badge.checkmark")
+            Label("Wanted", systemImage: "clock.badge.checkmark")
                 .font(.caption2.weight(.semibold))
                 .labelStyle(.titleAndIcon)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
                 .background(Theme.surfaceRaised, in: .capsule)
                 .foregroundStyle(Theme.secondaryText)
-                .accessibilityLabel("Already requested")
+                .accessibilityLabel("Already in Wanted")
         } else {
             Button(action: onRequest) {
                 if isSubmitting {
                     ProgressView().controlSize(.small)
                 } else {
-                    Label("Request", systemImage: "plus")
+                    Label("Want", systemImage: "plus")
                         .font(.caption.weight(.semibold))
                         .labelStyle(.titleAndIcon)
                 }
@@ -340,7 +404,7 @@ struct SearchResultRow: View {
             .buttonStyle(.bordered)
             .buttonBorderShape(.capsule)
             .disabled(isSubmitting)
-            .accessibilityLabel("Request \(result.title)")
+            .accessibilityLabel("Add \(result.title) to Wanted")
             .accessibilityHint("Asks the server to fetch this release")
         }
     }
@@ -364,7 +428,7 @@ struct SearchResultRow: View {
         if let artist = result.artist, artist != result.title { parts.append(artist) }
         if let year = result.year { parts.append(String(year)) }
         if result.inLibrary { parts.append("in your library") }
-        else if result.requested { parts.append("requested") }
+        else if result.requested { parts.append("in Wanted") }
         return parts.joined(separator: ", ")
     }
 }

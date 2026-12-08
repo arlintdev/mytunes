@@ -91,6 +91,11 @@ final class ArtistDetailViewModel {
     private(set) var detail: ArtistDetail?
     private(set) var isLoading = false
     private(set) var errorMessage: String?
+    /// "Fans also like" (docs/API.md §19.7). Empty until someone has played
+    /// this artist alongside anything — and on a server from before §19 —
+    /// which hides the row rather than showing an error: it is a suggestion,
+    /// and the page is complete without it.
+    private(set) var related: [Artist] = []
 
     private let api: any MyTunesAPI
     private let artistID: Int
@@ -108,12 +113,14 @@ final class ArtistDetailViewModel {
     func reload() async {
         isLoading = true
         errorMessage = nil
+        async let relatedArtists = try? api.relatedArtists(artistID: artistID, limit: 20)
         do {
             detail = try await api.artist(id: artistID)
         } catch is CancellationError {
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
+        related = (await relatedArtists)?.items.filter { $0.id != artistID } ?? related
         isLoading = false
     }
 

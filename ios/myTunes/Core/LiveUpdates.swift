@@ -3,8 +3,8 @@
 //  myTunes
 //
 //  Keeps the lists on screen current when they change somewhere else — an
-//  agent editing a playlist, another device favouriting a song, a request
-//  finishing in the background, an admin sharing an album with a child.
+//  agent editing a playlist, another device favouriting a song, something
+//  Wanted arriving in the background, an admin sharing an album with a child.
 //
 //  Before this, a list loaded once, when its screen first appeared, and then
 //  never again unless pulled to refresh. On a phone that is a gesture away; a
@@ -28,13 +28,13 @@ final class LiveUpdates {
     private(set) var library = 0
     private(set) var playlists = 0
     private(set) var favorites = 0
-    private(set) var requests = 0
+    private(set) var wanted = 0
 
     /// Called after a revision moves, so the app can reload its long-lived
     /// view models. Screens with their own models watch the counters instead.
     var onChange: ((Area) -> Void)?
 
-    enum Area: Sendable { case library, playlists, favorites, requests }
+    enum Area: Sendable { case library, playlists, favorites, wanted }
 
     private var api: any MyTunesAPI
     private var last: SyncState?
@@ -85,7 +85,7 @@ final class LiveUpdates {
     /// Reloads everything on screen whether or not anything changed — the
     /// Mac's ⌘R, for when you simply want to be sure.
     func refreshAll() {
-        for area in [Area.library, .playlists, .favorites, .requests] { bump(area) }
+        for area in [Area.library, .playlists, .favorites, .wanted] { bump(area) }
         checkNow()
     }
 
@@ -111,7 +111,7 @@ final class LiveUpdates {
         if new.library != old.library { out.append(.library) }
         if new.playlists != old.playlists { out.append(.playlists) }
         if new.favorites != old.favorites { out.append(.favorites) }
-        if new.requests != old.requests { out.append(.requests) }
+        if new.wanted != old.wanted { out.append(.wanted) }
         return out
     }
 
@@ -120,7 +120,7 @@ final class LiveUpdates {
         case .library: library += 1
         case .playlists: playlists += 1
         case .favorites: favorites += 1
-        case .requests: requests += 1
+        case .wanted: wanted += 1
         }
         log.debug("\(String(describing: area), privacy: .public) changed elsewhere; reloading")
         onChange?(area)
@@ -132,5 +132,26 @@ struct SyncState: Decodable, Sendable, Equatable {
     var library: String
     var playlists: String
     var favorites: String
-    var requests: String
+    /// The Wanted fingerprint. A newer server sends it as `wanted` and as
+    /// `requests` (always equal, §17); an older one only as `requests`.
+    var wanted: String
+
+    init(library: String, playlists: String, favorites: String, wanted: String) {
+        self.library = library
+        self.playlists = playlists
+        self.favorites = favorites
+        self.wanted = wanted
+    }
+
+    enum CodingKeys: String, CodingKey { case library, playlists, favorites, wanted, requests }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        library = try c.decodeIfPresent(String.self, forKey: .library) ?? ""
+        playlists = try c.decodeIfPresent(String.self, forKey: .playlists) ?? ""
+        favorites = try c.decodeIfPresent(String.self, forKey: .favorites) ?? ""
+        wanted = try c.decodeIfPresent(String.self, forKey: .wanted)
+            ?? c.decodeIfPresent(String.self, forKey: .requests)
+            ?? ""
+    }
 }

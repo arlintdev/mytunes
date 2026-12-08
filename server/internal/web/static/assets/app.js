@@ -376,6 +376,7 @@ function trackMenu(anchor, track, ctx) {
     { label: "Play next", action: () => { player.playNext([track]); toast("Playing next"); } },
     { label: "Add to Up Next", action: () => { player.enqueue([track]); toast("Added to Up Next"); } },
     { label: "Add to playlist…", keepOpen: true, action: (a) => addToPlaylistMenu(a, [track]) },
+    { label: "Start radio", action: () => playMix(`track-${track.id}`) },
     "-",
     ctx.kind !== "album" ? { label: "Go to album", action: () => { location.hash = `#/albums/${track.album_id}`; } } : null,
     v && v.status === "available" ? { label: "Watch the music video", action: () => player.playTrackVideo(track) } : null,
@@ -544,7 +545,7 @@ views.albums = {
       return h("div", null, head("Albums"), empty(
         "The library is empty.",
         "Music in the server's music folder shows up here after a scan.",
-        state.providers.length ? "Search for something to request it." : "",
+        state.providers.length ? "Search for something that isn't here to add it to Wanted." : "",
       ));
     }
     return h("div", null, head("Albums", select), grid, p.sentinel);
@@ -615,6 +616,7 @@ views.artist = {
       const r = await api(`/library/tracks?artist_id=${artist.id}&limit=200`);
       player.playList(r.items || [], 0, { shuffle });
     };
+    const related = await api(`/library/artists/${artist.id}/related?limit=12`).catch(() => ({ items: [] }));
     return h("div", null,
       h("div", { class: "detail-head" },
         cover(artist.art_url, artist.name, { size: "lg", round: true }),
@@ -625,10 +627,12 @@ views.artist = {
           h("div", { class: "actions" },
             h("button", { class: "button primary", type: "button", onclick: () => playAll(false).catch(showError) }, "▶ Play"),
             h("button", { class: "button", type: "button", onclick: () => playAll(true).catch(showError) }, "⤮ Shuffle"),
+            h("button", { class: "button", type: "button", onclick: () => playMix(`artist-${artist.id}`).catch(showError) }, "📻 Radio"),
           ),
         ),
       ),
       h("div", { class: "grid" }, ...albums.map(albumTile)),
+      related.items?.length ? shelf("Fans also like", related.items.map(artistTile)) : null,
     );
   },
 };
@@ -738,7 +742,7 @@ views.search = {
     if (document.activeElement !== input) input.value = q;
     if (!q) {
       return h("div", null, head("Search"), empty(
-        "Search your library" + (requestable().length ? ", or find something new to request." : "."),
+        "Search your library" + (requestable().length ? ", or find something new to add to Wanted." : "."),
       ));
     }
 
@@ -778,7 +782,7 @@ views.search = {
           searchProvider(q, source, results);
         },
       }, s.display_name))) : null;
-      out.append(h("h2", { class: "section-title" }, "Request something new"), tabs, results);
+      out.append(h("h2", { class: "section-title" }, "Find something new"), tabs, results);
       searchProvider(q, source, results);
     }
     return out;
@@ -814,22 +818,9 @@ async function searchProvider(q, source, container) {
       } else if (res.in_library) {
         side.replaceChildren(h("span", { class: "pill available" }, "In library"));
       } else if (res.requested) {
-        side.replaceChildren(h("a", { class: "pill", href: "#/requests" }, "Requested"));
+        side.replaceChildren(h("a", { class: "pill", href: "#/wanted" }, "Wanted"));
       } else if (canRequest && res.type !== "artist") {
-        side.replaceChildren(h("button", {
-          class: "button small primary", type: "button",
-          onclick: async (e) => {
-            e.currentTarget.disabled = true;
-            try {
-              await api("/requests", { method: "POST", body: { ref: res.ref } });
-              toast(`Requested ${res.title}`);
-            } catch (err) {
-              if (err.status !== 409) { showError(err); draw(); return; }
-            }
-            res.requested = true;
-            draw();
-          },
-        }, "Request"));
+        side.replaceChildren(wantButton(res, () => { res.requested = true; draw(); }));
       } else {
         side.replaceChildren();
       }
@@ -846,44 +837,273 @@ async function searchProvider(q, source, container) {
 }
 
 const OPEN = new Set(["pending", "searching", "downloading", "importing"]);
+const KNOWN_STATUS = ["pending", "searching", "downloading", "importing", "available", "failed", "cancelled"];
+// What each state is called on screen. The wire values (API.md §4) predate
+// the name Wanted and stay as they are.
+const STATUS_LABEL = {
+  pending: "Waiting", searching: "Searching", downloading: "Downloading", importing: "Adding",
+  available: "In library", failed: "Failed", cancelled: "Removed",
+};
 
-views.requests = {
-  areas: ["requests"],
+// One tap adds a search result or a suggestion to Wanted. `done` runs once it
+// is there, including when it already was (409).
+function wantButton(res, done) {
+  return h("button", {
+    class: "button small primary", type: "button",
+    onclick: async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.currentTarget.disabled = true;
+      try {
+        await api("/wanted", { method: "POST", body: { ref: res.ref } });
+        toast(`Added ${res.title} to Wanted`);
+      } catch (err) {
+        if (err.status !== 409) { showError(err); e.currentTarget.disabled = false; return; }
+      }
+      done();
+    },
+  }, "＋ Want");
+}
+
+function wantedRow(req) {
+  const status = KNOWN_STATUS.includes(req.status) ? req.status : "pending";
+  const detail = req.error || req.status_detail || "";
+  return h("div", { class: "row" },
+    cover(req.art_url, req.title),
+    h("div", { class: "row-main" },
+      h("div", { class: "row-title" }, req.title),
+      h("div", { class: "row-sub" }, [req.artist, req.year].filter(Boolean).join(" · ")),
+      detail ? h("div", { class: req.error ? "row-sub error-text" : "row-sub" }, detail) : null,
+      status === "downloading" && req.progress != null
+        ? h("div", { class: "progress" }, (() => { const d = h("div"); d.style.width = `${Math.round(req.progress * 100)}%`; return d; })())
+        : null,
+    ),
+    h("div", { class: "row-side" },
+      h("span", { class: `pill ${status}` }, STATUS_LABEL[status]),
+      status === "available" && req.album_id ? h("a", { class: "button small", href: `#/albums/${req.album_id}` }, "Open") : null,
+      OPEN.has(status) ? h("button", {
+        class: "button small", type: "button",
+        onclick: async () => {
+          await api(`/wanted/${req.id}`, { method: "DELETE" }).catch(showError);
+          render({ quiet: true });
+        },
+      }, "Remove") : null,
+    ),
+  );
+}
+
+views.wanted = {
+  areas: ["wanted"],
   async render() {
-    const r = await api("/requests?limit=200");
+    const r = await api("/wanted?limit=200");
     const items = r.requests || [];
     if (!items.length) {
-      return h("div", null, head("Requests"), empty("Nothing requested yet.", "Search for an album or song that isn't in the library to request it."));
+      return h("div", null, head("Wanted"), empty("Nothing wanted yet.",
+        "Search for an album or song that isn't in the library and tap Want, or pick one from You might like on Home."));
     }
-    return h("div", null, head("Requests"),
-      h("div", { class: "rows" }, ...items.map((req) => {
-        const known = ["pending", "searching", "downloading", "importing", "available", "failed", "cancelled"];
-        const status = known.includes(req.status) ? req.status : "pending";
-        const detail = req.error || req.status_detail || "";
-        return h("div", { class: "row" },
-          cover(req.art_url, req.title),
-          h("div", { class: "row-main" },
-            h("div", { class: "row-title" }, req.title),
-            h("div", { class: "row-sub" }, [req.artist, req.year].filter(Boolean).join(" · ")),
-            detail ? h("div", { class: req.error ? "row-sub error-text" : "row-sub" }, detail) : null,
-            status === "downloading" && req.progress != null
-              ? h("div", { class: "progress" }, (() => { const d = h("div"); d.style.width = `${Math.round(req.progress * 100)}%`; return d; })())
-              : null,
+    return h("div", null, head("Wanted"), h("div", { class: "rows" }, ...items.map(wantedRow)));
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Home (API.md §19): the library seen the way a streaming service's home
+// screen sees a catalogue — what you played, what you used to play, mixes
+// made from it, and what is missing from it.
+
+function greeting() {
+  const hr = new Date().getHours();
+  if (hr < 5) return "Good night";
+  if (hr < 12) return "Good morning";
+  if (hr < 18) return "Good afternoon";
+  return "Good evening";
+}
+
+// A titled, horizontally scrolling row. Hidden by its caller when empty.
+function shelf(title, items, more) {
+  return h("section", { class: "shelf-section" },
+    h("div", { class: "shelf-head" },
+      h("h2", { class: "section-title" }, title),
+      more ? h("a", { class: "shelf-more", href: more }, "See all") : null),
+    h("div", { class: "shelf" }, ...items));
+}
+
+// A round accent play button on a tile, shown on hover. It plays without
+// following the tile's link.
+function playOverlay(play) {
+  return h("button", {
+    class: "tile-play", type: "button", "aria-label": "Play",
+    onclick: (e) => { e.preventDefault(); e.stopPropagation(); Promise.resolve(play()).catch(showError); },
+  }, "▶");
+}
+
+async function playAlbum(id, { shuffle = false } = {}) {
+  const { tracks } = await api(`/library/albums/${id}`);
+  player.playList(tracks, 0, { shuffle });
+}
+
+async function playMix(id) {
+  const { tracks } = await api(`/mixes/${id}`);
+  if (!tracks.length) { toast("Nothing to play in that mix yet"); return; }
+  player.playList(tracks, 0);
+}
+
+function homeAlbumTile(a, sub) {
+  const art = cover(a.art_url || albumArt(a.id), a.title);
+  art.append(playOverlay(() => playAlbum(a.id)));
+  return h("a", { class: "tile", href: `#/albums/${a.id}` }, art,
+    h("div", { class: "tile-title" }, a.title),
+    h("div", { class: "tile-sub", title: sub || a.artist }, sub || a.artist));
+}
+
+function artistTile(a) {
+  const art = cover(a.art_url, a.name, { round: true });
+  art.append(playOverlay(() => playMix(`artist-${a.id}`)));
+  return h("a", { class: "tile artist", href: `#/artists/${a.id}` }, art,
+    h("div", { class: "tile-title" }, a.name),
+    h("div", { class: "tile-sub" }, "Artist"));
+}
+
+// Up to four covers in a square, for a mix.
+function collage(urls, seed) {
+  const box = h("div", { class: "cover collage" });
+  box.style.background = placeholder(seed);
+  const list = (urls || []).slice(0, 4);
+  if (list.length >= 4) box.classList.add("four");
+  for (const u of list.length >= 4 ? list : list.slice(0, 1)) {
+    const img = h("img", { alt: "", loading: "lazy", decoding: "async" });
+    img.addEventListener("error", () => img.remove());
+    img.src = mediaURL(u, { size: "sm" });
+    box.append(img);
+  }
+  return box;
+}
+
+function mixTile(m) {
+  const art = h("div", { class: "mix-art" }, collage(m.art_urls, m.id),
+    h("div", { class: `mix-label kind-${m.kind}` }, m.title));
+  art.append(playOverlay(() => playMix(m.id)));
+  return h("a", { class: "tile mix", href: `#/mixes/${m.id}` }, art,
+    h("div", { class: "tile-sub two-lines", title: m.subtitle }, m.subtitle));
+}
+
+function suggestionTile(sg) {
+  const side = h("div", { class: "tile-action" });
+  const draw = (wanted) => side.replaceChildren(wanted
+    ? h("a", { class: "pill", href: "#/wanted" }, "Wanted")
+    : wantButton(sg, () => draw(true)));
+  draw(false);
+  const kind = sg.type === "video" ? "Song" : "Album";
+  return h("div", { class: "tile suggestion" },
+    cover(sg.art_url, sg.title),
+    h("div", { class: "tile-title", title: sg.title }, sg.title),
+    h("div", { class: "tile-sub" }, `${kind} · ${sg.artist}`),
+    side);
+}
+
+function quickTile(href, art, title, play) {
+  art.append(playOverlay(play));
+  return h("a", { class: "quick", href }, art, h("span", null, title));
+}
+
+views.home = {
+  areas: ["library", "favorites", "wanted", "playlists"],
+  async render() {
+    const home = await api("/home");
+    const out = h("div", { class: "home" }, h("h1", { class: "greeting" }, greeting()));
+
+    const quick = [];
+    if (home.favorites_count > 0) {
+      const liked = h("div", { class: "cover liked" }, h("span", null, "♥"));
+      quick.push(quickTile("#/favorites", liked, "Liked Songs", async () => {
+        const r = await api("/library/favorites?limit=200");
+        player.playList(r.items || [], 0, { shuffle: true });
+      }));
+    }
+    for (const a of home.recently_played) {
+      quick.push(quickTile(`#/albums/${a.id}`, cover(a.art_url, a.title, { size: "sm" }), a.title, () => playAlbum(a.id)));
+    }
+    if (quick.length) out.append(h("div", { class: "quick-grid" }, ...quick.slice(0, 8)));
+
+    if (home.mixes.length) out.append(shelf("Made for you", home.mixes.map(mixTile)));
+    if (home.jump_back_in.length) out.append(shelf("Jump back in", home.jump_back_in.map((a) => homeAlbumTile(a))));
+    if (home.top_artists.length) out.append(shelf("Your top artists", home.top_artists.map(artistTile)));
+    if (home.fans_also_like) {
+      out.append(shelf(`Because you listen to ${home.fans_also_like.artist.name}`, home.fans_also_like.items.map(artistTile)));
+    }
+    if (home.rediscover.length) {
+      out.append(shelf("Rediscover", home.rediscover.map((a) => homeAlbumTile(a, a.reason)), "#/rediscover"));
+    }
+
+    // You might like: looked up in the background on the server. When it is
+    // still looking, ask once more shortly and fill the row in place.
+    const suggestions = h("div");
+    const drawSuggestions = (items) => suggestions.replaceChildren(items.length
+      ? shelf("You might like", items.map(suggestionTile)) : "");
+    drawSuggestions(home.suggestions);
+    out.append(suggestions);
+    if (home.suggestions_status === "pending") {
+      const seq = renderSeq;
+      setTimeout(async () => {
+        if (seq !== renderSeq) return;
+        const r = await api("/recommendations/suggestions?limit=12").catch(() => null);
+        if (r && seq === renderSeq) drawSuggestions(r.items || []);
+      }, 5000);
+    }
+
+    if (home.recently_added.length) out.append(shelf("Recently added", home.recently_added.map((a) => homeAlbumTile(a))));
+    if (home.wanted.length) {
+      out.append(h("section", { class: "shelf-section" },
+        h("div", { class: "shelf-head" },
+          h("h2", { class: "section-title" }, `Wanted · ${home.wanted_open} on the way`),
+          h("a", { class: "shelf-more", href: "#/wanted" }, "See all")),
+        h("div", { class: "rows" }, ...home.wanted.slice(0, 5).map(wantedRow))));
+    }
+
+    if (out.childElementCount === 1) {
+      out.append(empty("Nothing here yet.", "Play some music and this page fills up with what you like."));
+    }
+    return out;
+  },
+};
+
+views.mix = {
+  areas: ["library", "favorites"],
+  async render([id]) {
+    const { mix, tracks } = await api(`/mixes/${id}`);
+    const ctx = { list: tracks, showArt: true, showAlbum: true };
+    const { table } = trackTable(ctx);
+    const kind = { artist_radio: "Radio", track_radio: "Radio" }[mix.kind] || "Mix";
+    return h("div", null,
+      h("div", { class: "detail-head" },
+        h("div", { class: "mix-art lg" }, collage(mix.art_urls, mix.id), h("div", { class: `mix-label kind-${mix.kind}` }, mix.title)),
+        h("div", null,
+          h("div", { class: "kind" }, kind),
+          h("h1", null, mix.title),
+          h("div", { class: "sub" }, mix.subtitle, ` · ${plural(tracks.length, "song")}`),
+          h("div", { class: "actions" },
+            h("button", { class: "button primary", type: "button", onclick: () => player.playList(tracks, 0) }, "▶ Play"),
+            h("button", { class: "button", type: "button", onclick: () => player.playList(tracks, 0, { shuffle: true }) }, "⤮ Shuffle"),
+            h("button", { class: "button", type: "button", onclick: (e) => addToPlaylistMenu(e.currentTarget, tracks).catch(showError) }, "Add to playlist…"),
           ),
-          h("div", { class: "row-side" },
-            h("span", { class: `pill ${status}` }, status),
-            status === "available" && req.album_id ? h("a", { class: "button small", href: `#/albums/${req.album_id}` }, "Open") : null,
-            OPEN.has(status) ? h("button", {
-              class: "button small", type: "button",
-              onclick: async () => {
-                await api(`/requests/${req.id}`, { method: "DELETE" }).catch(showError);
-                render({ quiet: true });
-              },
-            }, "Cancel") : null,
-          ),
-        );
-      })),
+        ),
+      ),
+      tracks.length ? table : empty("This mix is empty right now."),
     );
+  },
+};
+
+views.rediscover = {
+  areas: ["library"],
+  async render(_m, _p, { quiet }) {
+    const grid = h("div", { class: "grid" });
+    const p = await paged({
+      key: "rediscover",
+      quiet,
+      fetchPage: (o, l) => api(`/recommendations/rediscover?limit=${l}&offset=${o}`),
+      onItems: (items) => grid.append(...items.map((a) => homeAlbumTile(a, a.reason))),
+    });
+    if (p.total() === 0) return h("div", null, head("Rediscover"), empty("Nothing to rediscover yet."));
+    return h("div", null, head("Rediscover"), grid, p.sentinel);
   },
 };
 
@@ -973,19 +1193,24 @@ const routes = [
   [/^\/playlists$/, "playlists", "playlists"],
   [/^\/playlists\/(\d+)$/, "playlist", "playlists"],
   [/^\/search$/, "search", null],
-  [/^\/requests$/, "requests", "requests"],
+  [/^\/wanted$/, "wanted", "wanted"],
+  // Bookmarks from before the rename.
+  [/^\/requests$/, "wanted", "wanted"],
+  [/^\/home$/, "home", "home"],
+  [/^\/mixes\/([\w-]+)$/, "mix", "home"],
+  [/^\/rediscover$/, "rediscover", "home"],
   [/^\/settings$/, "settings", "settings"],
   [/^\/now$/, "now", null],
 ];
 
 function currentRoute() {
-  const raw = location.hash.replace(/^#/, "") || "/albums";
+  const raw = location.hash.replace(/^#/, "") || "/home";
   const [path, query = ""] = raw.split("?");
   for (const [re, name, nav] of routes) {
     const m = path.match(re);
     if (m) return { name, nav, match: m.slice(1), params: new URLSearchParams(query) };
   }
-  return { name: "albums", nav: "albums", match: [], params: new URLSearchParams() };
+  return { name: "home", nav: "home", match: [], params: new URLSearchParams() };
 }
 
 let renderSeq = 0;
@@ -1773,7 +1998,7 @@ async function start() {
     state.providers = [];
     state.videos = false;
   }
-  $("#nav-requests").hidden = !state.providers.length;
+  $("#nav-wanted").hidden = !state.providers.length;
   $("#login").hidden = true;
   $("#shell").hidden = false;
   updateModeButtons();

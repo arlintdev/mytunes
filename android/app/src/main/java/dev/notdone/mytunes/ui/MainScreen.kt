@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.Downloading
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
@@ -59,9 +60,10 @@ import kotlinx.coroutines.launch
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
+private val homeTab = Tab("home", "Home", Icons.Outlined.Home)
 private val libraryTab = Tab("library", "Library", Icons.Outlined.LibraryMusic)
 private val searchTab = Tab("search", "Search", Icons.Outlined.Search)
-private val requestsTab = Tab("requests", "Requests", Icons.Outlined.Downloading)
+private val wantedTab = Tab("wanted", "Wanted", Icons.Outlined.Downloading)
 private val playlistsTab = Tab("playlists", "Playlists", Icons.AutoMirrored.Outlined.QueueMusic)
 
 @Composable
@@ -71,9 +73,9 @@ fun MainScreen(api: Api, player: PlayerConnection) {
     val nav = rememberNavController()
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
 
-    // Search and Requests exist only when some provider on the server can
-    // search. With none, this is a library player with nothing missing from
-    // it, exactly as on the iPhone.
+    // Search always searches the library; it adds the provider's results, and
+    // Wanted exists, only when some provider on the server can search. With
+    // none (a child, a server with no provider) nothing can be wanted.
     var canSearch by remember(api) { mutableStateOf(false) }
     LaunchedEffect(api) {
         canSearch = runCatching { api.providers().any { it.capabilities.search } }.getOrDefault(false)
@@ -96,13 +98,13 @@ fun MainScreen(api: Api, player: PlayerConnection) {
         while (true) { delay(10 * 60_000L); runCatching { api.ensureStreamToken() } }
     }
 
-    val tabs = if (canSearch) listOf(libraryTab, searchTab, requestsTab, playlistsTab) else listOf(libraryTab, playlistsTab)
+    val tabs = if (canSearch) listOf(homeTab, libraryTab, searchTab, wantedTab, playlistsTab) else listOf(homeTab, libraryTab, searchTab, playlistsTab)
     val hasQueue by player.hasQueue.collectAsState()
     val entry by nav.currentBackStackEntryAsState()
     val currentRoute = entry?.destination?.route
     // The highlighted tab follows the last top-level screen shown, so an album
     // opened from Search keeps Search highlighted.
-    var selectedTab by rememberSaveable { mutableStateOf(libraryTab.route) }
+    var selectedTab by rememberSaveable { mutableStateOf(homeTab.route) }
     LaunchedEffect(currentRoute) { if (currentRoute in tabRoutes) selectedTab = currentRoute!! }
 
     AskForLocalNetworkOnce()
@@ -204,7 +206,7 @@ fun MainScreen(api: Api, player: PlayerConnection) {
                     }
                 }
                 NavHost(
-                    nav, startDestination = libraryTab.route,
+                    nav, startDestination = homeTab.route,
                     modifier = Modifier.weight(1f).fillMaxHeight()
                         .then(
                             if (landscape) {
@@ -216,6 +218,21 @@ fun MainScreen(api: Api, player: PlayerConnection) {
                 ) {
                     val openAlbum: (Long) -> Unit = { nav.navigate("album/$it") }
                     val openArtist: (Long) -> Unit = { nav.navigate("artist/$it") }
+                    composable(homeTab.route) {
+                        HomeScreen(
+                            onAlbum = openAlbum, onArtist = openArtist,
+                            onMix = { nav.navigate("mix/$it") },
+                            onLikedSongs = { nav.navigate("liked") },
+                            onRediscover = { nav.navigate("rediscover") },
+                            onWanted = { nav.switchTo(wantedTab.route) },
+                            onSettings = { nav.navigate("settings") },
+                        )
+                    }
+                    composable("mix/{id}", listOf(navArgument("id") { type = NavType.StringType })) {
+                        MixScreen(it.arguments!!.getString("id")!!, onBack = { nav.popBackStack() }, onAlbum = openAlbum)
+                    }
+                    composable("liked") { LikedSongsScreen(onBack = { nav.popBackStack() }, onAlbum = openAlbum) }
+                    composable("rediscover") { RediscoverScreen(onBack = { nav.popBackStack() }, onAlbum = openAlbum) }
                     composable(libraryTab.route) {
                         LibraryScreen(openAlbum, openArtist, onSettings = { nav.navigate("settings") })
                     }
@@ -235,14 +252,14 @@ fun MainScreen(api: Api, player: PlayerConnection) {
                         AccountScreen(it.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onAlbum = openAlbum)
                     }
                     composable("agents") { ConnectedAgentsScreen(onBack = { nav.popBackStack() }) }
-                    composable(searchTab.route) { SearchScreen(openAlbum, onRequested = { nav.switchTo(requestsTab.route) }) }
-                    composable(requestsTab.route) { RequestsScreen(openAlbum) }
+                    composable(searchTab.route) { SearchScreen(canSearch, openAlbum, onWanted = { nav.switchTo(wantedTab.route) }) }
+                    composable(wantedTab.route) { WantedScreen(openAlbum) }
                     composable(playlistsTab.route) { PlaylistsScreen(onPlaylist = { nav.navigate("playlist/$it") }) }
                     composable("album/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
                         AlbumScreen(it.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onArtist = openArtist)
                     }
                     composable("artist/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
-                        ArtistScreen(it.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onAlbum = openAlbum)
+                        ArtistScreen(it.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onAlbum = openAlbum, onArtist = openArtist)
                     }
                     composable("playlist/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
                         PlaylistScreen(it.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onAlbum = openAlbum)
@@ -264,7 +281,7 @@ fun MainScreen(api: Api, player: PlayerConnection) {
     }
 }
 
-private val tabRoutes = setOf("library", "search", "requests", "playlists")
+private val tabRoutes = setOf("home", "library", "search", "wanted", "playlists")
 
 /**
  * Tapping the tab you're on goes back to its first screen. The caller marks

@@ -58,6 +58,18 @@ enum APIError: Error, Sendable {
         }
     }
 
+    /// The server has no such thing — including no such *endpoint*, which is
+    /// how an older server answers for a feature it predates. Whether the 404
+    /// came with the JSON error envelope or without one is not a distinction
+    /// worth making here.
+    var isNotFound: Bool {
+        switch self {
+        case .server(let status, _, _): status == 404
+        case .unexpectedStatus(let status): status == 404
+        default: false
+        }
+    }
+
     /// `provider_unavailable` is distinct on purpose: search and requests can
     /// fail while the library stays perfectly playable, and the app should say
     /// so rather than appearing broken.

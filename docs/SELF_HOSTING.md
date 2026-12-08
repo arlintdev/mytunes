@@ -133,10 +133,11 @@ A person signing in with a provider is matched to an existing account by a
 `MYTUNES_OIDC_<NAME>_AUTO_CREATE` to `member` or `child`; nobody is ever made an
 admin this way.
 
-## 7. Requests (optional)
+## 7. Wanted (optional)
 
-Requests are handled by **providers**. With the default, `manual`, the app lets
-people request music and the request waits until an admin adds the files to the
+Getting music that is not in the library yet — the apps call it **Wanted**, and
+older versions called it Requests — is handled by **providers**. With the
+default, `manual`, the app lets people add music to Wanted and it waits until an admin adds the files to the
 music folder — the scanner notices and marks it done.
 
 Two built-in providers fetch music automatically:

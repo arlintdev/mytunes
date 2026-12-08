@@ -227,7 +227,7 @@ struct FamilyView: View {
             } footer: {
                 Text(
                     "Children see only the music you share with them — from an album, a song or a "
-                    + "playlist, using Share with… — and cannot search, request or delete. "
+                    + "playlist, using Share with… — and cannot search, add to Wanted or delete. "
                     + "Adults see the whole library."
                 )
             }
