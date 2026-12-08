@@ -12,6 +12,22 @@
 
 import SwiftUI
 
+// MARK: - Which page a mix opens
+
+/// Opens a mix on the page its kind needs. A `similar` mix (§21) is read from
+/// `GET /discover/mixes/{id}`; every other kind, an unknown one included,
+/// from `GET /mixes/{id}`.
+struct MixPage: View {
+    let mix: Mix
+
+    var body: some View {
+        switch mix.page {
+        case .library: MixDetailView(mix: mix)
+        case .discover: SimilarMixView(mix: mix)
+        }
+    }
+}
+
 // MARK: - Mix
 
 struct MixDetailView: View {
@@ -75,6 +91,183 @@ struct MixDetailView: View {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
         isLoading = false
+    }
+}
+
+// MARK: - Music like what you play (§21.2)
+
+/// A mix of songs like what you play: the cover collage, Play for the songs
+/// the library has, Want all for the rest, and each song with Play or Want.
+struct SimilarMixView: View {
+    let mix: Mix
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.isSideways) private var isSideways
+    @State private var model: SimilarMixViewModel?
+
+    /// The server's copy once loaded — it can say more than the card did.
+    private var resolved: Mix { model?.detail?.mix ?? mix }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 20) {
+                header
+
+                if let model {
+                    if let error = model.errorMessage {
+                        InlineErrorView(message: error) { Task { await model.reload() } }
+                            .padding(.horizontal, 16)
+                    }
+                    if model.isFinding {
+                        finding
+                    } else if model.detail != nil {
+                        buttons(model)
+                            .padding(.horizontal, 16)
+                        songs(model)
+                    } else if model.isLoading {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 30)
+                    }
+                }
+            }
+            .padding(.bottom, 28)
+        }
+        .myTunesBackground()
+        .navigationTitle(resolved.title)
+        .compactNavigationTitle()
+        .refreshable { await model?.reload() }
+        .task {
+            if model == nil { model = SimilarMixViewModel(api: app.api, id: mix.id) }
+            await model?.load()
+        }
+    }
+
+    private var header: some View {
+        VStack(spacing: 12) {
+            MixArtwork(mix: resolved, size: .md, shape: .detail)
+                .frame(width: isSideways ? 120 : 230, height: isSideways ? 120 : 230)
+                .shadow(color: .black.opacity(0.55), radius: 22, y: 12)
+                .padding(.top, 8)
+            Text(resolved.title)
+                .font(.title2.bold())
+                .foregroundStyle(Theme.primaryText)
+                .multilineTextAlignment(.center)
+            if !resolved.subtitle.isEmpty {
+                Text(resolved.subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.secondaryText)
+                    .multilineTextAlignment(.center)
+            }
+            if let summary {
+                Text(summary)
+                    .font(.caption)
+                    .foregroundStyle(Theme.tertiaryText)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 24)
+    }
+
+    /// "40 songs · 6 in your library".
+    private var summary: String? {
+        guard let model, model.detail != nil, !model.tracks.isEmpty else { return nil }
+        let count = model.tracks.count
+        var parts = ["\(count) song\(count == 1 ? "" : "s")"]
+        if model.libraryCount > 0 { parts.append("\(model.libraryCount) in your library") }
+        return parts.joined(separator: " · ")
+    }
+
+    private var finding: some View {
+        VStack(spacing: 10) {
+            ProgressView()
+            Text("Finding songs…")
+                .font(.subheadline)
+                .foregroundStyle(Theme.secondaryText)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 30)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func buttons(_ model: SimilarMixViewModel) -> some View {
+        HStack(spacing: 12) {
+            Button {
+                Task { await play(model, from: nil) }
+            } label: {
+                ZStack {
+                    Label("Play", systemImage: "play.fill")
+                        .opacity(model.isPreparingPlay ? 0 : 1)
+                    if model.isPreparingPlay { ProgressView().controlSize(.small) }
+                }
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 26)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(model.libraryCount == 0 || model.isPreparingPlay)
+            .accessibilityLabel("Play the songs in your library")
+
+            if model.canWant, model.hasWantable {
+                let request = CatalogWantRequest.mix(model.id)
+                Button {
+                    Task { app.reportCatalogWant(await model.want(request)) }
+                } label: {
+                    ZStack {
+                        Label("Want all", systemImage: "plus")
+                            .opacity(model.wants.isWorking(request) ? 0 : 1)
+                        if model.wants.isWorking(request) { ProgressView().controlSize(.small) }
+                    }
+                    .font(.body.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 26)
+                }
+                .buttonStyle(.bordered)
+                .disabled(model.wants.isWorking(request))
+                .accessibilityLabel(
+                    model.wants.isWorking(request) ? "Adding to Wanted" : "Add every song not in your library to Wanted"
+                )
+            }
+        }
+        .controlSize(.large)
+    }
+
+    @ViewBuilder
+    private func songs(_ model: SimilarMixViewModel) -> some View {
+        if model.tracks.isEmpty, model.errorMessage == nil {
+            EmptyStateView(icon: "music.note", title: "No songs", message: "There is nothing in this mix right now.")
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(model.tracks.enumerated()), id: \.offset) { index, track in
+                    CatalogTrackRow(
+                        track: track,
+                        number: index + 1,
+                        showsArtwork: true,
+                        showsArtist: true,
+                        canWant: model.canWant,
+                        isWorking: model.wants.isWorking(.track(track)),
+                        onWant: { Task { app.reportCatalogWant(await model.want(.track(track))) } },
+                        onPlay: { Task { await play(model, from: track.libraryTrackID) } }
+                    )
+                    .padding(.horizontal, 16)
+                    if index < model.tracks.count - 1 {
+                        Divider().overlay(Theme.hairline).padding(.leading, 76)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Plays the library's songs in the mix's order, from `trackID` when one
+    /// was tapped.
+    private func play(_ model: SimilarMixViewModel, from trackID: Int?) async {
+        let tracks = await model.playableTracks()
+        guard !tracks.isEmpty else {
+            app.banner = "Couldn't find these songs in your library."
+            return
+        }
+        let start = trackID.flatMap { id in tracks.firstIndex { $0.id == id } } ?? 0
+        app.player.play(tracks, startingAt: start, source: resolved.title)
     }
 }
 

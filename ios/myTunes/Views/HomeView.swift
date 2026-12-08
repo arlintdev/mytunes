@@ -42,7 +42,7 @@ struct HomeView: View {
                 }
                 .navigationDestination(for: Album.self) { AlbumDetailView(album: $0) }
                 .navigationDestination(for: Artist.self) { ArtistDetailView(artist: $0) }
-                .navigationDestination(for: Mix.self) { MixDetailView(mix: $0) }
+                .navigationDestination(for: Mix.self) { MixPage(mix: $0) }
                 .catalogDestinations()
                 .navigationDestination(for: HomeRoute.self) { route in
                     switch route {
@@ -102,6 +102,22 @@ struct HomeView: View {
                         .buttonStyle(.plain)
                 }
             }
+        }
+
+        ForEach(HomeViewModel.similarRows(home)) { row in
+            HomeRow("Artists like \(row.because.name)") {
+                if let mix = row.mix {
+                    NavigationLink(value: mix) { MixCard(mix: mix) }
+                        .buttonStyle(.plain)
+                }
+                ForEach(row.artists) { artist in
+                    SimilarArtistLink(artist: artist)
+                }
+            }
+        }
+
+        if HomeViewModel.showsSimilarSongs(home) {
+            SimilarSongsRow(songs: home.similarSongs, model: model)
         }
 
         if !home.jumpBackIn.isEmpty {
@@ -456,6 +472,72 @@ struct MixArtwork: View {
         case .fresh: "leaf"
         case .discover: "safari"
         case .artistRadio, .trackRadio: "dot.radiowaves.left.and.right"
+        case .similar: "person.2.wave.2"
+        }
+    }
+}
+
+/// An artist like one you play (§21.3): their library page when the library
+/// has them, their catalog page otherwise.
+private struct SimilarArtistLink: View {
+    let artist: CatalogArtist
+
+    var body: some View {
+        switch artist.destination {
+        case .library(let libraryArtist):
+            NavigationLink(value: libraryArtist) { card }
+                .buttonStyle(.plain)
+        case .catalog(let ref, let name):
+            NavigationLink(value: CatalogRoute.artist(ref: ref, name: name)) { card }
+                .buttonStyle(.plain)
+        case nil:
+            card
+        }
+    }
+
+    private var card: some View {
+        CatalogArtistCard(artist: artist)
+    }
+}
+
+/// "Songs you might like" (§21.3): songs by the artists like yours, four to
+/// a column, each with Play when the library has it, Want when it doesn't,
+/// or how its Wanted request is going.
+private struct SimilarSongsRow: View {
+    let songs: [CatalogTrack]
+    let model: HomeViewModel
+
+    @Environment(AppModel.self) private var app
+
+    private let rows = Array(repeating: GridItem(.fixed(60), spacing: 0, alignment: .leading), count: 4)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Songs you might like")
+                .font(.title3.bold())
+                .foregroundStyle(Theme.primaryText)
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 16)
+
+            ScrollView(.horizontal) {
+                LazyHGrid(rows: rows, alignment: .top, spacing: 20) {
+                    ForEach(Array(songs.enumerated()), id: \.offset) { index, song in
+                        CatalogTrackRow(
+                            track: song,
+                            number: index + 1,
+                            showsArtwork: true,
+                            showsArtist: true,
+                            canWant: app.catalogList.canWant,
+                            isWorking: model.songWants.isWorking(.track(song)),
+                            onWant: { Task { app.reportCatalogWant(await model.want(song: song)) } }
+                        )
+                        .frame(width: 300)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .scrollIndicators(.hidden)
         }
     }
 }

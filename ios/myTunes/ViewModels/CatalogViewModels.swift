@@ -140,6 +140,128 @@ final class CatalogAlbumViewModel {
     }
 }
 
+/// A mix of music like what you play (§21.2), from `GET /discover/mixes/{id}`.
+///
+/// Most of its songs are not in the library: those offer Want, and the ones
+/// the library has play. Until the catalog lookups behind it have finished
+/// the server says `pending` with no mix; the page says it is finding songs
+/// and asks once more a few seconds on.
+@MainActor
+@Observable
+final class SimilarMixViewModel {
+    private(set) var detail: DiscoverMixDetail?
+    private(set) var isLoading = false
+    private(set) var errorMessage: String?
+    /// Whether "Play" is resolving the library's songs into playable ones.
+    private(set) var isPreparingPlay = false
+    let wants = CatalogWants()
+
+    let id: String
+    private let api: any MyTunesAPI
+    private var retry: Task<Void, Never>?
+    private var hasRetried = false
+
+    /// How long to wait before asking again while `pending`. The contract
+    /// asks for one retry after about five seconds; a test sets it to nothing.
+    var pendingRetryDelay: Duration = .seconds(5)
+
+    init(api: any MyTunesAPI, id: String) {
+        self.api = api
+        self.id = id
+    }
+
+    var tracks: [CatalogTrack] { detail?.tracks ?? [] }
+    var canWant: Bool { detail?.canWant ?? false }
+    /// Still being put together: "Finding songs…".
+    var isFinding: Bool { detail?.isPending ?? false }
+    /// Songs the library has, which Play plays.
+    var libraryCount: Int { tracks.filter { $0.libraryTrackID != nil }.count }
+    /// Whether "Want all" has anything left to ask for.
+    var hasWantable: Bool { tracks.contains { $0.libraryTrackID == nil && $0.wanted == nil } }
+
+    func load() async {
+        guard detail == nil, errorMessage == nil else { return }
+        await reload()
+    }
+
+    /// Keeps what is on screen while it reloads, so a reload after a want
+    /// changes only what changed.
+    func reload() async {
+        isLoading = true
+        errorMessage = nil
+        do {
+            let fresh = try await api.discoverMix(id: id)
+            detail = fresh
+            scheduleRetryIfPending()
+        } catch is CancellationError {
+        } catch APIError.cancelled {
+        } catch {
+            // A 404 says why in a sentence: a mix that came out too short, or
+            // an artist this account can't see. Shown as the server wrote it.
+            errorMessage = catalogErrorMessage(error)
+        }
+        isLoading = false
+    }
+
+    private func scheduleRetryIfPending() {
+        guard detail?.isPending == true, !hasRetried else { return }
+        hasRetried = true
+        let delay = pendingRetryDelay
+        retry?.cancel()
+        retry = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            await self.reload()
+        }
+    }
+
+    /// Waits for the pending retry, if one is scheduled. For tests.
+    func settleRetry() async {
+        await retry?.value
+    }
+
+    func want(_ request: CatalogWantRequest) async -> CatalogWantOutcome? {
+        let outcome = await wants.want(request, api: api)
+        if case .done = outcome { await reload() }
+        return outcome
+    }
+
+    /// The library's songs in this mix, in its order, ready to play.
+    func playableTracks() async -> [Track] {
+        isPreparingPlay = true
+        defer { isPreparingPlay = false }
+        return await Self.libraryTracks(in: tracks, api: api)
+    }
+
+    /// Turns catalog songs the library has into library tracks, keeping their
+    /// order. Each album they come from is read once; a song with no album
+    /// is looked for by title. One that can't be found is left out.
+    nonisolated static func libraryTracks(in songs: [CatalogTrack], api: any MyTunesAPI) async -> [Track] {
+        let owned = songs.filter { $0.libraryTrackID != nil }
+        guard !owned.isEmpty else { return [] }
+        var byID: [Int: Track] = [:]
+        let albumIDs = Set(owned.compactMap(\.libraryAlbumID))
+        await withTaskGroup(of: [Track].self) { group in
+            for albumID in albumIDs {
+                group.addTask { (try? await api.album(id: albumID).tracks) ?? [] }
+            }
+            for await list in group {
+                for track in list { byID[track.id] = track }
+            }
+        }
+        for song in owned {
+            guard let id = song.libraryTrackID, byID[id] == nil else { continue }
+            let page = try? await api.tracks(albumID: nil, artistID: nil, query: song.title, limit: 50, offset: 0)
+            if let track = page?.items.first(where: { $0.id == id }) { byID[id] = track }
+        }
+        var seen: Set<Int> = []
+        return owned.compactMap { song in
+            guard let id = song.libraryTrackID, seen.insert(id).inserted else { return nil }
+            return byID[id]
+        }
+    }
+}
+
 /// Settings › Find New Music (§20.8).
 @MainActor
 @Observable

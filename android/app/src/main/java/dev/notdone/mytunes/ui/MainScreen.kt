@@ -226,8 +226,9 @@ fun MainScreen(api: Api, player: PlayerConnection) {
                     val openCatalogAlbum: (String) -> Unit = { nav.navigate("catalog-album?ref=${Uri.encode(it)}") }
                     composable(homeTab.route) {
                         HomeScreen(
-                            onAlbum = openAlbum, onArtist = openArtist,
-                            onMix = { nav.navigate("mix/$it") },
+                            onAlbum = openAlbum, onArtist = openArtist, onCatalogArtist = openCatalogArtist,
+                            // A `similar` mix opens its own page (§21.2), never GET /mixes/{id}.
+                            onMix = { nav.navigate(mixRoute(it)) },
                             onLikedSongs = { nav.navigate("liked") },
                             onRediscover = { nav.navigate("rediscover") },
                             onWanted = { nav.switchTo(wantedTab.route) },
@@ -236,6 +237,9 @@ fun MainScreen(api: Api, player: PlayerConnection) {
                     }
                     composable("mix/{id}", listOf(navArgument("id") { type = NavType.StringType })) {
                         MixScreen(it.arguments!!.getString("id")!!, onBack = { nav.popBackStack() }, onAlbum = openAlbum)
+                    }
+                    composable("discover-mix/{id}", listOf(navArgument("id") { type = NavType.StringType })) {
+                        DiscoverMixScreen(it.arguments!!.getString("id")!!, onBack = { nav.popBackStack() })
                     }
                     composable("liked") { LikedSongsScreen(onBack = { nav.popBackStack() }, onAlbum = openAlbum) }
                     composable("rediscover") { RediscoverScreen(onBack = { nav.popBackStack() }, onAlbum = openAlbum) }

@@ -955,6 +955,34 @@ async function playAlbum(id, { shuffle = false } = {}) {
   player.playList(tracks, 0, { shuffle });
 }
 
+// The songs in a "similar" mix that the library has, in the mix's order.
+function libraryTracksOf(tracks) {
+  return tracks.filter((t) => t.library_track_id && t.library_album_id);
+}
+
+async function playSimilarMix(id) {
+  const { tracks } = await api(`/discover/mixes/${id}`);
+  const mine = libraryTracksOf(tracks || []);
+  if (!mine.length) { toast("None of these songs are in your library yet"); return; }
+  await playLibraryTracks(mine);
+}
+
+// Plays catalog-shaped tracks the library has, loading each one's album once
+// for the stream details.
+async function playLibraryTracks(list) {
+  const albums = new Map();
+  for (const t of list) {
+    if (!albums.has(t.library_album_id)) albums.set(t.library_album_id, api(`/library/albums/${t.library_album_id}`));
+  }
+  const byID = new Map();
+  for (const p of albums.values()) {
+    const r = await p.catch(() => null);
+    for (const t of (r && r.tracks) || []) byID.set(t.id, t);
+  }
+  const queue = list.map((t) => byID.get(t.library_track_id)).filter(Boolean);
+  if (queue.length) player.playList(queue, 0);
+}
+
 async function playMix(id) {
   const { tracks } = await api(`/mixes/${id}`);
   if (!tracks.length) { toast("Nothing to play in that mix yet"); return; }
@@ -993,10 +1021,11 @@ function collage(urls, seed) {
 }
 
 function mixTile(m) {
+  const similar = m.kind === "similar";
   const art = h("div", { class: "mix-art" }, collage(m.art_urls, m.id),
     h("div", { class: `mix-label kind-${m.kind}` }, m.title));
-  art.append(playOverlay(() => playMix(m.id)));
-  return h("a", { class: "tile mix", href: `#/mixes/${m.id}` }, art,
+  art.append(playOverlay(() => (similar ? playSimilarMix(m.id) : playMix(m.id))));
+  return h("a", { class: "tile mix", href: similar ? `#/discover/${m.id}` : `#/mixes/${m.id}` }, art,
     h("div", { class: "tile-sub two-lines", title: m.subtitle }, m.subtitle));
 }
 
@@ -1039,6 +1068,26 @@ views.home = {
     if (quick.length) out.append(h("div", { class: "quick-grid" }, ...quick.slice(0, 8)));
 
     if (home.mixes.length) out.append(shelf("Made for you", home.mixes.map(mixTile)));
+
+    // Music like what you play: looked up in the background on the server.
+    // When it is still looking, ask once more shortly and redraw in place.
+    const similar = h("div");
+    drawSimilar(similar, home);
+    out.append(similar);
+    if (home.similar_status === "pending") {
+      // The first lookups can take half a minute: look again every few
+      // seconds, a few times, while this page is still showing.
+      const seq = renderSeq;
+      let tries = 0;
+      const again = async () => {
+        if (seq !== renderSeq) return;
+        const h = await api("/home").catch(() => null);
+        if (!h || seq !== renderSeq) return;
+        drawSimilar(similar, h);
+        if (h.similar_status === "pending" && ++tries < 6) setTimeout(again, 5000);
+      };
+      setTimeout(again, 5000);
+    }
     if (home.jump_back_in.length) out.append(shelf("Jump back in", home.jump_back_in.map((a) => homeAlbumTile(a))));
     if (home.top_artists.length) out.append(shelf("Your top artists", home.top_artists.map(artistTile)));
     if (home.fans_also_like) {
@@ -1080,6 +1129,23 @@ views.home = {
   },
 };
 
+function drawSimilar(box, home) {
+  const parts = [];
+  for (const row of home.similar || []) {
+    const tiles = [];
+    if (row.mix) tiles.push(mixTile(row.mix));
+    tiles.push(...(row.artists || []).map((a) => catalogArtistTile(a, { libraryFirst: true })));
+    if (tiles.length) parts.push(shelf(`Artists like ${row.because.name}`, tiles));
+  }
+  const songs = home.similar_songs || [];
+  if (songs.length) {
+    parts.push(h("section", { class: "shelf-section" },
+      h("div", { class: "shelf-head" }, h("h2", { class: "section-title" }, "Songs you might like")),
+      h("div", { class: "rows two-col" }, ...songs.map((t) => catalogTrackRow(t, state.catalogWant, { sub: "artist" })))));
+  }
+  box.replaceChildren(...parts);
+}
+
 views.mix = {
   areas: ["library", "favorites"],
   async render([id]) {
@@ -1102,6 +1168,39 @@ views.mix = {
         ),
       ),
       tracks.length ? table : empty("This mix is empty right now."),
+    );
+  },
+};
+
+views.similarMix = {
+  areas: ["home"],
+  async render([id], _p, { quiet }) {
+    const r = await api(`/discover/mixes/${id}`);
+    if (!r.mix) {
+      // Still looking: say so, and look again once shortly.
+      const seq = renderSeq;
+      setTimeout(() => { if (seq === renderSeq) render({ quiet: true }); }, 5000);
+      return h("div", null, head("Finding songs…"),
+        empty("Looking for music like this. It takes a few seconds the first time."));
+    }
+    const { mix, tracks, can_want: canWant } = r;
+    const mine = libraryTracksOf(tracks);
+    const missing = tracks.filter((t) => !t.library_track_id && !t.wanted).length;
+    return h("div", null,
+      h("div", { class: "detail-head" },
+        h("div", { class: "mix-art lg" }, collage(mix.art_urls, mix.id), h("div", { class: `mix-label kind-${mix.kind}` }, mix.title)),
+        h("div", null,
+          h("div", { class: "kind" }, "Mix"),
+          h("h1", null, mix.title),
+          h("div", { class: "sub" }, mix.subtitle, ` · ${plural(tracks.length, "song")}`,
+            mine.length ? ` · ${mine.length} in your library` : ""),
+          h("div", { class: "actions" },
+            mine.length ? h("button", { class: "button primary", type: "button", onclick: () => playLibraryTracks(mine).catch(showError) }, "▶ Play") : null,
+            canWant && missing ? catalogWantButton({ mix: mix.id }, "＋ Want all", { small: false }) : null,
+          ),
+        ),
+      ),
+      h("div", { class: "rows" }, ...tracks.map((t) => catalogTrackRow(t, canWant, { sub: "artist" }))),
     );
   },
 };
@@ -1214,9 +1313,10 @@ async function loadCatalogs() {
 const findArtist = (ref) => `#/find/artist?ref=${encodeURIComponent(ref)}`;
 const findAlbum = (ref) => `#/find/album?ref=${encodeURIComponent(ref)}`;
 
-function catalogArtistTile(a) {
+function catalogArtistTile(a, { libraryFirst = false } = {}) {
   const sub = a.library_artist_id ? "In your library" : a.disambiguation || (a.fans ? `${fmtFans(a.fans)} fans` : "Artist");
-  return h("a", { class: "tile artist", href: findArtist(a.ref) },
+  const href = a.library_artist_id && (libraryFirst || !a.ref) ? `#/artists/${a.library_artist_id}` : findArtist(a.ref);
+  return h("a", { class: "tile artist", href },
     cover(a.image_url, a.name, { round: true }),
     h("div", { class: "tile-title" }, a.name),
     h("div", { class: "tile-sub" }, sub));
@@ -1299,7 +1399,7 @@ async function playLibraryTrack(trackID, albumID) {
   player.playList(tracks, i < 0 ? 0 : i);
 }
 
-function catalogTrackRow(t, canWant, { showArt = true, n } = {}) {
+function catalogTrackRow(t, canWant, { showArt = true, n, sub } = {}) {
   let side = null;
   if (t.library_track_id && t.library_album_id) {
     side = h("button", {
@@ -1315,7 +1415,7 @@ function catalogTrackRow(t, canWant, { showArt = true, n } = {}) {
     showArt ? cover(t.art_url, t.album || t.title) : h("div", { class: "row-num" }, n != null ? String(n) : ""),
     h("div", { class: "row-main" },
       h("div", { class: "row-title" }, t.title),
-      h("div", { class: "row-sub" }, [showArt ? t.album : t.artist, t.duration_s ? fmtTime(t.duration_s) : null].filter(Boolean).join(" · "))),
+      h("div", { class: "row-sub" }, [sub === "artist" || !showArt ? t.artist : t.album, t.duration_s ? fmtTime(t.duration_s) : null].filter(Boolean).join(" · "))),
     h("div", { class: "row-side" }, side));
 }
 
@@ -1445,6 +1545,7 @@ const routes = [
   [/^\/requests$/, "wanted", "wanted"],
   [/^\/home$/, "home", "home"],
   [/^\/mixes\/([\w-]+)$/, "mix", "home"],
+  [/^\/discover\/([\w-]+)$/, "similarMix", "home"],
   [/^\/rediscover$/, "rediscover", "home"],
   [/^\/find\/artist$/, "catalogArtist", null],
   [/^\/find\/album$/, "catalogAlbum", null],

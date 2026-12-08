@@ -721,6 +721,12 @@ actor APIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI, CatalogAdminAPI
         try await send(.post, "catalog/want", body: request, as: CatalogWantResult.self)
     }
 
+    // MARK: - MyTunesAPI: music like what you play (§21)
+
+    func discoverMix(id: String) async throws -> DiscoverMixDetail {
+        try await send(.get, "discover/mixes/\(id)", as: DiscoverMixDetail.self)
+    }
+
     // MARK: Catalogs (admin)
 
     func adminCatalogs() async throws -> [AdminCatalog] {

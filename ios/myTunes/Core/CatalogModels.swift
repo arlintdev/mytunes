@@ -100,7 +100,12 @@ struct CatalogArtist: Decodable, Sendable, Hashable, Identifiable {
     var libraryArtistID: Int?
     var wanted: CatalogWanted?
 
-    var id: String { ref }
+    /// The ref, or for an artist only the library knows (§21.1: an empty
+    /// ref and a library id), something just as unique.
+    var id: String {
+        if ref.isEmpty, let libraryArtistID { return "library-artist:\(libraryArtistID)" }
+        return ref
+    }
 
     enum CodingKeys: String, CodingKey {
         case ref, name, disambiguation, mbid, fans, wanted
@@ -124,7 +129,8 @@ struct CatalogArtist: Decodable, Sendable, Hashable, Identifiable {
 
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        ref = try c.decode(String.self, forKey: .ref)
+        // Empty, or even missing, for an artist only the library knows.
+        ref = c.string(.ref) ?? ""
         name = c.string(.name) ?? "Unknown Artist"
         disambiguation = c.string(.disambiguation) ?? ""
         imageURL = c.string(.imageURL) ?? ""
@@ -145,6 +151,20 @@ struct CatalogArtist: Decodable, Sendable, Hashable, Identifiable {
     var libraryArtist: Artist? {
         libraryArtistID.map { Artist(id: $0, name: name, albumCount: 0, trackCount: 0, artURL: nil) }
     }
+
+    /// Where tapping this artist goes: their library page when the library
+    /// has them, otherwise their catalog page by ref, otherwise nowhere.
+    var destination: CatalogArtistDestination? {
+        if let libraryArtist { return .library(libraryArtist) }
+        if !ref.isEmpty { return .catalog(ref: ref, name: name) }
+        return nil
+    }
+}
+
+/// Where a catalog artist opens.
+enum CatalogArtistDestination: Hashable, Sendable {
+    case library(Artist)
+    case catalog(ref: String, name: String)
 }
 
 /// An album, EP or single in a catalog.
@@ -408,14 +428,17 @@ struct CatalogShelf: Identifiable, Sendable {
 enum CatalogWantRequest: Encodable, Sendable, Hashable {
     case track(CatalogTrack)
     case ref(String)
+    /// Every song in a §21 mix that the library doesn't have ("Want all").
+    case mix(String)
 
-    enum CodingKeys: String, CodingKey { case track, ref }
+    enum CodingKeys: String, CodingKey { case track, ref, mix }
 
     func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
         case .track(let track): try c.encode(track, forKey: .track)
         case .ref(let ref): try c.encode(ref, forKey: .ref)
+        case .mix(let id): try c.encode(id, forKey: .mix)
         }
     }
 
@@ -424,6 +447,7 @@ enum CatalogWantRequest: Encodable, Sendable, Hashable {
         switch self {
         case .track(let t): "track:\(t.artist)|\(t.album)|\(t.disc)|\(t.position)|\(t.title)"
         case .ref(let ref): ref
+        case .mix(let id): "mix:\(id)"
         }
     }
 }

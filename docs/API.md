@@ -1859,6 +1859,11 @@ An album or an artist:
 { "ref": "catalog:…:album:…" }
 ```
 
+Every song in a §21 mix that the library doesn't have ("Want all"):
+```json
+{ "mix": "similar-12" }
+```
+
 → `201` when anything was added, otherwise `200`:
 ```json
 { "added": [ Request ],
@@ -1932,3 +1937,83 @@ adds the catalog to the end of the list.
 - **Library artist page:** a **Discography** button (when §20.1 lists a catalog)
   that looks up §20.6 and opens the catalog page.
 - **Child accounts** see none of it.
+
+
+## 21. Music like what you play
+
+With a catalog on (§20), the home screen recommends music **like** what each
+person plays: similar artists, their popular songs, and a mix of them. Each row
+mixes two sources:
+
+- **The catalogs**: similar artists and popular songs, from the catalogs that
+  know them (Deezer, Last.fm).
+- **The library**: artists this household plays in the same sittings as yours
+  (the graph of §19.7), and their songs.
+
+Songs and artists the library has play or open in the library; the rest can be
+wanted. Nothing here is offered to a child account, and none of it appears
+while no catalog is on.
+
+Lookups go to the catalogs in the background, one artist at a time, and are
+cached per artist for a day and shared by the household. A request never waits
+for one, so the first home screen after a new favourite artist says `pending`.
+
+### 21.1 On `GET /api/v1/home`
+
+Three more keys, alongside §19.2's. An app from before §21 ignores them.
+
+```json
+{
+  "similar": [
+    { "because": Artist,
+      "artists": [ CatalogArtist ],
+      "mix": Mix }
+  ],
+  "similar_songs": [ CatalogTrack ],
+  "similar_status": "ready"
+}
+```
+
+| key | what |
+|---|---|
+| `similar` | one row for each of the person's top three artists (`top_artists`, in order), skipping any with nothing found. `because` is the library artist (§19.2's Artist, with `art_url`). |
+| `similar[].artists` | up to 16 artists like `because`, from the catalogs and the library in turns, each once. The §20.2 Artist shape. One from the library has `library_artist_id` and may have an empty `ref`. |
+| `similar[].mix` | "Similar to *artist*", a §19.3 Mix of kind `similar` and id `similar-<artist id>`; `null` while it would have fewer than 5 songs. Open it with §21.2, **not** `GET /mixes/{id}`. |
+| `similar_songs` | "Songs you might like": up to 20 popular songs by the similar artists, taking turns between the rows. The §20.2 Track shape. |
+| `similar_status` | as `suggestions_status` (§19.6): `ready`, `pending` (ask again in about 5 seconds; the first lookups for a new artist can take half a minute) or `unavailable` (a child, or no catalog on: hide the rows). |
+
+Every list is present and may be empty.
+
+### 21.2 `GET /api/v1/discover/mixes/{id}`
+
+→ `200`:
+```json
+{ "mix": Mix, "tracks": [ CatalogTrack ], "status": "ready", "can_want": true }
+```
+
+`tracks` are in play order: each similar artist's most popular song in turn,
+then each one's second, and so on, with songs the library has by the
+household's artists worked in. A track with `library_track_id` plays; the rest
+offer Want (§20.7 with `track`), and **Want all** sends §20.7 with `mix`, which
+wants up to 40 of the songs the library doesn't have and skips the ones already
+wanted. `can_want` is false when no provider can download.
+
+`mix` is `null`, with `status` `pending`, while the lookups behind it are
+still running; `tracks` may then hold only the library's songs, and the apps
+wait for `ready` rather than show them. → `404` for an id that isn't a `similar-` mix of an artist this
+account can see, or once the lookups have finished with fewer than 5 songs.
+→ `403` for a child.
+
+### 21.3 What the apps do
+
+On Home, after Made for you, each row hidden when empty:
+
+- **Artists like *because*** for each `similar` row: artist circles. One with
+  `library_artist_id` opens the library artist page; otherwise the §20.4
+  catalog page by `ref`. The row's mix, when there is one, leads the row or
+  sits in Made for you.
+- **Songs you might like**: `similar_songs`, each with Play (`library_track_id`)
+  or Want, and the wanted status once wanted.
+- **A `similar` mix page**: the mix's cover collage, title and subtitle, Play
+  (the library's songs, in order), **Want all**, and the songs, each with Play
+  or Want. After a Want, show the server's message and reload the page.

@@ -20,6 +20,7 @@ import (
 	"github.com/austinarlint/mytunes/server/internal/auth"
 	"github.com/austinarlint/mytunes/server/internal/catalog"
 	"github.com/austinarlint/mytunes/server/internal/config"
+	"github.com/austinarlint/mytunes/server/internal/discover"
 	"github.com/austinarlint/mytunes/server/internal/library"
 	"github.com/austinarlint/mytunes/server/internal/oidc"
 	"github.com/austinarlint/mytunes/server/internal/provider"
@@ -72,6 +73,10 @@ type Server struct {
 
 	// recs builds the home screen, mixes and suggestions, and caches them.
 	recs *recommend.Engine
+
+	// similar finds music like what people play, through the catalogs
+	// (docs/API.md §21). Nil when there are no catalogs.
+	similar *discover.Finder
 }
 
 // New validates the dependencies and returns a Server.
@@ -101,7 +106,15 @@ func New(d Deps) (*Server, error) {
 		log:           d.Logger,
 		refreshReplay: newRefreshReplay(),
 		recs:          recommend.New(d.Store, d.Registry, d.Logger),
+		similar:       newFinder(d),
 	}, nil
+}
+
+func newFinder(d Deps) *discover.Finder {
+	if d.Catalogs == nil {
+		return nil
+	}
+	return discover.New(d.Catalogs, d.Logger)
 }
 
 // handler is a handler that may fail; failures become contract error envelopes.
@@ -178,6 +191,7 @@ func (s *Server) Handler() http.Handler {
 	api("GET", "/catalog/lookup", s.handleCatalogLookup)
 	api("POST", "/catalog/want", s.handleCatalogWant)
 	api("GET", "/mixes/{id}", s.handleGetMix)
+	api("GET", "/discover/mixes/{id}", s.handleSimilarMix)
 	api("GET", "/recommendations/rediscover", s.handleRediscover)
 	api("GET", "/recommendations/suggestions", s.handleSuggestions)
 	api("GET", "/library/artists/{id}/related", s.handleRelatedArtists)

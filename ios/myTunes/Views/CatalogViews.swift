@@ -434,9 +434,14 @@ struct CatalogTrackRow: View {
     let track: CatalogTrack
     let number: Int
     var showsArtwork = false
+    /// Who it's by, for a list of songs by many artists (Home, a mix).
+    var showsArtist = false
     let canWant: Bool
     let isWorking: Bool
     let onWant: () -> Void
+    /// What Play does for a song the library has. Unset, it plays the song
+    /// with the rest of its album after it.
+    var onPlay: (() -> Void)?
 
     @Environment(AppModel.self) private var app
 
@@ -480,7 +485,8 @@ struct CatalogTrackRow: View {
 
     private var subtitle: String? {
         var parts: [String] = []
-        if showsArtwork, !track.album.isEmpty { parts.append(track.album) }
+        if showsArtist, !track.artist.isEmpty { parts.append(track.artist) }
+        if showsArtwork, !showsArtist, !track.album.isEmpty { parts.append(track.album) }
         if track.durationS > 0 { parts.append(track.durationS.asPlaybackDuration) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -488,7 +494,11 @@ struct CatalogTrackRow: View {
     @ViewBuilder private var trailing: some View {
         if let id = track.libraryTrackID {
             Button {
-                Task { await app.playLibraryTrack(id: id, albumID: track.libraryAlbumID, title: track.title) }
+                if let onPlay {
+                    onPlay()
+                } else {
+                    Task { await app.playLibraryTrack(id: id, albumID: track.libraryAlbumID, title: track.title) }
+                }
             } label: {
                 Label("Play", systemImage: "play.circle.fill")
                     .labelStyle(.iconOnly)

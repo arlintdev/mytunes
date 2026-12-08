@@ -386,6 +386,46 @@ func (s *Service) Lookup(ctx context.Context, name string) (Artist, error) {
 	return Artist{}, ErrNotFound
 }
 
+// Similar returns artists like the one with this name, best first, from the
+// first enabled catalog that knows similar artists and has this artist.
+func (s *Service) Similar(ctx context.Context, name string) ([]Artist, error) {
+	p, err := s.pageByName(ctx, name, func(f Parts) bool { return f.Related }, func(p ArtistPage) bool { return len(p.Related) > 0 })
+	if err != nil {
+		return nil, err
+	}
+	return p.Related, nil
+}
+
+// Popular returns the most played songs of the artist with this name, from
+// the first enabled catalog that knows popular songs and has this artist.
+func (s *Service) Popular(ctx context.Context, name string) ([]Track, error) {
+	p, err := s.pageByName(ctx, name, func(f Parts) bool { return f.TopTracks }, func(p ArtistPage) bool { return len(p.TopTracks) > 0 })
+	if err != nil {
+		return nil, err
+	}
+	return p.TopTracks, nil
+}
+
+// pageByName loads the page of the artist with exactly this name from each
+// enabled catalog that can supply the wanted part, in order, until one has it.
+func (s *Service) pageByName(ctx context.Context, name string, can func(Parts) bool, has func(ArtistPage) bool) (ArtistPage, error) {
+	name = strings.TrimSpace(name)
+	cats := s.enabledCatalogs()
+	if len(cats) == 0 {
+		return ArtistPage{}, ErrOff
+	}
+	for _, c := range cats {
+		if f, ok := c.(Filler); ok && !can(f.Fills()) {
+			continue
+		}
+		p, ok := s.counterpart(ctx, c, Artist{Name: name})
+		if ok && has(p) {
+			return p, nil
+		}
+	}
+	return ArtistPage{}, ErrNotFound
+}
+
 // detached is the context a cached fetch runs under. Other callers may be
 // waiting on the same fetch, so the first caller giving up must not cancel it.
 func detached(ctx context.Context) (context.Context, context.CancelFunc) {

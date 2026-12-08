@@ -318,6 +318,34 @@ data class Home(
     @SerialName("suggestions_status") val suggestionsStatus: String = SuggestionsStatus.READY,
     val wanted: List<MusicRequest> = emptyList(),
     @SerialName("wanted_open") val wantedOpen: Int = 0,
+    /** "Artists like …" (§21.1), one row per top artist; a server from before §21 leaves these out. */
+    val similar: List<SimilarRow> = emptyList(),
+    /** "Songs you might like" (§21.1). */
+    @SerialName("similar_songs") val similarSongs: List<CatalogTrack> = emptyList(),
+    /** As [suggestionsStatus]: `ready`, `pending` or `unavailable` (§21.1). */
+    @SerialName("similar_status") val similarStatus: String = SuggestionsStatus.READY,
+) {
+    /** The "Artists like …" rows to draw: none when unavailable, and none with nothing in them. */
+    val similarRows: List<SimilarRow>
+        get() = if (similarStatus == SuggestionsStatus.UNAVAILABLE) emptyList()
+        else similar.filter { it.because != null && (it.artists.isNotEmpty() || it.mix != null) }
+
+    /** "Songs you might like" to draw: none when unavailable. */
+    val similarSongsShown: List<CatalogTrack>
+        get() = if (similarStatus == SuggestionsStatus.UNAVAILABLE) emptyList() else similarSongs
+}
+
+/**
+ * Artists like one of the person's top artists (§21.1): [because] is the
+ * library artist, [artists] are catalog artists (one the library has carries
+ * `library_artist_id` and may have no ref), and [mix] is "Similar to …", or
+ * null while it would be too short.
+ */
+@Serializable
+data class SimilarRow(
+    val because: Artist? = null,
+    val artists: List<CatalogArtist> = emptyList(),
+    val mix: Mix? = null,
 )
 
 @Serializable
@@ -327,7 +355,11 @@ data class FansAlsoLike(val artist: Artist, val items: List<Artist> = emptyList(
 @Serializable
 data class Mix(
     val id: String,
-    /** `daily`, `on_repeat`, `forgotten`, `fresh`, `discover`, `artist_radio` or `track_radio`; anything else is drawn like `daily`. */
+    /**
+     * `daily`, `on_repeat`, `forgotten`, `fresh`, `discover`, `artist_radio`,
+     * `track_radio` or `similar`; anything else is drawn like `daily`. A
+     * `similar` mix opens with `GET /discover/mixes/{id}` (§21.2), never `GET /mixes/{id}`.
+     */
     val kind: String = "daily",
     val title: String,
     val subtitle: String? = null,
@@ -335,7 +367,11 @@ data class Mix(
     @SerialName("art_urls") val artUrls: List<String> = emptyList(),
     @SerialName("track_count") val trackCount: Int = 0,
 ) {
+    /** "Similar to …" (§21): mostly songs the library doesn't have, so it has its own page. */
+    val isSimilar: Boolean get() = kind == KIND_SIMILAR
+
     companion object {
+        const val KIND_SIMILAR = "similar"
         fun artistRadio(artistId: Long) = "artist-$artistId"
         fun trackRadio(trackId: Long) = "track-$trackId"
     }
@@ -343,6 +379,20 @@ data class Mix(
 
 @Serializable
 data class MixDetail(val mix: Mix, val tracks: List<Track> = emptyList())
+
+/**
+ * `GET /discover/mixes/{id}` (§21.2): a `similar` mix of catalog songs. [mix]
+ * is null, with [status] `pending`, while the lookups behind it still run.
+ */
+@Serializable
+data class DiscoverMixDetail(
+    val mix: Mix? = null,
+    val tracks: List<CatalogTrack> = emptyList(),
+    val status: String = SuggestionsStatus.READY,
+    @SerialName("can_want") val canWant: Boolean = false,
+) {
+    val isPending: Boolean get() = mix == null && status == SuggestionsStatus.PENDING
+}
 
 /** An album worth coming back to (§19.5): an Album with a line saying why. */
 @Serializable
@@ -408,7 +458,8 @@ data class CatalogWanted(val id: Long = 0, val status: String = "pending")
 
 @Serializable
 data class CatalogArtist(
-    val ref: String,
+    /** Empty for an artist only the library knows (§21.1): open it by [libraryArtistId]. */
+    val ref: String = "",
     val name: String = "",
     val disambiguation: String = "",
     @SerialName("image_url") val imageUrl: String = "",
