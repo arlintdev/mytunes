@@ -20,7 +20,7 @@ DEPLOYMENT_TARGET = "26.0"
 SWIFT_VERSION = "6.0"
 # The app version shown in Settings and the App Store. Keep it in step with
 # android/app/build.gradle.kts, so every download in a release matches.
-VERSION = "1.0.5"
+VERSION = "1.0.6"
 BUILD = "1"
 
 # The Mac app. A second target over the same sources rather than a Catalyst
