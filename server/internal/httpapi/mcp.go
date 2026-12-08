@@ -15,10 +15,11 @@ import (
 	"github.com/austinarlint/mytunes/server/internal/library"
 	"github.com/austinarlint/mytunes/server/internal/model"
 	"github.com/austinarlint/mytunes/server/internal/provider"
+	"github.com/austinarlint/mytunes/server/internal/recommend"
 	"github.com/austinarlint/mytunes/server/internal/store"
 )
 
-// The MCP server at /mcp (docs/API.md §16): an agent searches, requests and
+// The MCP server at /mcp (docs/API.md §16): an agent searches, wants and
 // organises a library on someone's behalf.
 //
 // Every tool acts *as the signed-in person*, through the same store calls and
@@ -34,17 +35,22 @@ of its accounts, with exactly what that account can do in the app.
 
 Finding music:
 - search_library looks in what is already in the library.
-- To get something new: search_catalog, then request_music with a result's ref.
-  Requests take minutes to complete; list_requests shows progress.
+- To get something new: search_catalog, then add_to_wanted with a result's ref.
+  Wanted music takes minutes to arrive; list_wanted shows progress.
+- recommend_music suggests from the library and listening history: albums to
+  rediscover, mixes (get_mix for their tracks, or artist radio), and music by
+  artists they play that they don't have yet, ready for add_to_wanted.
 - find_alternatives looks for a better copy of a track already in the library;
-  pass its ref and replaces_track_id to request_music to swap it in once it
+  pass its ref and replaces_track_id to add_to_wanted to swap it in once it
   arrives (the original is kept until the replacement is really there).
+- request_music, list_requests and cancel_request are older names for the
+  three Wanted tools.
 
 Organising: playlists (create_playlist, add_to_playlist, reorder_playlist, …)
 and favourites belong to this account. Ids come from the other tools' results.
 
 Child accounts see only music an admin shared with them and cannot search the
-catalog, request or delete; those tools will say so. Deleting moves audio to
+catalog, add to Wanted or delete; those tools will say so. Deleting moves audio to
 the server's trash, recoverable by the admin for 30 days — but deleted music
 leaves the library for everyone, so confirm with the person before deleting.`
 
@@ -253,9 +259,13 @@ type searchCatalogIn struct {
 	Limit    int    `json:"limit,omitempty" jsonschema:"How many (default 15, max 50)"`
 }
 
+type mixIn struct {
+	ID string `json:"id" jsonschema:"A mix id from recommend_music, or artist-<artist_id> or track-<track_id> for radio"`
+}
+
 type requestMusicIn struct {
-	Ref             string `json:"ref" jsonschema:"The ref of a search_catalog or find_alternatives result"`
-	Note            string `json:"note,omitempty" jsonschema:"Optional note kept with the request"`
+	Ref             string `json:"ref" jsonschema:"The ref of a search_catalog, recommend_music or find_alternatives result"`
+	Note            string `json:"note,omitempty" jsonschema:"Optional note kept with it"`
 	ReplacesTrackID int64  `json:"replaces_track_id,omitempty" jsonschema:"Swap this library track for the new copy once it arrives"`
 }
 
@@ -618,7 +628,7 @@ func (s *Server) addMCPTools(srv *mcp.Server) {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "search_catalog",
-		Description: "Search a catalog source for music to add to the library. Results carry a ref to pass to request_music, and say whether each is already in the library or already requested.",
+		Description: "Search a catalog source for music to add to the library. Results carry a ref to pass to add_to_wanted, and say whether each is already in the library (in_library) or already Wanted (requested).",
 		Annotations: &mcp.ToolAnnotations{Title: "Search the catalog", ReadOnlyHint: true, OpenWorldHint: boolPtr(true)},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in searchCatalogIn) (*mcp.CallToolResult, any, error) {
 		u, err := s.mcpUser(ctx, req)
@@ -652,72 +662,161 @@ func (s *Server) addMCPTools(srv *mcp.Server) {
 		return nil, map[string]any{"source": prov.Name(), "results": viewCatalog(results)}, nil
 	})
 
-	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "request_music",
-		Description: "Request something from search_catalog or find_alternatives. It downloads in the background and appears in the library when done — usually minutes. With replaces_track_id, the new copy replaces that track (playlists and favourites move to it) once it has arrived.",
-		Annotations: &mcp.ToolAnnotations{Title: "Request music", DestructiveHint: boolPtr(false), OpenWorldHint: boolPtr(true)},
-	}, func(ctx context.Context, req *mcp.CallToolRequest, in requestMusicIn) (*mcp.CallToolResult, any, error) {
-		u, err := s.mcpUser(ctx, req)
-		if err != nil {
-			return nil, nil, err
-		}
-		var replaces *int64
-		if in.ReplacesTrackID > 0 {
-			replaces = &in.ReplacesTrackID
-		}
-		created, err := s.createRequest(ctx, u, in.Ref, in.Note, replaces)
-		if err != nil {
-			return nil, nil, toolError(err, "the request could not be made")
-		}
-		return nil, map[string]any{"request": viewRequest(*created)}, nil
-	})
-
-	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "list_requests",
-		Description: "This account's requests and how far each has got.",
-		Annotations: readOnly("List requests"),
-	}, func(ctx context.Context, req *mcp.CallToolRequest, in listRequestsIn) (*mcp.CallToolResult, any, error) {
-		u, err := s.mcpUser(ctx, req)
-		if err != nil {
-			return nil, nil, err
-		}
-		filter := store.RequestFilter{UserID: &u.ID}
-		if in.Status != "" {
-			st := model.RequestState(in.Status)
-			if !st.Valid() {
-				return nil, nil, fmt.Errorf("unknown status %q", in.Status)
+	// Wanted. The tools were named for "requests" before the apps called it
+	// Wanted; both names are registered, so an agent set up with the old ones
+	// (or a person's saved tool permissions) keeps working. The old names say
+	// in their description that they are the same tool.
+	for _, n := range []struct {
+		add, list, remove, key string
+		alias                  bool
+	}{
+		{"add_to_wanted", "list_wanted", "remove_from_wanted", "wanted", false},
+		{"request_music", "list_requests", "cancel_request", "requests", true},
+	} {
+		older := func(desc, current string) string {
+			if n.alias {
+				return "Older name for " + current + ", kept for existing setups. " + desc
 			}
-			filter.Statuses = []model.RequestState{st}
+			return desc
 		}
-		reqs, total, err := s.Store.ListRequests(ctx, filter, store.Page{Limit: 100})
-		if err != nil {
-			return nil, nil, toolError(err, "listing requests failed")
-		}
-		out := make([]requestView, 0, len(reqs))
-		for _, r := range reqs {
-			out = append(out, viewRequest(r))
-		}
-		return nil, map[string]any{"requests": out, "total": total}, nil
-	})
+		mcp.AddTool(srv, &mcp.Tool{
+			Name:        n.add,
+			Description: older("Add something from search_catalog, recommend_music or find_alternatives to this account's Wanted list. It downloads in the background and appears in the library when done — usually minutes. With replaces_track_id, the new copy replaces that track (playlists and favourites move to it) once it has arrived.", "add_to_wanted"),
+			Annotations: &mcp.ToolAnnotations{Title: "Add to Wanted", DestructiveHint: boolPtr(false), OpenWorldHint: boolPtr(true)},
+		}, func(ctx context.Context, req *mcp.CallToolRequest, in requestMusicIn) (*mcp.CallToolResult, any, error) {
+			u, err := s.mcpUser(ctx, req)
+			if err != nil {
+				return nil, nil, err
+			}
+			var replaces *int64
+			if in.ReplacesTrackID > 0 {
+				replaces = &in.ReplacesTrackID
+			}
+			created, err := s.createRequest(ctx, u, in.Ref, in.Note, replaces)
+			if err != nil {
+				return nil, nil, toolError(err, "it could not be added to Wanted")
+			}
+			key := "wanted"
+			if n.alias {
+				key = "request"
+			}
+			return nil, map[string]any{key: viewRequest(*created)}, nil
+		})
+
+		mcp.AddTool(srv, &mcp.Tool{
+			Name:        n.list,
+			Description: older("This account's Wanted list and how far each item has got.", "list_wanted"),
+			Annotations: readOnly("List Wanted"),
+		}, func(ctx context.Context, req *mcp.CallToolRequest, in listRequestsIn) (*mcp.CallToolResult, any, error) {
+			u, err := s.mcpUser(ctx, req)
+			if err != nil {
+				return nil, nil, err
+			}
+			filter := store.RequestFilter{UserID: &u.ID}
+			if in.Status != "" {
+				st := model.RequestState(in.Status)
+				if !st.Valid() {
+					return nil, nil, fmt.Errorf("unknown status %q", in.Status)
+				}
+				filter.Statuses = []model.RequestState{st}
+			}
+			reqs, total, err := s.Store.ListRequests(ctx, filter, store.Page{Limit: 100})
+			if err != nil {
+				return nil, nil, toolError(err, "listing Wanted failed")
+			}
+			out := make([]requestView, 0, len(reqs))
+			for _, r := range reqs {
+				out = append(out, viewRequest(r))
+			}
+			return nil, map[string]any{n.key: out, "total": total}, nil
+		})
+
+		mcp.AddTool(srv, &mcp.Tool{
+			Name:        n.remove,
+			Description: older("Take something off this account's Wanted list, cancelling its download.", "remove_from_wanted"),
+			Annotations: write("Remove from Wanted", true),
+		}, func(ctx context.Context, req *mcp.CallToolRequest, in idIn) (*mcp.CallToolResult, any, error) {
+			u, err := s.mcpUser(ctx, req)
+			if err != nil {
+				return nil, nil, err
+			}
+			if err := s.cancelRequest(ctx, u, in.ID); err != nil {
+				return nil, nil, toolError(err, "removing it failed")
+			}
+			key := "removed_wanted_id"
+			if n.alias {
+				key = "cancelled_request_id"
+			}
+			return nil, map[string]any{key: in.ID}, nil
+		})
+	}
 
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "cancel_request",
-		Description: "Cancel one of this account's requests.",
-		Annotations: write("Cancel a request", true),
-	}, func(ctx context.Context, req *mcp.CallToolRequest, in idIn) (*mcp.CallToolResult, any, error) {
+		Name:        "recommend_music",
+		Description: "Recommendations for this account from its own library and listening: albums worth coming back to (rediscover), mixes made from the library (play one with get_mix), and music by artists they play that is not in the library yet (suggestions, each with a ref for add_to_wanted). Suggestions are looked up in the background; if suggestions_status is \"pending\", call again in a few seconds.",
+		Annotations: readOnly("Recommend music"),
+	}, func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
 		u, err := s.mcpUser(ctx, req)
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := s.cancelRequest(ctx, u, in.ID); err != nil {
-			return nil, nil, toolError(err, "cancelling failed")
+		home, err := s.recs.Home(ctx, u)
+		if err != nil {
+			return nil, nil, toolError(err, "building recommendations failed")
 		}
-		return nil, map[string]any{"cancelled_request_id": in.ID}, nil
+		rediscover := make([]map[string]any, 0, len(home.Rediscover))
+		for _, a := range home.Rediscover {
+			rediscover = append(rediscover, map[string]any{
+				"album_id": a.ID, "title": a.Title, "artist": a.Artist, "reason": a.Reason,
+			})
+		}
+		mixes := make([]map[string]any, 0, len(home.Mixes))
+		for _, m := range home.Mixes {
+			mixes = append(mixes, map[string]any{
+				"id": m.ID, "title": m.Title, "subtitle": m.Subtitle, "track_count": m.TrackCount,
+			})
+		}
+		suggestions := make([]map[string]any, 0, len(home.Suggestions))
+		for _, sg := range home.Suggestions {
+			suggestions = append(suggestions, map[string]any{
+				"ref": sg.Ref, "type": sg.Type, "title": sg.Title, "artist": sg.Artist, "because": sg.Because,
+			})
+		}
+		top := make([]string, 0, len(home.TopArtists))
+		for _, a := range home.TopArtists {
+			top = append(top, a.Name)
+		}
+		return nil, map[string]any{
+			"top_artists": top, "rediscover": rediscover, "mixes": mixes,
+			"suggestions": suggestions, "suggestions_status": home.SuggestionsStatus,
+		}, nil
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "get_mix",
+		Description: "The tracks of a mix from recommend_music (\"daily-1\", \"on-repeat\", …), or radio for an artist (\"artist-<artist_id>\") or a track (\"track-<track_id>\"). Track ids can go into a playlist with create_playlist and add_to_playlist.",
+		Annotations: readOnly("Get a mix"),
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in mixIn) (*mcp.CallToolResult, any, error) {
+		u, err := s.mcpUser(ctx, req)
+		if err != nil {
+			return nil, nil, err
+		}
+		mix, err := s.recs.Mix(ctx, u, strings.TrimSpace(in.ID))
+		if errors.Is(err, recommend.ErrNotFound) {
+			return nil, nil, fmt.Errorf("there is no mix %q", in.ID)
+		}
+		if err != nil {
+			return nil, nil, toolError(err, "building the mix failed")
+		}
+		return nil, map[string]any{
+			"id": mix.Mix.ID, "title": mix.Mix.Title, "subtitle": mix.Mix.Subtitle,
+			"tracks": viewTracks(mix.Tracks),
+		}, nil
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "find_alternatives",
-		Description: "Look for other copies of a library track — a better rip, the right mix. Pass a result's ref with replaces_track_id to request_music to swap it in.",
+		Description: "Look for other copies of a library track — a better rip, the right mix. Pass a result's ref with replaces_track_id to add_to_wanted to swap it in.",
 		Annotations: &mcp.ToolAnnotations{Title: "Find other copies", ReadOnlyHint: true, OpenWorldHint: boolPtr(true)},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in idIn) (*mcp.CallToolResult, any, error) {
 		u, err := s.mcpUser(ctx, req)

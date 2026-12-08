@@ -52,6 +52,9 @@ CREATE TABLE IF NOT EXISTS albums (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS albums_artist_title_unique
     ON albums (artist_id, title COLLATE NOCASE);
+-- Recently added, on the home screen and in its Fresh mix, without sorting
+-- every album in the library to find the newest few.
+CREATE INDEX IF NOT EXISTS albums_added ON albums (added_at DESC);
 
 CREATE TABLE IF NOT EXISTS tracks (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,

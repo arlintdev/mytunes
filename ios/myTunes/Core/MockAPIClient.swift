@@ -210,7 +210,7 @@ actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
         if let existing = requestsByID.values.first(where: { $0.ref == ref && $0.status.isOpen }) {
             throw APIError.server(
                 status: 409, code: .conflict,
-                message: "You already have an open request for \(existing.title)."
+                message: "\(existing.title) is already in your Wanted list."
             )
         }
         let source = catalogue.first { $0.ref == ref }
@@ -668,6 +668,176 @@ actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
     // MARK: - History
 
     func recordPlay(trackID: Int, playedAt: Date, msPlayed: Int) async {}
+
+    // MARK: - Home, mixes and recommendations (§19)
+
+    // Demo mode has no play history, so it invents a listener: these albums
+    // were played last, in this order, and these artists are the favourites.
+    // Fixed rather than random so screenshots and App Review see the same
+    // Home every time. Ids are the sample library's, in `makeSampleLibrary`
+    // order.
+    private static let demoRecentlyPlayed = [3, 1, 7, 4, 8, 10, 2, 5]
+    private static let demoTopArtists = [1, 2, 6, 3, 7, 9, 4, 5, 8]
+
+    /// Who goes with whom, as the server would learn it from a household's
+    /// listening sessions (§19.7). Invented, like everything else here.
+    private static let demoRelated: [Int: [Int]] = [
+        1: [3, 6, 9, 8], 2: [4, 7, 6], 3: [1, 6, 5], 4: [2, 7, 1], 5: [3, 9, 7],
+        6: [1, 3, 2], 7: [2, 4, 5], 8: [9, 1, 6], 9: [8, 1, 5],
+    ]
+
+    private static let demoReasons = [
+        "You played this 14 times, last in March",
+        "Three of your favourites are on this",
+        "You have never played this",
+        "Not played since last summer",
+    ]
+
+    func home() async throws -> Home {
+        try await Task.sleep(for: .milliseconds(250))
+        advanceSimulatedRequests()
+        let recent = Self.demoRecentlyPlayed.compactMap { albumsByID[$0] }
+        let favourites = tracksByID.values.filter(\.favorite).count
+        let open = requestsByID.values.filter(\.status.isOpen).sorted { $0.createdAt > $1.createdAt }
+        let suggestions = demoSuggestions()
+        return Home(
+            favoritesCount: favourites,
+            recentlyPlayed: Array(recent.prefix(6)),
+            jumpBackIn: Array(recent.dropFirst(4)) + albumsByID.values
+                .filter { !Self.demoRecentlyPlayed.contains($0.id) }
+                .sorted { $0.id < $1.id },
+            mixes: homeMixIDs.compactMap { try? demoMix(id: $0).mix },
+            topArtists: Self.demoTopArtists.compactMap { artistsByID[$0] },
+            fansAlsoLike: artistsByID[1].map { artist in
+                FansAlsoLike(artist: artist, items: (Self.demoRelated[1] ?? []).compactMap { artistsByID[$0] })
+            },
+            rediscover: Array(demoRediscover().prefix(10)),
+            recentlyAdded: albumsByID.values.sorted { ($0.addedAt ?? .distantPast) > ($1.addedAt ?? .distantPast) },
+            suggestions: Array(suggestions.prefix(10)),
+            suggestionsStatus: .ready,
+            wanted: Array(open.prefix(10)),
+            wantedOpen: open.count
+        )
+    }
+
+    func mix(id: String) async throws -> MixDetail {
+        try await Task.sleep(for: .milliseconds(200))
+        return try demoMix(id: id)
+    }
+
+    func rediscover(limit: Int, offset: Int) async throws -> Listing<RecAlbum> {
+        let all = demoRediscover()
+        return Listing(items: Array(all.dropFirst(offset).prefix(limit)), total: all.count)
+    }
+
+    func suggestions(limit: Int, offset: Int) async throws -> SuggestionsPage {
+        let all = demoSuggestions()
+        return SuggestionsPage(items: Array(all.dropFirst(offset).prefix(limit)), total: all.count, status: .ready)
+    }
+
+    func relatedArtists(artistID: Int, limit: Int) async throws -> Listing<Artist> {
+        let items = (Self.demoRelated[artistID] ?? []).compactMap { artistsByID[$0] }
+        return Listing(items: Array(items.prefix(limit)))
+    }
+
+    private let homeMixIDs = ["daily-1", "daily-2", "daily-3", "on-repeat", "discover", "fresh"]
+
+    /// A mix built from the sample library. Daily mixes are a top artist and
+    /// the artists related to them; radio is the same around any artist or
+    /// song; the rest are cut from the whole library.
+    private func demoMix(id: String) throws -> MixDetail {
+        func tracks(ofArtists ids: [Int]) -> [Track] {
+            // Round-robin across the artists' albums, so a mix is a mix and
+            // not one album followed by the next.
+            let names = Set(ids.compactMap { artistsByID[$0]?.name })
+            let albums = albumsByID.values.filter { names.contains($0.artist) }.sorted { $0.id < $1.id }
+            let lists = albums.map { (trackIDsByAlbum[$0.id] ?? []).compactMap { tracksByID[$0] } }
+            var out: [Track] = []
+            for index in 0..<(lists.map(\.count).max() ?? 0) {
+                for list in lists where index < list.count { out.append(list[index]) }
+            }
+            return out
+        }
+        func art(_ tracks: [Track]) -> [String] {
+            var seen: [Int] = []
+            for track in tracks where !seen.contains(track.albumID) { seen.append(track.albumID) }
+            return seen.prefix(4).map { "/api/v1/albums/\($0)/art" }
+        }
+        func subtitle(_ ids: [Int]) -> String {
+            let names = ids.prefix(3).compactMap { artistsByID[$0]?.name }
+            return names.joined(separator: ", ") + " and more"
+        }
+        let everything = tracksByID.values.sorted { $0.id < $1.id }
+
+        let kind: Mix.Kind
+        let title: String
+        let detail: String
+        let songs: [Track]
+        switch id {
+        case let daily where daily.hasPrefix("daily-"):
+            guard let n = Int(daily.dropFirst(6)), (1...3).contains(n) else { throw Self.noMix(id) }
+            let seed = Self.demoTopArtists[n - 1]
+            let ids = [seed] + (Self.demoRelated[seed] ?? [])
+            (kind, title, detail, songs) = (.daily, "Daily Mix \(n)", subtitle(ids), tracks(ofArtists: ids))
+        case "on-repeat":
+            (kind, title, detail) = (.onRepeat, "On Repeat", "The songs you can't stop playing")
+            songs = Self.demoRecentlyPlayed.prefix(4).flatMap { (trackIDsByAlbum[$0] ?? []).prefix(3) }
+                .compactMap { tracksByID[$0] }
+        case "discover":
+            (kind, title, detail) = (.discover, "Discover Weekly", "Songs in your library you have never played")
+            songs = everything.filter { !Self.demoRecentlyPlayed.contains($0.albumID) || $0.number > 6 }
+        case "fresh":
+            (kind, title, detail) = (.fresh, "Fresh Finds", "New in your library this month")
+            let newest = albumsByID.values.sorted { ($0.addedAt ?? .distantPast) > ($1.addedAt ?? .distantPast) }
+            songs = newest.prefix(3).flatMap { (trackIDsByAlbum[$0.id] ?? []).prefix(4) }.compactMap { tracksByID[$0] }
+        case let radio where radio.hasPrefix("artist-"):
+            guard let artistID = Int(radio.dropFirst(7)), let artist = artistsByID[artistID] else {
+                throw Self.noMix(id)
+            }
+            let ids = [artistID] + (Self.demoRelated[artistID] ?? [])
+            (kind, title, detail) = (.artistRadio, "\(artist.name) Radio", subtitle(ids))
+            songs = tracks(ofArtists: ids).shuffled()
+        case let radio where radio.hasPrefix("track-"):
+            guard let trackID = Int(radio.dropFirst(6)), let seed = tracksByID[trackID],
+                  let artist = artistsByID.values.first(where: { $0.name == seed.artist }) else {
+                throw Self.noMix(id)
+            }
+            let ids = [artist.id] + (Self.demoRelated[artist.id] ?? [])
+            (kind, title, detail) = (.trackRadio, "\(seed.title) Radio", subtitle(ids))
+            songs = [seed] + tracks(ofArtists: ids).filter { $0.id != trackID }.shuffled()
+        default:
+            throw Self.noMix(id)
+        }
+        let list = Array(songs.prefix(50))
+        let mix = Mix(id: id, kind: kind, title: title, subtitle: detail, artURLs: art(list), trackCount: list.count)
+        return MixDetail(mix: mix, tracks: list)
+    }
+
+    private static func noMix(_ id: String) -> APIError {
+        .server(status: 404, code: .notFound, message: "mix \(id) does not exist")
+    }
+
+    private func demoRediscover() -> [RecAlbum] {
+        albumsByID.values
+            .filter { !Self.demoRecentlyPlayed.prefix(4).contains($0.id) }
+            .sorted { $0.id > $1.id }
+            .enumerated()
+            .map { index, album in RecAlbum(album: album, reason: Self.demoReasons[index % Self.demoReasons.count]) }
+    }
+
+    /// Catalogue albums not in the library and not already wanted, by artists
+    /// the demo listener plays.
+    private func demoSuggestions() -> [Suggestion] {
+        let libraryNames = Set(artistsByID.values.map(\.name))
+        let owned = Set(albumsByID.values.map { "\($0.artist)|\($0.title)".lowercased() })
+        let wanted = Set(requestsByID.values.filter(\.status.isOpen).map(\.ref))
+        return catalogue
+            .filter { $0.type == "album" }
+            .filter { libraryNames.contains($0.artist ?? "") }
+            .filter { !owned.contains("\($0.artist ?? "")|\($0.title)".lowercased()) }
+            .filter { !wanted.contains($0.ref) }
+            .map { Suggestion(result: $0, because: $0.artist) }
+    }
 
     // MARK: - Media
 

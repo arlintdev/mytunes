@@ -487,15 +487,46 @@ final class AppModel {
     private func reloadAfterRemoteChange(_ area: LiveUpdates.Area) {
         let tabs = self.tabs
         Task {
+            // Home is made of the library, favourites and Wanted, so any of
+            // the three moving is a reason to re-read it. Playlists are not on
+            // it, so a playlist edit costs Home nothing.
+            if area != .playlists, tabs.home.hasLoadedOnce { await tabs.home.refresh() }
             switch area {
             case .library, .favorites:
                 if tabs.library.hasLoadedOnce { await tabs.library.reload() }
                 if area == .library { await refreshPlayingVideo() }
             case .playlists:
                 if tabs.playlists.hasLoadedOnce { await tabs.playlists.reload() }
-            case .requests:
-                if tabs.requests.hasLoadedOnce { await tabs.requests.reload() }
+            case .wanted:
+                if tabs.wanted.hasLoadedOnce { await tabs.wanted.reload() }
             }
+        }
+    }
+
+    // MARK: Radio (docs/API.md §19.3)
+
+    /// Whether this server makes mixes, so whether to offer radio at all. A
+    /// server from before §19 answers Home with a 404, and Home remembers it;
+    /// until Home has been asked, assume yes — every current server does.
+    var hasMixes: Bool { tabs.home.serverHasMixes }
+
+    /// Plays a mix straight away: an artist's radio, or a song's.
+    ///
+    /// Radio is different each time it is asked for, so it is fetched at the
+    /// moment of the tap and played, rather than opened as a page to look at
+    /// first. The queue is labelled with the mix's own title ("… Radio"), the
+    /// way an album queue is labelled with the album.
+    func startRadio(mixID: String, for name: String) async {
+        do {
+            let detail = try await api.mix(id: mixID)
+            guard !detail.tracks.isEmpty else {
+                notice = "There is not enough to make a radio for “\(name)” yet."
+                return
+            }
+            player.play(detail.tracks, source: detail.mix.title)
+        } catch {
+            handle(error)
+            banner = "Could not start the radio: \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
         }
     }
 
@@ -622,19 +653,21 @@ final class AppModel {
 }
 
 
-/// The four tab view models, created together so they share one API client.
+/// The tab view models, created together so they share one API client.
 @MainActor
 @Observable
 final class TabViewModels {
+    let home: HomeViewModel
     let library: LibraryViewModel
     let search: SearchViewModel
-    let requests: RequestsViewModel
+    let wanted: WantedViewModel
     let playlists: PlaylistsViewModel
 
     init(api: any MyTunesAPI, offline: OfflineManager? = nil) {
+        home = HomeViewModel(api: api)
         library = LibraryViewModel(api: api, offline: offline)
         search = SearchViewModel(api: api)
-        requests = RequestsViewModel(api: api)
+        wanted = WantedViewModel(api: api)
         playlists = PlaylistsViewModel(api: api)
     }
 }

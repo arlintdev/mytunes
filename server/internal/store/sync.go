@@ -23,6 +23,8 @@ type SyncState struct {
 	Playlists string `json:"playlists"`
 	Favorites string `json:"favorites"`
 	Requests  string `json:"requests"`
+	// Wanted is Requests under the name the apps now use; always equal.
+	Wanted string `json:"wanted"`
 }
 
 // SyncState fingerprints each area as the viewer sees it — a child's library
@@ -66,6 +68,7 @@ func (s *Store) SyncState(ctx context.Context, viewer int64) (SyncState, error) 
 	out.Requests, err = s.fingerprint(ctx, `
 		SELECT COUNT(*), COALESCE(MAX(updated_at), '')
 		  FROM requests WHERE user_id = ?`, viewer)
+	out.Wanted = out.Requests
 	return out, err
 }
 

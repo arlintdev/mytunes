@@ -63,6 +63,19 @@ protocol MyTunesAPI: AnyObject, Sendable, OfflineSource {
     func requests(status: RequestStatus?, limit: Int, offset: Int) async throws -> Page<MusicRequest>
     func cancelRequest(id: Int) async throws
 
+    // MARK: Home, mixes and recommendations (§19)
+    /// `GET /home`: everything the Home screen shows, in one request.
+    func home() async throws -> Home
+    /// `GET /mixes/{id}`: a mix and its songs, in play order. Also how radio
+    /// is started — see `Mix.artistRadioID` and `Mix.trackRadioID`.
+    func mix(id: String) async throws -> MixDetail
+    /// Albums worth coming back to, best first, with a reason for each.
+    func rediscover(limit: Int, offset: Int) async throws -> Listing<RecAlbum>
+    /// Music not in the library by artists you play, ready to add to Wanted.
+    func suggestions(limit: Int, offset: Int) async throws -> SuggestionsPage
+    /// "Fans also like", for an artist page.
+    func relatedArtists(artistID: Int, limit: Int) async throws -> Listing<Artist>
+
     // MARK: Library
     func artists(limit: Int, offset: Int) async throws -> Page<Artist>
     func artist(id: Int) async throws -> ArtistDetail
@@ -296,6 +309,24 @@ extension MyTunesAPI {
     /// replacement to degrade (§13.3).
     func createReplacementRequest(ref: String, replacing trackID: Int) async throws -> MusicRequest {
         try await createRequest(ref: ref, note: nil)
+    }
+}
+
+// MARK: - Home defaults
+
+/// A server from before §19 has none of these endpoints, and neither do the
+/// tests' stubs. Each answers 404, exactly as such a server would, so the one
+/// place that copes with it — `HomeViewModel` — is exercised by the same path
+/// either way.
+extension MyTunesAPI {
+    func home() async throws -> Home { throw Self.noHome }
+    func mix(id: String) async throws -> MixDetail { throw Self.noHome }
+    func rediscover(limit: Int, offset: Int) async throws -> Listing<RecAlbum> { throw Self.noHome }
+    func suggestions(limit: Int, offset: Int) async throws -> SuggestionsPage { throw Self.noHome }
+    func relatedArtists(artistID: Int, limit: Int) async throws -> Listing<Artist> { throw Self.noHome }
+
+    private static var noHome: APIError {
+        .server(status: 404, code: .notFound, message: "This server has no home page or mixes.")
     }
 }
 

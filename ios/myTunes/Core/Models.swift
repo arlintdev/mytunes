@@ -101,8 +101,8 @@ enum Role: String, Codable, Sendable, CaseIterable, Identifiable {
     var summary: String {
         switch self {
         case .admin: "Everything, plus creating accounts and sharing music."
-        case .member: "The whole library. Can search, request and delete."
-        case .child: "Only music you share with them. Cannot search, request or delete."
+        case .member: "The whole library. Can search, add to Wanted and delete."
+        case .child: "Only music you share with them. Cannot search, add to Wanted or delete."
         }
     }
 

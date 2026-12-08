@@ -207,8 +207,18 @@ class Api(
      */
     val libraryChanges: StateFlow<String?> = _libraryChanges
 
+    private val _changes = MutableStateFlow<SyncFingerprints?>(null)
+    /**
+     * Every fingerprint from the last `GET /sync`. Home reloads when any of
+     * them moves: a new album, a favourite, a Wanted item arriving.
+     */
+    val changes: StateFlow<SyncFingerprints?> = _changes
+
     suspend fun checkForChanges() {
-        get<SyncFingerprints>("sync").library?.let { _libraryChanges.value = it }
+        val sync = get<SyncFingerprints>("sync")
+        if (sync.wanted != null) wantedPath = "wanted"
+        sync.library?.let { _libraryChanges.value = it }
+        _changes.value = sync
     }
 
     /** Called after a favourite changes, so offline copies can follow. */
@@ -251,7 +261,7 @@ class Api(
         })
     }
 
-    // MARK: Search and requests
+    // MARK: Search and Wanted
 
     private val _canRequestVideos = MutableStateFlow(false)
     /**
@@ -267,18 +277,44 @@ class Api(
         if (e.status == 404) emptyList() else throw e
     }
 
+    /** Songs in the library whose title, artist or album matches, for the top of Search. */
+    suspend fun searchLibrary(query: String): List<Track> =
+        get<Page<Track>>("library/tracks", mapOf("q" to query, "limit" to "100")).items
+
     suspend fun search(query: String): List<SearchResult> =
         get<SearchResponse>("search", mapOf("q" to query, "type" to "all", "limit" to "40")).results
 
-    suspend fun request(ref: String) {
-        call("POST", "requests", body = buildJsonObject { put("ref", ref) })
+    /**
+     * Wanted was called requests, and a server has both names for the same
+     * endpoints (§4). `/requests` works on every server, so it is used until
+     * `/sync` shows this one knows the new name; then `/wanted`.
+     */
+    @Volatile private var wantedPath = "requests"
+
+    /** Adds a search result or a suggestion to Wanted. */
+    suspend fun want(ref: String) {
+        call("POST", wantedPath, body = buildJsonObject { put("ref", ref) })
     }
 
-    suspend fun requests(): List<MusicRequest> = get<RequestsPage>("requests", mapOf("limit" to "100")).requests
+    suspend fun wanted(): List<MusicRequest> = get<RequestsPage>(wantedPath, mapOf("limit" to "100")).requests
 
-    suspend fun cancelRequest(id: Long) {
-        call("DELETE", "requests/$id")
+    suspend fun removeWanted(id: Long) {
+        call("DELETE", "$wantedPath/$id")
     }
+
+    // MARK: Home, mixes and recommendations (§19)
+
+    suspend fun home(): Home = get("home")
+
+    suspend fun mix(id: String): MixDetail = get("mixes/$id")
+
+    suspend fun rediscover(offset: Int, limit: Int = 30): Page<RecAlbum> =
+        get("recommendations/rediscover", mapOf("limit" to limit.toString(), "offset" to offset.toString()))
+
+    suspend fun suggestions(): SuggestionsPage = get("recommendations/suggestions")
+
+    /** "Fans also like" for an artist page. */
+    suspend fun relatedArtists(artistId: Long): List<Artist> = get<Page<Artist>>("library/artists/$artistId/related").items
 
     // MARK: Playlists
 

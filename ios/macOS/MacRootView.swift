@@ -90,19 +90,21 @@ struct MacLibraryView: View {
     /// Esc, caught for the whole window rather than whichever view has focus.
     @State private var escapeMonitor: Any?
 
-    @State private var selection: AppSection? = .library
+    // Home is where the app opens (docs/API.md §19.8).
+    @State private var selection: AppSection? = .home
     // Held here, outside the detail column, so switching sections and coming
     // back lands where the user left off — the same reason `SignedInView` holds
     // them outside its tabs.
+    @State private var homePath = NavigationPath()
     @State private var libraryPath = NavigationPath()
     @State private var searchPath = NavigationPath()
-    @State private var requestsPath = NavigationPath()
+    @State private var wantedPath = NavigationPath()
     @State private var playlistsPath = NavigationPath()
 
     /// Which sections exist right now.
     ///
     /// The same rule the tab bar uses, from the same place: Search and
-    /// Requests only once some provider on this server has reported that it
+    /// Wanted only once some provider on this server has reported that it
     /// can search, and Queue only once there is a queue. A section that is not
     /// in this list is not built — there is no disabled row, and no row that
     /// leads to an empty screen.
@@ -192,7 +194,7 @@ struct MacLibraryView: View {
         .onChange(of: selection) { _, _ in windowState.showingNowPlaying = false }
         .onChange(of: sections) { _, available in
             if let selection, !available.contains(selection) {
-                self.selection = .library
+                self.selection = .home
             }
         }
     }
@@ -339,13 +341,15 @@ struct MacLibraryView: View {
     private var detail: some View {
         // Every one of these is the phone's screen, unchanged, with its own
         // navigation stack for drilling into an album or an artist.
-        switch selection ?? .library {
+        switch selection ?? .home {
+        case .home:
+            HomeView(path: $homePath, openWanted: { selection = .wanted })
         case .library:
             LibraryView(path: $libraryPath)
         case .search:
             SearchView(path: $searchPath)
-        case .requests:
-            RequestsView(path: $requestsPath)
+        case .wanted:
+            WantedView(path: $wantedPath)
         case .playlists:
             PlaylistsView(path: $playlistsPath)
         case .queue:

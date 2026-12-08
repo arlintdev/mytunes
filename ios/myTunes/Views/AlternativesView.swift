@@ -113,7 +113,7 @@ struct AlternativesView: View {
                         .foregroundStyle(Theme.tertiaryText)
                 } footer: {
                     Text(
-                        "Request keeps both copies. Replace swaps this one out once the new "
+                        "Want keeps both copies. Replace swaps this one out once the new "
                         + "copy has arrived — your playlists and favourites move with it."
                     )
                 }
@@ -150,17 +150,17 @@ struct AlternativesView: View {
             if working.contains(result.ref) {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Requesting…")
+                    Text("Adding to Wanted…")
                         .font(.caption)
                         .foregroundStyle(Theme.secondaryText)
                 }
             } else if requested.contains(result.ref) || result.requested {
-                Label("Requested", systemImage: "checkmark.circle.fill")
+                Label("Wanted", systemImage: "checkmark.circle.fill")
                     .font(.caption)
                     .foregroundStyle(Theme.accent)
             } else {
                 HStack(spacing: 10) {
-                    Button("Request") {
+                    Button("Want") {
                         Task { await request(result, replacing: false) }
                     }
                     .buttonStyle(.bordered)
@@ -218,7 +218,7 @@ struct AlternativesView: View {
             requested.insert(result.ref)
             app.banner = replacing
                 ? "Replacing “\(track.title)”. It stays until the new copy arrives."
-                : "Requested “\(result.title)”."
+                : "Added “\(result.title)” to Wanted."
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }

@@ -137,7 +137,7 @@ type createRequestBody struct {
 }
 
 func (s *Server) handleCreateRequest(w http.ResponseWriter, r *http.Request) error {
-	if err := forbidChild(r, "Requesting music"); err != nil {
+	if err := forbidChild(r, "Adding to Wanted"); err != nil {
 		return err
 	}
 	user := mustUser(r)
@@ -159,7 +159,7 @@ func (s *Server) handleCreateRequest(w http.ResponseWriter, r *http.Request) err
 // agent — to read.
 func (s *Server) createRequest(ctx context.Context, user model.User, ref, note string, replaces *int64) (*model.Request, error) {
 	if user.Role == model.RoleChild {
-		return nil, apierr.Forbidden("Requesting music is not available on a child account")
+		return nil, apierr.Forbidden("Adding to Wanted is not available on a child account")
 	}
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
@@ -209,9 +209,9 @@ func (s *Server) createRequest(ctx context.Context, user model.User, ref, note s
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrConflict) {
-			return nil, apierr.Conflict("you already have an open request for this")
+			return nil, apierr.Conflict("this is already on your Wanted list")
 		}
-		return nil, apierr.Internal(err, "creating the request failed")
+		return nil, apierr.Internal(err, "adding it to Wanted failed")
 	}
 
 	// Hand it to the provider now. A provider that is down is not an error: the
@@ -303,7 +303,7 @@ func (s *Server) handleListRequests(w http.ResponseWriter, r *http.Request) erro
 	}
 	if all || otherUser != nil {
 		if !user.IsAdmin {
-			return apierr.Forbidden("only an administrator may list other users' requests")
+			return apierr.Forbidden("only an administrator may list other people's Wanted items")
 		}
 		if all {
 			filter.UserID = nil
@@ -322,7 +322,7 @@ func (s *Server) handleListRequests(w http.ResponseWriter, r *http.Request) erro
 
 	reqs, total, err := s.Store.ListRequests(r.Context(), filter, pg)
 	if err != nil {
-		return apierr.Internal(err, "listing requests failed")
+		return apierr.Internal(err, "listing Wanted failed")
 	}
 
 	out := make([]model.Request, 0, len(reqs))
@@ -349,11 +349,11 @@ func (s *Server) handleCancelRequest(w http.ResponseWriter, r *http.Request) err
 func (s *Server) cancelRequest(ctx context.Context, user model.User, id int64) error {
 	req, err := s.Store.GetRequest(ctx, id)
 	if err != nil {
-		return storeError(err, "request %d", id)
+		return storeError(err, "Wanted item %d", id)
 	}
 	if req.UserID != user.ID && !user.IsAdmin {
 		// Report 404 rather than 403 so request ids are not enumerable.
-		return apierr.NotFound("request %d does not exist", id)
+		return apierr.NotFound("Wanted item %d does not exist", id)
 	}
 	if req.Status == model.StateCancelled {
 		return nil
@@ -372,7 +372,7 @@ func (s *Server) cancelRequest(ctx context.Context, user model.User, id int64) e
 		Status: model.StateCancelled,
 		Detail: "cancelled",
 	}); err != nil {
-		return apierr.Internal(err, "cancelling the request failed")
+		return apierr.Internal(err, "removing it from Wanted failed")
 	}
 
 	s.log.InfoContext(ctx, "request cancelled", "request_id", id, "user_id", user.ID)

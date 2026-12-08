@@ -1,26 +1,30 @@
 //
-//  RequestsView.swift
+//  WantedView.swift
 //  myTunes
 //
-//  Live request status. Unrecognised statuses render as "Queued" (the contract
-//  requires clients to treat them as `pending`), so a backend that adds a state
-//  cannot break this screen.
+//  Wanted: the music you asked for that is not in the library yet, and how far
+//  each one has got. It was called Requests; the server keeps both names
+//  (docs/API.md §4), and a Wanted item is still a `MusicRequest` underneath.
+//
+//  Unrecognised statuses render as "Queued" (the contract requires clients to
+//  treat them as `pending`), so a backend that adds a state cannot break this
+//  screen.
 //
 
 import SwiftUI
 
-struct RequestsView: View {
+struct WantedView: View {
     @Binding var path: NavigationPath
 
     @Environment(AppModel.self) private var app
     @State private var pendingCancellation: MusicRequest?
 
     var body: some View {
-        let model = app.tabs.requests
+        let model = app.tabs.wanted
         NavigationStack(path: $path) {
             content(model)
             .myTunesBackground()
-            .navigationTitle("Requests")
+            .navigationTitle("Wanted")
             .navigationDestination(for: Album.self) { AlbumDetailView(album: $0) }
             .toolbar {
                 ToolbarItem(placement: .barTrailing) {
@@ -37,11 +41,11 @@ struct RequestsView: View {
                     } label: {
                         Label("Filter", systemImage: "line.3.horizontal.decrease.circle")
                     }
-                    .accessibilityLabel("Filter requests by status")
+                    .accessibilityLabel("Filter Wanted by status")
                 }
             }
             .confirmationDialog(
-                "Cancel this request?",
+                "Stop looking for this?",
                 isPresented: Binding(
                     get: { pendingCancellation != nil },
                     set: { if !$0 { pendingCancellation = nil } }
@@ -49,7 +53,7 @@ struct RequestsView: View {
                 titleVisibility: .visible,
                 presenting: pendingCancellation
             ) { request in
-                Button("Cancel \(request.title)", role: .destructive) {
+                Button("Remove \(request.title) from Wanted", role: .destructive) {
                     Task { await model.cancel(request) }
                     pendingCancellation = nil
                 }
@@ -66,7 +70,7 @@ struct RequestsView: View {
     }
 
     @ViewBuilder
-    private func content(_ model: RequestsViewModel) -> some View {
+    private func content(_ model: WantedViewModel) -> some View {
         List {
             if let error = model.errorMessage {
                 Section {
@@ -79,7 +83,7 @@ struct RequestsView: View {
                 Section {
                     HStack(spacing: 10) {
                         ProgressView()
-                        Text("Loading requests…").foregroundStyle(Theme.secondaryText)
+                        Text("Loading Wanted…").foregroundStyle(Theme.secondaryText)
                     }
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 24)
@@ -89,10 +93,10 @@ struct RequestsView: View {
                 Section {
                     EmptyStateView(
                         icon: "tray",
-                        title: model.requests.isEmpty ? "No requests" : "Nothing matches",
+                        title: model.requests.isEmpty ? "Nothing wanted yet" : "Nothing matches",
                         message: model.requests.isEmpty
-                            ? "Search for an album and tap Request. Its progress shows up here."
-                            : "No request has that status right now."
+                            ? "Search for an album and tap Want. Its progress shows up here until it is in your library."
+                            : "Nothing you want has that status right now."
                     )
                 }
                 .listRowBackground(Theme.background)
@@ -105,7 +109,7 @@ struct RequestsView: View {
                         section("Finished", model.settledRequests, model)
                     }
                 } else {
-                    section(model.statusFilter?.label ?? "Requests", model.filtered, model)
+                    section(model.statusFilter?.label ?? "Wanted", model.filtered, model)
                 }
             }
         }
@@ -116,24 +120,24 @@ struct RequestsView: View {
     }
 
     private func section(
-        _ title: String, _ requests: [MusicRequest], _ model: RequestsViewModel
+        _ title: String, _ requests: [MusicRequest], _ model: WantedViewModel
     ) -> some View {
         Section {
             ForEach(requests) { request in
-                RequestRow(request: request)
+                WantedRow(request: request)
                     .listRowBackground(Theme.surface)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         if request.status.isCancellable {
                             Button(role: .destructive) {
                                 pendingCancellation = request
                             } label: {
-                                Label("Cancel", systemImage: "xmark.circle")
+                                Label("Remove", systemImage: "xmark.circle")
                             }
                         }
                     }
                     .contextMenu {
                         if request.status.isCancellable {
-                            Button("Cancel Request", systemImage: "xmark.circle", role: .destructive) {
+                            Button("Remove from Wanted", systemImage: "xmark.circle", role: .destructive) {
                                 pendingCancellation = request
                             }
                         }
@@ -145,9 +149,9 @@ struct RequestsView: View {
     }
 }
 
-// MARK: - Request row
+// MARK: - Wanted row
 
-struct RequestRow: View {
+struct WantedRow: View {
     let request: MusicRequest
 
     var body: some View {

@@ -145,6 +145,13 @@ struct TrackRow: View {
             Button("Add to Playlist…", systemImage: "music.note.list") {
                 showingPlaylistPicker = true
             }
+            // Radio that starts with this song (docs/API.md §19.3). Not on a
+            // server from before mixes, where it could only fail.
+            if app.hasMixes {
+                Button("Start Radio", systemImage: "dot.radiowaves.left.and.right") {
+                    Task { await app.startRadio(mixID: Mix.trackRadioID(track.id), for: track.title) }
+                }
+            }
             // Only when the server has a provider that can search. With none,
             // the item does not exist — because the feature does not, and an
             // item that explains why it cannot work is worse than no item.

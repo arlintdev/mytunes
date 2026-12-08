@@ -75,6 +75,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.notdone.mytunes.data.Album
+import dev.notdone.mytunes.data.Mix
+import androidx.compose.material.icons.outlined.Radio
 import dev.notdone.mytunes.data.ApiException
 import dev.notdone.mytunes.MyTunesApp
 import androidx.compose.ui.platform.LocalContext
@@ -305,7 +307,12 @@ private fun SongsList(data: Songs, q: String, onAlbum: (Long) -> Unit) {
 }
 
 @Composable
-fun AlbumGrid(albums: List<Album>, onAlbum: (Long) -> Unit, header: (@Composable () -> Unit)? = null) {
+fun AlbumGrid(
+    albums: List<Album>,
+    onAlbum: (Long) -> Unit,
+    header: (@Composable () -> Unit)? = null,
+    footer: (@Composable () -> Unit)? = null,
+) {
     // As many columns as fit: two on a phone held upright, five or so sideways.
     LazyVerticalGrid(
         columns = GridCells.Adaptive(140.dp),
@@ -324,6 +331,7 @@ fun AlbumGrid(albums: List<Album>, onAlbum: (Long) -> Unit, header: (@Composable
                 Text(album.artist, style = MaterialTheme.typography.bodySmall, color = Palette.secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+        if (footer != null) item(span = { GridItemSpan(maxLineSpan) }) { footer() }
     }
 }
 
@@ -381,6 +389,7 @@ fun TrackRow(
     val offlineIds by (LocalContext.current.applicationContext as MyTunesApp).offline.stored.collectAsState()
     val context = LocalContext.current
     val canAskForVideo by api.canRequestVideos.collectAsState()
+    val radioScope = rememberCoroutineScope()
 
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
@@ -420,6 +429,12 @@ fun TrackRow(
                     },
                 )
                 DropdownMenuItem(text = { Text("Add to playlist…") }, onClick = { menu = false; addTo = true })
+                // A radio made from this song: it first, then songs like it (§19.3).
+                DropdownMenuItem(
+                    text = { Text("Start radio") },
+                    leadingIcon = { Icon(Icons.Outlined.Radio, null) },
+                    onClick = { menu = false; startRadio(api, player, radioScope, context, Mix.trackRadio(track.id), track.title) },
+                )
                 if (onAlbum != null && track.albumId != null) {
                     DropdownMenuItem(text = { Text("Go to album") }, onClick = { menu = false; onAlbum(track.albumId) })
                 }
@@ -651,7 +666,7 @@ fun DetailPanes(
 private fun toast(context: Context, text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
 
 @Composable
-fun ArtistScreen(artistId: Long, onBack: () -> Unit, onAlbum: (Long) -> Unit) {
+fun ArtistScreen(artistId: Long, onBack: () -> Unit, onAlbum: (Long) -> Unit, onArtist: (Long) -> Unit) {
     val api = LocalApi.current
     val detail = rememberLoad(artistId) { api.artist(artistId) }
     Column(Modifier.fillMaxSize()) {
@@ -661,12 +676,19 @@ fun ArtistScreen(artistId: Long, onBack: () -> Unit, onAlbum: (Long) -> Unit) {
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Palette.background),
         )
         LoadView(detail) { (artist, albums) ->
-            AlbumGrid(albums, onAlbum) {
-                Text(
-                    "${albums.size} album${if (albums.size == 1) "" else "s"} · ${artist.trackCount} songs",
-                    color = Palette.secondaryText, style = MaterialTheme.typography.bodyMedium,
-                )
-            }
+            AlbumGrid(
+                albums, onAlbum,
+                header = {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${albums.size} album${if (albums.size == 1) "" else "s"} · ${artist.trackCount} songs",
+                            color = Palette.secondaryText, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+                        )
+                        ArtistRadioButton(Mix.artistRadio(artist.id), artist.name)
+                    }
+                },
+                footer = { FansAlsoLikeRow(artist.id, onArtist) },
+            )
         }
     }
 }

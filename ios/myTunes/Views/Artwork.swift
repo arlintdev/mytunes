@@ -175,6 +175,9 @@ enum ArtworkShape: Hashable {
     case micro
     /// Artists, who are round everywhere in this app and in every other.
     case circle
+    /// One cover in a mix's collage: square, because the collage as a whole
+    /// is what gets the rounded corners.
+    case cell
 
     var radius: CGFloat {
         switch self {
@@ -185,6 +188,7 @@ enum ArtworkShape: Hashable {
         case .thumbnail: 6
         case .micro: 4
         case .circle: 0
+        case .cell: 0
         }
     }
 

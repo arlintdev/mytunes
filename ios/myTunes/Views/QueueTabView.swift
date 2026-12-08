@@ -6,7 +6,7 @@
 //
 //  The queue is the one list in myTunes that exists only sometimes, so it gets
 //  a tab only sometimes — and the tab is *not constructed* when the queue is
-//  empty, the same rule Search and Requests follow when no provider can search
+//  empty, the same rule Search and Wanted follow when no provider can search
 //  them. Hiding or disabling a tab leaves a hole where something used to be;
 //  not building it leaves a bottom bar that is simply the right shape.
 //

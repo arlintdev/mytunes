@@ -132,7 +132,7 @@ struct LibraryView: View {
                 icon: "square.stack.3d.up.slash",
                 title: model.albums.isEmpty ? "Nothing here yet" : "No matches",
                 message: model.albums.isEmpty
-                    ? "Search for something you want and request it. It will show up here once the server has it."
+                    ? "Search for something and tap Want. It will show up here once the server has it."
                     : "No album matches “\(model.filter)”."
             )
         } else {

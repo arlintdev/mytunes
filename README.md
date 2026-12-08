@@ -19,10 +19,15 @@ keeps everything in one SQLite file, and never phones home.
   queue, lock-screen controls, AirPlay, and offline favourites on
   the iPhone.
 - **Playlists and favourites** that follow you between devices.
-- **Requests** — search for music that isn't in the library and request it. The
-  server hands requests to pluggable acquisition providers configured by the
-  admin, and the app shows each one until it lands. Find better copies of a
-  track you already have and replace it in place.
+- **A home screen made from your library** — recently played, daily mixes,
+  On Repeat, Forgotten Favourites, Library Discovery, artist and song radio,
+  "fans also like", albums to rediscover, and recently added: all worked out
+  on the server from your own library and listening, with no outside service.
+- **Wanted** — search for music that isn't in the library, or pick from "You
+  might like" (more by the artists you play), and tap Want. The server hands it
+  to pluggable acquisition providers configured by the admin, and the app shows
+  each one until it lands. Find better copies of a track you already have and
+  replace it in place.
 - **Handoff between devices** — see what's playing on your other device right in
   the play bar and move playback here (or there) at the exact same spot.
 - **Volume equalisation** — tracks are measured once on the server and played at
@@ -49,7 +54,7 @@ The screenshots use the apps' demo mode, so every artist and album in them is in
   <img src="docs/screenshots/iphone/2-album.jpg" width="19%" alt="An album on iPhone">
   <img src="docs/screenshots/iphone/3-now-playing.jpg" width="19%" alt="Now Playing on iPhone">
   <img src="docs/screenshots/iphone/4-search.jpg" width="19%" alt="Search on iPhone">
-  <img src="docs/screenshots/iphone/5-requests.jpg" width="19%" alt="Requests on iPhone">
+  <img src="docs/screenshots/iphone/5-requests.jpg" width="19%" alt="Wanted on iPhone">
 </p>
 
 <p>

@@ -69,7 +69,9 @@ actor APIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
 
     // MARK: - Coders
 
-    private static let decoder: JSONDecoder = {
+    /// Internal rather than private so tests decode fixtures exactly as the
+    /// app decodes the server, dates included.
+    static let decoder: JSONDecoder = {
         let d = JSONDecoder()
         d.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
@@ -619,6 +621,36 @@ actor APIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
 
     func cancelRequest(id: Int) async throws {
         try await sendNoContent(.delete, "requests/\(id)")
+    }
+
+    // MARK: - MyTunesAPI: home, mixes and recommendations (§19)
+
+    func home() async throws -> Home {
+        try await send(.get, "home", as: Home.self)
+    }
+
+    func mix(id: String) async throws -> MixDetail {
+        try await send(.get, "mixes/\(id)", as: MixDetail.self)
+    }
+
+    func rediscover(limit: Int, offset: Int) async throws -> Listing<RecAlbum> {
+        try await send(
+            .get, "recommendations/rediscover", query: paging(limit, offset), as: Listing<RecAlbum>.self
+        )
+    }
+
+    func suggestions(limit: Int, offset: Int) async throws -> SuggestionsPage {
+        try await send(
+            .get, "recommendations/suggestions", query: paging(limit, offset), as: SuggestionsPage.self
+        )
+    }
+
+    func relatedArtists(artistID: Int, limit: Int) async throws -> Listing<Artist> {
+        try await send(
+            .get, "library/artists/\(artistID)/related",
+            query: [URLQueryItem(name: "limit", value: String(limit))],
+            as: Listing<Artist>.self
+        )
     }
 
     // MARK: - MyTunesAPI: library

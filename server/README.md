@@ -56,6 +56,8 @@ internal/
       ytdltest/           a fake sidecar, so provider tests need no network
     manual/               no-op implementation (see below)
     fake/                 scriptable in-memory implementation, for tests
+  recommend/              the home screen, mixes, "fans also like" and
+                          suggestions, from the library and play history
   reconcile/              poller reconciling open requests against providers
   store/                  SQLite persistence (pure Go, no cgo)
   testaudio/              builds real container bytes for tests

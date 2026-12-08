@@ -22,6 +22,7 @@ import (
 	"github.com/austinarlint/mytunes/server/internal/library"
 	"github.com/austinarlint/mytunes/server/internal/oidc"
 	"github.com/austinarlint/mytunes/server/internal/provider"
+	"github.com/austinarlint/mytunes/server/internal/recommend"
 	"github.com/austinarlint/mytunes/server/internal/store"
 	"github.com/austinarlint/mytunes/server/internal/video"
 	"github.com/austinarlint/mytunes/server/internal/web"
@@ -63,6 +64,9 @@ type Server struct {
 	// refreshReplay answers a client whose concurrent refreshes raced with the
 	// session the first of them produced. See refreshreplay.go.
 	refreshReplay *refreshReplay
+
+	// recs builds the home screen, mixes and suggestions, and caches them.
+	recs *recommend.Engine
 }
 
 // New validates the dependencies and returns a Server.
@@ -87,7 +91,12 @@ func New(d Deps) (*Server, error) {
 	if d.Logger == nil {
 		d.Logger = slog.Default()
 	}
-	return &Server{Deps: d, log: d.Logger, refreshReplay: newRefreshReplay()}, nil
+	return &Server{
+		Deps:          d,
+		log:           d.Logger,
+		refreshReplay: newRefreshReplay(),
+		recs:          recommend.New(d.Store, d.Registry, d.Logger),
+	}, nil
 }
 
 // handler is a handler that may fail; failures become contract error envelopes.
@@ -140,9 +149,25 @@ func (s *Server) Handler() http.Handler {
 	api("GET", "/providers", s.handleProviders)
 
 	api("GET", "/search", s.handleSearch)
-	api("POST", "/requests", s.handleCreateRequest)
-	api("GET", "/requests", s.handleListRequests)
-	api("DELETE", "/requests/{id}", s.handleCancelRequest)
+
+	// Wanted: music the user wants that is not in the library yet. It was
+	// called "requests", and /requests stays, answering exactly as before, so
+	// apps from before the rename keep working; /wanted is the same handlers
+	// under the name the apps now use. The table, the JSON and the states are
+	// unchanged. See docs/API.md §4.
+	for _, base := range []string{"/wanted", "/requests"} {
+		api("POST", base, s.handleCreateRequest)
+		api("GET", base, s.handleListRequests)
+		api("DELETE", base+"/{id}", s.handleCancelRequest)
+	}
+
+	// The home screen, mixes and recommendations from the library itself; see
+	// home.go and internal/recommend.
+	api("GET", "/home", s.handleHome)
+	api("GET", "/mixes/{id}", s.handleGetMix)
+	api("GET", "/recommendations/rediscover", s.handleRediscover)
+	api("GET", "/recommendations/suggestions", s.handleSuggestions)
+	api("GET", "/library/artists/{id}/related", s.handleRelatedArtists)
 
 	api("GET", "/library/artists", s.handleListArtists)
 	api("GET", "/library/artists/{id}", s.handleGetArtist)
@@ -230,6 +255,7 @@ func (s *Server) Handler() http.Handler {
 	media("GET", "/albums/{id}/art", s.handleAlbumArt)
 	media("GET", "/artists/{id}/art", s.handleArtistArt)
 	media("GET", "/requests/{id}/art", s.handleRequestArt)
+	media("GET", "/wanted/{id}/art", s.handleRequestArt)
 	// HEAD on the stream endpoint lets a player learn the length and
 	// Accept-Ranges before committing to a download.
 	media("HEAD", "/tracks/{id}/stream", s.handleStream)

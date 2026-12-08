@@ -4,8 +4,8 @@
 //
 //  Which top-level sections of the app exist right now.
 //
-//  The app's shape is not a constant. Search and Requests exist only because
-//  some provider on this server said it can search (docs/PLUGINS.md: the
+//  The app's shape is not a constant. Wanted exists only because some
+//  provider on this server said it can search (docs/PLUGINS.md: the
 //  client knows nothing about providers and discovers what it can do at
 //  runtime), and Queue exists only once there is something in the queue. On
 //  iOS that decides which tabs are built; on macOS it decides which sidebar
@@ -30,9 +30,13 @@ import Foundation
 
 /// A top-level destination: a tab on iOS, a sidebar row on the Mac.
 enum AppSection: String, CaseIterable, Hashable, Sendable, Identifiable {
+    /// First, and where the app opens (docs/API.md §19.8).
+    case home
     case library
     case search
-    case requests
+    /// What used to be Requests. The wire still says `requests` in places
+    /// (§4 keeps both names); the person only ever reads "Wanted".
+    case wanted
     case playlists
     case queue
 
@@ -40,9 +44,10 @@ enum AppSection: String, CaseIterable, Hashable, Sendable, Identifiable {
 
     var title: String {
         switch self {
+        case .home: "Home"
         case .library: "Library"
         case .search: "Search"
-        case .requests: "Requests"
+        case .wanted: "Wanted"
         case .playlists: "Playlists"
         case .queue: "Queue"
         }
@@ -50,9 +55,10 @@ enum AppSection: String, CaseIterable, Hashable, Sendable, Identifiable {
 
     var systemImage: String {
         switch self {
+        case .home: "house"
         case .library: "square.stack"
         case .search: "magnifyingglass"
-        case .requests: "arrow.down.circle"
+        case .wanted: "arrow.down.circle"
         case .playlists: "music.note.list"
         case .queue: "list.bullet"
         }
@@ -77,15 +83,16 @@ enum AppSection: String, CaseIterable, Hashable, Sendable, Identifiable {
     /// Whether this one section exists under these conditions.
     func exists(under conditions: Conditions) -> Bool {
         switch self {
-        case .library, .playlists:
-            // The library and playlists are the product. They are always here,
-            // including on a server with no providers and no network.
+        case .home, .library, .search, .playlists:
+            // The library and playlists are the product, and Home and Search
+            // are ways into them. They are always here, including on a server
+            // with no providers and no network — Home has no "You might like"
+            // row there, and Search searches the library alone.
             return true
-        case .search, .requests:
-            // Requesting is what you do with a search result, so the two stand
-            // or fall together: a server that cannot search cannot be asked
-            // for anything, and a Requests screen on it would list nothing and
-            // offer nothing.
+        case .wanted:
+            // Wanting is what you do with a provider's search result: a server
+            // that cannot search cannot be asked for anything, and a Wanted
+            // screen on it would list nothing and offer nothing.
             return conditions.canSearch
         case .queue:
             // A queue of nothing is not a place to be.
