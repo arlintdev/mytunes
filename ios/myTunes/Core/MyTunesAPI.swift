@@ -76,6 +76,23 @@ protocol MyTunesAPI: AnyObject, Sendable, OfflineSource {
     /// "Fans also like", for an artist page.
     func relatedArtists(artistID: Int, limit: Int) async throws -> Listing<Artist>
 
+    // MARK: Finding new music (§20)
+    /// `GET /catalogs`: the catalogs that are on. Empty means none of §20 is
+    /// shown — no Artists in Search, no Discography button.
+    func catalogs() async throws -> CatalogList
+    /// `GET /catalog/search`: artists, best match first.
+    func catalogSearch(query: String, limit: Int) async throws -> [CatalogArtist]
+    /// `GET /catalog/artist?ref=`: an artist's page.
+    func catalogArtist(ref: String) async throws -> CatalogArtistPage
+    /// `GET /catalog/album?ref=`: an album's page.
+    func catalogAlbum(ref: String) async throws -> CatalogAlbumPage
+    /// `GET /catalog/lookup?artist=`: the catalog artist with exactly this
+    /// name, for a library artist's Discography button. 404 when none.
+    func catalogLookup(artist name: String) async throws -> CatalogArtist
+    /// `POST /catalog/want`: a song, or an album or artist by ref. Can take
+    /// up to about 30 seconds.
+    func catalogWant(_ request: CatalogWantRequest) async throws -> CatalogWantResult
+
     // MARK: Library
     func artists(limit: Int, offset: Int) async throws -> Page<Artist>
     func artist(id: Int) async throws -> ArtistDetail
@@ -228,6 +245,17 @@ struct AccountChange: Encodable, Sendable {
     }
 }
 
+// MARK: - Catalogs (§20.8), admin only
+
+/// Turning catalogs on and off. Separate from `MyTunesAPI` for the same
+/// reason as `FamilyAdminAPI`: admin only, and test stubs need not implement it.
+protocol CatalogAdminAPI: Sendable {
+    /// Every catalog the server has, the enabled ones first, in order.
+    func adminCatalogs() async throws -> [AdminCatalog]
+    /// Replaces the enabled list (order matters) and returns the new state.
+    func setEnabledCatalogs(_ names: [String]) async throws -> [AdminCatalog]
+}
+
 // MARK: - Connected agents (§16.3)
 
 /// The agents this account has connected over MCP, and disconnecting them.
@@ -327,6 +355,23 @@ extension MyTunesAPI {
 
     private static var noHome: APIError {
         .server(status: 404, code: .notFound, message: "This server has no home page or mixes.")
+    }
+}
+
+// MARK: - Catalog defaults
+
+/// A server from before §20 has no catalogs, and neither do the tests' stubs:
+/// an empty list, which hides everything §20 adds.
+extension MyTunesAPI {
+    func catalogs() async throws -> CatalogList { .none }
+    func catalogSearch(query: String, limit: Int) async throws -> [CatalogArtist] { [] }
+    func catalogArtist(ref: String) async throws -> CatalogArtistPage { throw Self.noCatalogs }
+    func catalogAlbum(ref: String) async throws -> CatalogAlbumPage { throw Self.noCatalogs }
+    func catalogLookup(artist name: String) async throws -> CatalogArtist { throw Self.noCatalogs }
+    func catalogWant(_ request: CatalogWantRequest) async throws -> CatalogWantResult { throw Self.noCatalogs }
+
+    private static var noCatalogs: APIError {
+        .server(status: 404, code: .notFound, message: "This server has no catalogs turned on.")
     }
 }
 

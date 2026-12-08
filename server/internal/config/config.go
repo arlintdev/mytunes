@@ -95,6 +95,14 @@ type Config struct {
 	// this repository has never heard of gets a presentable name at all.
 	ProviderDisplayNames map[string]string
 
+	// Catalogs are the music databases artist pages come from (docs/PLUGINS.md,
+	// "Catalog plugins"). Catalogs is MYTUNES_CATALOGS: the ones turned on
+	// until an admin chooses in Settings, after which the admin's choice,
+	// stored in the database, wins. Empty by default, because every artist
+	// search made through a catalog is sent to that service.
+	Catalogs     []string
+	LastFMAPIKey string
+
 	// Lidarr provider
 	LidarrURL        string
 	LidarrAPIKey     string
@@ -173,6 +181,8 @@ func Load() (*Config, error) {
 		AdminPassword:    envStr("ADMIN_PASSWORD", ""),
 		LogLevel:         envStr("LOG_LEVEL", "info"),
 		ScanOnStart:      envBool("SCAN_ON_START", true),
+		Catalogs:         splitProviders(envStr("CATALOGS", "")),
+		LastFMAPIKey:     envStr("LASTFM_API_KEY", ""),
 	}
 
 	// Lidarr credentials accept both spellings.

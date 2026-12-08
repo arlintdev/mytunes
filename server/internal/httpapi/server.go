@@ -18,6 +18,7 @@ import (
 	"github.com/austinarlint/mytunes/server/internal/apierr"
 	"github.com/austinarlint/mytunes/server/internal/artwork"
 	"github.com/austinarlint/mytunes/server/internal/auth"
+	"github.com/austinarlint/mytunes/server/internal/catalog"
 	"github.com/austinarlint/mytunes/server/internal/config"
 	"github.com/austinarlint/mytunes/server/internal/library"
 	"github.com/austinarlint/mytunes/server/internal/oidc"
@@ -52,8 +53,12 @@ type Deps struct {
 	// without them, where the routes that ask for one answer 404 and
 	// /providers says videos are off.
 	Videos *video.Fetcher
-	Config *config.Config
-	Logger *slog.Logger
+	// Catalogs are the music databases behind artist and album pages for
+	// music not in the library. Optional: nil is a server with none, where
+	// /catalogs lists nothing and the catalog routes answer 404.
+	Catalogs *catalog.Service
+	Config   *config.Config
+	Logger   *slog.Logger
 }
 
 // Server holds the dependencies and builds the router.
@@ -164,6 +169,14 @@ func (s *Server) Handler() http.Handler {
 	// The home screen, mixes and recommendations from the library itself; see
 	// home.go and internal/recommend.
 	api("GET", "/home", s.handleHome)
+
+	// Catalogs: artist pages for music not in the library (§20).
+	api("GET", "/catalogs", s.handleListCatalogs)
+	api("GET", "/catalog/search", s.handleCatalogSearch)
+	api("GET", "/catalog/artist", s.handleCatalogArtist)
+	api("GET", "/catalog/album", s.handleCatalogAlbum)
+	api("GET", "/catalog/lookup", s.handleCatalogLookup)
+	api("POST", "/catalog/want", s.handleCatalogWant)
 	api("GET", "/mixes/{id}", s.handleGetMix)
 	api("GET", "/recommendations/rediscover", s.handleRediscover)
 	api("GET", "/recommendations/suggestions", s.handleSuggestions)
@@ -217,6 +230,8 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle(method+" "+APIPrefix+path, s.requireUser(s.requireAdmin(s.wrap(h))))
 	}
 	admin("POST", "/admin/scan", s.handleAdminScan)
+	admin("GET", "/admin/catalogs", s.handleAdminCatalogs)
+	admin("PUT", "/admin/catalogs", s.handleAdminSetCatalogs)
 
 	// Family accounts: creating accounts and deciding what each child can
 	// see. See accounts.go and docs/API.md §14.

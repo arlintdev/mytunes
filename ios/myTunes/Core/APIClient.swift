@@ -15,7 +15,7 @@ import OSLog
 
 private let log = Logger(subsystem: "dev.notdone.mytunes", category: "api")
 
-actor APIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
+actor APIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI, CatalogAdminAPI {
 
     // MARK: Stored state
 
@@ -103,10 +103,29 @@ actor APIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
     }
 
     private func makeURL(_ path: String, query: [URLQueryItem] = []) -> URL {
-        var url = apiBase.appending(path: path)
+        Self.url(apiBase, path, query: query)
+    }
+
+    /// The URL for `path` with `query`, every name and value percent-encoded
+    /// down to the unreserved characters.
+    ///
+    /// Stricter than `URL.appending(queryItems:)`, which leaves `+` alone — and
+    /// a server reads a bare `+` in a query as a space. Catalog refs are
+    /// opaque, and can hold `:`, `=`, `&` and `+` (§20.2); a search for
+    /// "C++" can too. Empty values are left out, as they always have been.
+    nonisolated static func url(_ base: URL, _ path: String, query: [URLQueryItem] = []) -> URL {
+        let url = base.appending(path: path)
         let items = query.filter { $0.value?.isEmpty == false }
-        if !items.isEmpty { url = url.appending(queryItems: items) }
-        return url
+        guard !items.isEmpty,
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { return url }
+        components.percentEncodedQueryItems = items.map {
+            URLQueryItem(
+                name: CatalogRef.percentEncoded($0.name),
+                value: $0.value.map(CatalogRef.percentEncoded)
+            )
+        }
+        return components.url ?? url
     }
 
     /// Performs the request, refreshing the access token and retrying exactly
@@ -651,6 +670,66 @@ actor APIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
             query: [URLQueryItem(name: "limit", value: String(limit))],
             as: Listing<Artist>.self
         )
+    }
+
+    // MARK: - MyTunesAPI: finding new music (§20)
+
+    func catalogs() async throws -> CatalogList {
+        do {
+            return try await send(.get, "catalogs", as: CatalogList.self)
+        } catch let error as APIError where error.isNotFound {
+            // A server from before §20: no catalogs, which is what it has.
+            return .none
+        }
+    }
+
+    func catalogSearch(query: String, limit: Int) async throws -> [CatalogArtist] {
+        struct Envelope: Decodable, Sendable {
+            let artists: [CatalogArtist]
+            init(from decoder: any Decoder) throws {
+                artists = try decoder.container(keyedBy: Keys.self).lossyList(CatalogArtist.self, forKey: .artists)
+            }
+            enum Keys: String, CodingKey { case artists }
+        }
+        let items = [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "limit", value: String(min(max(limit, 1), 30))),
+        ]
+        return try await send(.get, "catalog/search", query: items, as: Envelope.self).artists
+    }
+
+    func catalogArtist(ref: String) async throws -> CatalogArtistPage {
+        try await send(
+            .get, "catalog/artist", query: [URLQueryItem(name: "ref", value: ref)], as: CatalogArtistPage.self
+        )
+    }
+
+    func catalogAlbum(ref: String) async throws -> CatalogAlbumPage {
+        try await send(
+            .get, "catalog/album", query: [URLQueryItem(name: "ref", value: ref)], as: CatalogAlbumPage.self
+        )
+    }
+
+    func catalogLookup(artist name: String) async throws -> CatalogArtist {
+        struct Envelope: Decodable, Sendable { let artist: CatalogArtist }
+        return try await send(
+            .get, "catalog/lookup", query: [URLQueryItem(name: "artist", value: name)], as: Envelope.self
+        ).artist
+    }
+
+    func catalogWant(_ request: CatalogWantRequest) async throws -> CatalogWantResult {
+        try await send(.post, "catalog/want", body: request, as: CatalogWantResult.self)
+    }
+
+    // MARK: Catalogs (admin)
+
+    func adminCatalogs() async throws -> [AdminCatalog] {
+        try await send(.get, "admin/catalogs", as: AdminCatalogList.self).catalogs
+    }
+
+    func setEnabledCatalogs(_ names: [String]) async throws -> [AdminCatalog] {
+        struct Payload: Encodable, Sendable { let enabled: [String] }
+        return try await send(.put, "admin/catalogs", body: Payload(enabled: names), as: AdminCatalogList.self).catalogs
     }
 
     // MARK: - MyTunesAPI: library

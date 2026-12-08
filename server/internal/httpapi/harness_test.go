@@ -21,6 +21,7 @@ import (
 
 	"github.com/austinarlint/mytunes/server/internal/artwork"
 	"github.com/austinarlint/mytunes/server/internal/auth"
+	"github.com/austinarlint/mytunes/server/internal/catalog"
 	"github.com/austinarlint/mytunes/server/internal/config"
 	"github.com/austinarlint/mytunes/server/internal/httpapi"
 	"github.com/austinarlint/mytunes/server/internal/library"
@@ -48,6 +49,8 @@ type env struct {
 	store    *store.Store
 	scanner  *library.Scanner
 	fake     *fake.Provider
+	songs    *songProvider
+	testCat  *testCatalog
 	limiter  *auth.LoginLimiter
 	remover  *library.Remover
 	videos   *video.Fetcher
@@ -128,6 +131,16 @@ func newEnv(t *testing.T, opts ...func(*config.Config)) *env {
 	if err := registry.Register(manual.New()); err != nil {
 		t.Fatalf("Register(manual): %v", err)
 	}
+	// A songs-only provider, for wants that fall back to single songs.
+	var songs *songProvider
+	for _, n := range cfg.ProviderNames {
+		if n == songProviderName {
+			songs = newSongProvider()
+			if err := registry.Register(songs); err != nil {
+				t.Fatalf("Register(songs): %v", err)
+			}
+		}
+	}
 	if err := registry.SetActive(fake.Name); err != nil {
 		t.Fatalf("SetActive: %v", err)
 	}
@@ -159,8 +172,16 @@ func newEnv(t *testing.T, opts ...func(*config.Config)) *env {
 		videos = video.New(st, cfg.YTDLURL, cfg.YTDLToken, musicDir, cfg.VideoMaxHeight, quiet)
 	}
 
+	// An in-memory catalog, off unless the test's config turns it on.
+	testCat := newTestCatalog()
+	catalogs, err := catalog.NewService(ctx, st, quiet, cfg.Catalogs, testCat)
+	if err != nil {
+		t.Fatalf("catalog.NewService: %v", err)
+	}
+
 	limiter := auth.NewLoginLimiter()
 	apiServer, err := httpapi.New(httpapi.Deps{
+		Catalogs:     catalogs,
 		Store:        st,
 		Signer:       signer,
 		StreamSigner: streamSigner,
@@ -182,7 +203,7 @@ func newEnv(t *testing.T, opts ...func(*config.Config)) *env {
 	t.Cleanup(srv.Close)
 
 	e := &env{
-		t: t, srv: srv, store: st, scanner: scanner, fake: fakeProv,
+		t: t, srv: srv, store: st, scanner: scanner, fake: fakeProv, songs: songs, testCat: testCat,
 		limiter: limiter, remover: remover, videos: videos,
 		musicDir: musicDir, trashDir: cfg.TrashDir, cfg: cfg,
 	}

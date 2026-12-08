@@ -1,5 +1,6 @@
 package dev.notdone.mytunes.ui
 
+import android.net.Uri
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -82,6 +83,8 @@ fun MainScreen(api: Api, player: PlayerConnection) {
     }
     // The role decides Family, Share with… and Delete Account.
     LaunchedEffect(api) { runCatching { api.refreshMe() } }
+    // Whether any catalog is on (§20.1): Search's Artists and the Discography button.
+    LaunchedEffect(api) { runCatching { api.refreshCatalogs() } }
     val elsewhere by app.handoff.elsewhere.collectAsState()
     val remote = app.handoff.playingElsewhere(elsewhere)
     var showDevices by rememberSaveable { mutableStateOf(false) }
@@ -218,6 +221,9 @@ fun MainScreen(api: Api, player: PlayerConnection) {
                 ) {
                     val openAlbum: (Long) -> Unit = { nav.navigate("album/$it") }
                     val openArtist: (Long) -> Unit = { nav.navigate("artist/$it") }
+                    // Catalog refs are opaque and may hold `:`, `=` and `&`, so they travel encoded.
+                    val openCatalogArtist: (String) -> Unit = { nav.navigate("catalog-artist?ref=${Uri.encode(it)}") }
+                    val openCatalogAlbum: (String) -> Unit = { nav.navigate("catalog-album?ref=${Uri.encode(it)}") }
                     composable(homeTab.route) {
                         HomeScreen(
                             onAlbum = openAlbum, onArtist = openArtist,
@@ -241,6 +247,7 @@ fun MainScreen(api: Api, player: PlayerConnection) {
                             onBack = { nav.popBackStack() },
                             onFamily = { nav.navigate("family") },
                             onAgents = { nav.navigate("agents") },
+                            onFindNewMusic = { nav.navigate("find-new-music") },
                             onSignOut = {
                                 player.stop()
                                 scope.launch { app.signOut() }
@@ -252,14 +259,32 @@ fun MainScreen(api: Api, player: PlayerConnection) {
                         AccountScreen(it.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onAlbum = openAlbum)
                     }
                     composable("agents") { ConnectedAgentsScreen(onBack = { nav.popBackStack() }) }
-                    composable(searchTab.route) { SearchScreen(canSearch, openAlbum, onWanted = { nav.switchTo(wantedTab.route) }) }
+                    composable("find-new-music") { FindNewMusicScreen(onBack = { nav.popBackStack() }) }
+                    composable(searchTab.route) {
+                        SearchScreen(canSearch, openAlbum, onWanted = { nav.switchTo(wantedTab.route) }, onCatalogArtist = openCatalogArtist)
+                    }
+                    composable("catalog-artist?ref={ref}", listOf(navArgument("ref") { type = NavType.StringType; defaultValue = "" })) {
+                        CatalogArtistScreen(
+                            it.arguments?.getString("ref").orEmpty(), onBack = { nav.popBackStack() },
+                            onCatalogArtist = openCatalogArtist, onCatalogAlbum = openCatalogAlbum, onLibraryArtist = openArtist,
+                        )
+                    }
+                    composable("catalog-album?ref={ref}", listOf(navArgument("ref") { type = NavType.StringType; defaultValue = "" })) {
+                        CatalogAlbumScreen(
+                            it.arguments?.getString("ref").orEmpty(), onBack = { nav.popBackStack() },
+                            onCatalogArtist = openCatalogArtist, onLibraryAlbum = openAlbum,
+                        )
+                    }
                     composable(wantedTab.route) { WantedScreen(openAlbum) }
                     composable(playlistsTab.route) { PlaylistsScreen(onPlaylist = { nav.navigate("playlist/$it") }) }
                     composable("album/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
                         AlbumScreen(it.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onArtist = openArtist)
                     }
                     composable("artist/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
-                        ArtistScreen(it.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onAlbum = openAlbum, onArtist = openArtist)
+                        ArtistScreen(
+                            it.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onAlbum = openAlbum, onArtist = openArtist,
+                            onCatalogArtist = openCatalogArtist,
+                        )
                     }
                     composable("playlist/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
                         PlaylistScreen(it.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onAlbum = openAlbum)

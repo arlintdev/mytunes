@@ -15,7 +15,7 @@
 
 import Foundation
 
-actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
+actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI, CatalogAdminAPI {
 
     // MARK: Stored state
 
@@ -42,6 +42,28 @@ actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
     private var covers: [String: DemoArtworkFactory.Cover] = [:]
     private var nextRequestID = 100
     private var nextPlaylistID = 10
+    /// What has been wanted from the demo catalog: a ref, or a song's key,
+    /// to the request it made.
+    private var catalogWanted: [String: Int] = [:]
+    /// Settings › Find New Music. Invented names, like the providers'.
+    private var demoCatalogs: [AdminCatalog] = [
+        AdminCatalog(
+            name: "demo", displayName: "Demo Catalogue",
+            description: "Invented artists and albums for demo mode. Nothing leaves this device.",
+            enabled: true
+        ),
+        AdminCatalog(
+            name: "demo-extra", displayName: "Second Catalogue",
+            description: "Fills in photos and popular songs the first one lacks.",
+            enabled: false
+        ),
+        AdminCatalog(
+            name: "demo-keyed", displayName: "Keyed Catalogue",
+            description: "Bios and similar artists.",
+            enabled: false,
+            setup: "Set an API key on the server to turn this on."
+        ),
+    ]
 
     /// `true` once `login` has been called; demo mode still exercises the real
     /// sign-in flow so the login screen is testable.
@@ -837,6 +859,247 @@ actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI {
             .filter { !owned.contains("\($0.artist ?? "")|\($0.title)".lowercased()) }
             .filter { !wanted.contains($0.ref) }
             .map { Suggestion(result: $0, because: $0.artist) }
+    }
+
+    // MARK: - Finding new music (§20)
+
+    func catalogs() async throws -> CatalogList {
+        let on = demoCatalogs.filter(\.enabled).map { CatalogInfo(name: $0.name, displayName: $0.displayName) }
+        return CatalogList(catalogs: on, canWant: !on.isEmpty)
+    }
+
+    func catalogSearch(query: String, limit: Int) async throws -> [CatalogArtist] {
+        try await Task.sleep(for: .milliseconds(250))
+        try requireCatalog()
+        let needle = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return [] }
+        return demoCatalogArtistNames()
+            .filter { $0.lowercased().contains(needle) }
+            .prefix(limit)
+            .map { demoCatalogArtist($0) }
+    }
+
+    func catalogArtist(ref: String) async throws -> CatalogArtistPage {
+        try await Task.sleep(for: .milliseconds(400))
+        try requireCatalog()
+        guard let name = demoCatalogArtistNames().first(where: { Self.demoArtistRef($0) == ref }) else {
+            throw APIError.server(status: 404, code: .notFound, message: "No such artist.")
+        }
+        let albums = demoCatalogAlbums(by: name)
+        var top: [CatalogTrack] = []
+        for album in albums where album.type == "album" {
+            top += demoCatalogTracks(of: album).prefix(3)
+            if top.count >= 8 { break }
+        }
+        let libraryID = artistsByID.values.first { $0.name == name }?.id
+        let relatedIDs = libraryID.flatMap { Self.demoRelated[$0] } ?? Array(Self.demoTopArtists.prefix(3))
+        let related = relatedIDs.compactMap { artistsByID[$0]?.name }.filter { $0 != name }.map { demoCatalogArtist($0) }
+        return CatalogArtistPage(
+            artist: demoCatalogArtist(name),
+            bio: "\(name) is an invented artist. Everything in demo mode is made up, covers included.",
+            topTracks: Array(top.prefix(8)),
+            albums: albums,
+            related: related,
+            canWant: true
+        )
+    }
+
+    func catalogAlbum(ref: String) async throws -> CatalogAlbumPage {
+        try await Task.sleep(for: .milliseconds(300))
+        try requireCatalog()
+        for name in demoCatalogArtistNames() {
+            if let album = demoCatalogAlbums(by: name).first(where: { $0.ref == ref }) {
+                return CatalogAlbumPage(album: album, tracks: demoCatalogTracks(of: album), canWant: true)
+            }
+        }
+        throw APIError.server(status: 404, code: .notFound, message: "No such album.")
+    }
+
+    func catalogLookup(artist name: String) async throws -> CatalogArtist {
+        try requireCatalog()
+        guard let match = demoCatalogArtistNames().first(where: { $0 == name }) else {
+            throw APIError.server(status: 404, code: .notFound, message: "No catalog has an artist called \(name).")
+        }
+        return demoCatalogArtist(match)
+    }
+
+    func catalogWant(_ request: CatalogWantRequest) async throws -> CatalogWantResult {
+        try await Task.sleep(for: .milliseconds(900))
+        try requireCatalog()
+        switch request {
+        case .track(let track):
+            if track.libraryTrackID != nil {
+                return CatalogWantResult(message: "“\(track.title)” is already in your library.")
+            }
+            let key = Self.demoTrackKey(artist: track.artist, title: track.title)
+            if catalogWanted[key] != nil {
+                return CatalogWantResult(message: "“\(track.title)” is already in Wanted.")
+            }
+            let made = addDemoRequest(ref: "catalog:demo:track:\(Self.slug(key))", title: track.title, artist: track.artist)
+            catalogWanted[key] = made.id
+            return CatalogWantResult(added: [made], message: "Added “\(track.title)” to Wanted.")
+        case .ref(let ref):
+            if catalogWanted[ref] != nil {
+                return CatalogWantResult(message: "That is already in Wanted.")
+            }
+            for name in demoCatalogArtistNames() {
+                if Self.demoArtistRef(name) == ref {
+                    let missing = demoCatalogAlbums(by: name).filter { $0.libraryAlbumID == nil && $0.wanted == nil }
+                    var added: [MusicRequest] = []
+                    for album in missing {
+                        let made = addDemoRequest(ref: album.ref, title: album.title, artist: name, year: album.year, art: album.artURL)
+                        catalogWanted[album.ref] = made.id
+                        added.append(made)
+                    }
+                    if let first = added.first { catalogWanted[ref] = first.id }
+                    return CatalogWantResult(
+                        added: added,
+                        message: added.isEmpty
+                            ? "You already have everything by \(name)."
+                            : "Added \(added.count) release\(added.count == 1 ? "" : "s") by \(name) to Wanted."
+                    )
+                }
+                if let album = demoCatalogAlbums(by: name).first(where: { $0.ref == ref }) {
+                    if album.libraryAlbumID != nil {
+                        return CatalogWantResult(message: "“\(album.title)” is already in your library.")
+                    }
+                    let made = addDemoRequest(ref: ref, title: album.title, artist: name, year: album.year, art: album.artURL)
+                    catalogWanted[ref] = made.id
+                    return CatalogWantResult(added: [made], message: "Added “\(album.title)” to Wanted.")
+                }
+            }
+            throw APIError.server(status: 404, code: .notFound, message: "No such artist or album.")
+        }
+    }
+
+    func adminCatalogs() async throws -> [AdminCatalog] {
+        try await Task.sleep(for: .milliseconds(150))
+        return demoCatalogs
+    }
+
+    func setEnabledCatalogs(_ names: [String]) async throws -> [AdminCatalog] {
+        try await Task.sleep(for: .milliseconds(250))
+        if let blocked = demoCatalogs.first(where: { names.contains($0.name) && $0.needsSetup }) {
+            throw APIError.server(status: 400, code: .badRequest, message: "\(blocked.displayName) can't be turned on yet.")
+        }
+        // Enabled ones first, in the order given; then the rest as they were.
+        let on = names.compactMap { name in demoCatalogs.first { $0.name == name } }
+            .map { var c = $0; c.enabled = true; return c }
+        let off = demoCatalogs.filter { !names.contains($0.name) }
+            .map { var c = $0; c.enabled = false; return c }
+        demoCatalogs = on + off
+        return demoCatalogs
+    }
+
+    private func requireCatalog() throws {
+        guard demoCatalogs.contains(where: \.enabled) else {
+            throw APIError.server(status: 404, code: .notFound, message: "No catalog is turned on.")
+        }
+    }
+
+    /// Everyone in the library, and everyone the demo catalogue knows.
+    private func demoCatalogArtistNames() -> [String] {
+        let names = Set(artistsByID.values.map(\.name)).union(catalogue.compactMap(\.artist))
+        return names.sorted()
+    }
+
+    private static func slug(_ text: String) -> String {
+        String(text.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "-" })
+    }
+
+    private static func demoArtistRef(_ name: String) -> String { "catalog:demo:artist:\(slug(name))" }
+
+    private static func demoTrackKey(artist: String, title: String) -> String {
+        "track:\(artist.lowercased())|\(title.lowercased())"
+    }
+
+    private func demoWanted(_ key: String) -> CatalogWanted? {
+        guard let id = catalogWanted[key] else { return nil }
+        return CatalogWanted(id: id, status: requestsByID[id]?.status ?? .pending)
+    }
+
+    private func demoCatalogArtist(_ name: String) -> CatalogArtist {
+        let library = artistsByID.values.first { $0.name == name }
+        let image = library?.artURL
+            ?? catalogue.first { $0.type == "artist" && $0.title == name }?.artURL
+            ?? ""
+        // Made up, but the same every time.
+        let fans = name.unicodeScalars.reduce(0) { ($0 * 31 + Int($1.value)) % 900_000 } + 2_000
+        let ref = Self.demoArtistRef(name)
+        return CatalogArtist(
+            ref: ref, name: name, imageURL: image, fans: fans,
+            libraryArtistID: library?.id, wanted: demoWanted(ref)
+        )
+    }
+
+    /// The library's albums, the demo catalogue's, and a single, newest first.
+    private func demoCatalogAlbums(by name: String) -> [CatalogAlbum] {
+        let artistRef = Self.demoArtistRef(name)
+        var out: [CatalogAlbum] = albumsByID.values.filter { $0.artist == name }.map { album in
+            let ref = "catalog:demo:album:lib-\(album.id)"
+            return CatalogAlbum(
+                ref: ref, title: album.title, artist: name, artistRef: artistRef, year: album.year,
+                type: "album", artURL: album.artURL ?? "", trackCount: album.trackCount,
+                libraryAlbumID: album.id, wanted: demoWanted(ref)
+            )
+        }
+        let owned = Set(out.map { $0.title.lowercased() })
+        for item in catalogue where item.type == "album" && item.artist == name && !owned.contains(item.title.lowercased()) {
+            let ref = "catalog:demo:album:\(item.ref.split(separator: ":").last ?? "")"
+            out.append(CatalogAlbum(
+                ref: ref, title: item.title, artist: name, artistRef: artistRef, year: item.year,
+                type: "album", artURL: item.artURL ?? "", trackCount: 8, wanted: demoWanted(ref)
+            ))
+        }
+        let newest = out.compactMap(\.year).max() ?? 2024
+        let singleRef = "catalog:demo:album:single-\(Self.slug(name))"
+        out.append(CatalogAlbum(
+            ref: singleRef, title: "Blue Hour", artist: name, artistRef: artistRef, year: newest,
+            type: "single", trackCount: 1, wanted: demoWanted(singleRef)
+        ))
+        if name.count.isMultiple(of: 2) {
+            let liveRef = "catalog:demo:album:live-\(Self.slug(name))"
+            out.append(CatalogAlbum(
+                ref: liveRef, title: "Live at the Corn Exchange", artist: name, artistRef: artistRef,
+                year: newest - 1, type: "live", trackCount: 10, wanted: demoWanted(liveRef)
+            ))
+        }
+        return out.sorted { ($0.year ?? 0) > ($1.year ?? 0) }
+    }
+
+    private static let demoSongTitles = [
+        "Opening Night", "Paper Moon", "Undertow", "Glass Coast", "Slow Signal",
+        "Lantern", "Weathervane", "Northern Line", "Quiet Engine", "Last Light",
+    ]
+
+    private func demoCatalogTracks(of album: CatalogAlbum) -> [CatalogTrack] {
+        if let id = album.libraryAlbumID {
+            return (trackIDsByAlbum[id] ?? []).compactMap { tracksByID[$0] }.map { track in
+                CatalogTrack(
+                    title: track.title, artist: track.artist, album: track.album, albumRef: album.ref,
+                    artURL: album.artURL, durationS: track.durationS, disc: track.disc, position: track.number,
+                    libraryTrackID: track.id, libraryAlbumID: id
+                )
+            }
+        }
+        let titles = album.type == "single" ? [album.title] : Array(Self.demoSongTitles.prefix(max(album.trackCount, 1)))
+        return titles.enumerated().map { index, title in
+            CatalogTrack(
+                title: title, artist: album.artist, album: album.title, albumRef: album.ref,
+                artURL: album.artURL, durationS: 180 + index * 17, position: index + 1,
+                wanted: demoWanted(Self.demoTrackKey(artist: album.artist, title: title))
+            )
+        }
+    }
+
+    private func addDemoRequest(ref: String, title: String, artist: String, year: Int? = nil, art: String = "") -> MusicRequest {
+        nextRequestID += 1
+        let request = MusicRequest(
+            id: nextRequestID, ref: ref, artist: artist, title: title, year: year,
+            artURL: art.isEmpty ? nil : art, status: .pending, statusDetail: "Queued"
+        )
+        requestsByID[request.id] = request
+        return request
     }
 
     // MARK: - Media

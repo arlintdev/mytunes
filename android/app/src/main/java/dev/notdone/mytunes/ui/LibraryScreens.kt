@@ -93,6 +93,8 @@ import dev.notdone.mytunes.data.Role
 import dev.notdone.mytunes.data.ShareKind
 import dev.notdone.mytunes.data.Track
 import androidx.compose.material.icons.outlined.PersonAddAlt
+import androidx.compose.material.icons.outlined.TravelExplore
+import androidx.compose.material3.CircularProgressIndicator
 import kotlinx.coroutines.launch
 
 private enum class LibrarySection(val label: String) { Albums("Albums"), Artists("Artists"), Songs("Songs"), Favourites("Favourites") }
@@ -666,9 +668,10 @@ fun DetailPanes(
 private fun toast(context: Context, text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
 
 @Composable
-fun ArtistScreen(artistId: Long, onBack: () -> Unit, onAlbum: (Long) -> Unit, onArtist: (Long) -> Unit) {
+fun ArtistScreen(artistId: Long, onBack: () -> Unit, onAlbum: (Long) -> Unit, onArtist: (Long) -> Unit, onCatalogArtist: (String) -> Unit) {
     val api = LocalApi.current
     val detail = rememberLoad(artistId) { api.artist(artistId) }
+    val catalogs by api.catalogs.collectAsState()
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { (detail.state as? Load.Ready)?.value?.artist?.name?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
@@ -679,16 +682,56 @@ fun ArtistScreen(artistId: Long, onBack: () -> Unit, onAlbum: (Long) -> Unit, on
             AlbumGrid(
                 albums, onAlbum,
                 header = {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "${albums.size} album${if (albums.size == 1) "" else "s"} · ${artist.trackCount} songs",
-                            color = Palette.secondaryText, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
-                        )
-                        ArtistRadioButton(Mix.artistRadio(artist.id), artist.name)
+                    Column {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "${albums.size} album${if (albums.size == 1) "" else "s"} · ${artist.trackCount} songs",
+                                color = Palette.secondaryText, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+                            )
+                            ArtistRadioButton(Mix.artistRadio(artist.id), artist.name)
+                        }
+                        // Everything they've made, from the catalogs (§20.6), when any is on.
+                        if (catalogs?.any == true) {
+                            DiscographyButton(artist.name, onCatalogArtist, Modifier.padding(top = 12.dp))
+                        }
                     }
                 },
                 footer = { FansAlsoLikeRow(artist.id, onArtist) },
             )
         }
+    }
+}
+
+/**
+ * Opens the catalog page for a library artist (§20.6), found by their exact
+ * name. When no catalog knows them, the server's message says so.
+ */
+@Composable
+private fun DiscographyButton(name: String, onCatalogArtist: (String) -> Unit, modifier: Modifier = Modifier) {
+    val api = LocalApi.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var looking by remember { mutableStateOf(false) }
+    FilledTonalButton(
+        onClick = {
+            looking = true
+            scope.launch {
+                try {
+                    onCatalogArtist(api.catalogLookup(name).ref)
+                } catch (e: ApiException) {
+                    toast(context, e.message ?: "Couldn't find “$name” in the catalog.")
+                } finally {
+                    looking = false
+                }
+            }
+        },
+        enabled = !looking,
+        modifier = modifier.fillMaxWidth().height(44.dp),
+        colors = ButtonDefaults.filledTonalButtonColors(containerColor = Palette.surfaceRaised, contentColor = Palette.primaryText),
+    ) {
+        if (looking) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Palette.accent)
+        else Icon(Icons.Outlined.TravelExplore, null)
+        Spacer(Modifier.width(8.dp))
+        Text("Discography")
     }
 }

@@ -53,6 +53,11 @@ final class AppModel {
     /// `GET /providers`. Watching one already there needs nothing.
     private(set) var canRequestVideos = false
 
+    /// The catalogs that are on, from `GET /catalogs` (docs/API.md §20.1).
+    /// Empty — a server without them, or a child's account — means the app
+    /// shows nothing from §20.
+    private(set) var catalogList: CatalogList = .none
+
     /// Keeps this device in step with the user's others: the "listening on"
     /// indicator, and moving playback between them. Not load-bearing — every
     /// call it makes can fail without affecting playback. See PlaybackSync.
@@ -402,6 +407,7 @@ final class AppModel {
         providers = []
         providersReadAt = nil
         canRequestVideos = false
+        catalogList = .none
         let mock = MockAPIClient(autoSignIn: false)
         api = mock
         isDemoMode = true
@@ -448,10 +454,56 @@ final class AppModel {
         tabs.search.updateSources(searchSources)
     }
 
+    // MARK: - Finding new music (docs/API.md §20)
+
+    /// Whether to show anything from §20: the Artists row in Search, the
+    /// Discography button. Never for a child, whom the server refuses anyway.
+    var hasCatalogs: Bool { !catalogList.catalogs.isEmpty && role != .child }
+
+    /// Reads `GET /catalogs`. A failed read keeps what we had, as providers do.
+    func refreshCatalogs() async {
+        do {
+            catalogList = try await api.catalogs()
+        } catch {
+            log.notice("Could not read the catalog list: \(error.localizedDescription, privacy: .public)")
+        }
+        tabs.search.searchesCatalogs = hasCatalogs
+    }
+
+    /// Settings › Find New Music, for an admin whose client can do it.
+    var catalogAdmin: (any CatalogAdminAPI)? {
+        guard isAdmin else { return nil }
+        return api as? any CatalogAdminAPI
+    }
+
+    /// Plays a library song a catalog page pointed at, with the rest of its
+    /// album after it.
+    func playLibraryTrack(id: Int, albumID: Int?, title: String) async {
+        do {
+            if let albumID {
+                let detail = try await api.album(id: albumID)
+                if let index = detail.tracks.firstIndex(where: { $0.id == id }) {
+                    player.play(detail.tracks, startingAt: index, source: detail.album.title)
+                    return
+                }
+            }
+            let page = try await api.tracks(albumID: nil, artistID: nil, query: title, limit: 50, offset: 0)
+            if let track = page.items.first(where: { $0.id == id }) {
+                player.play(track, source: track.album)
+                return
+            }
+            banner = "Couldn't find “\(title)” in your library."
+        } catch {
+            handle(error)
+            banner = "Couldn't play “\(title)”: \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+        }
+    }
+
     /// Everything the app re-reads about the server when a session begins.
     func refreshServerState() async {
         await refreshHealth()
         await refreshProviders()
+        await refreshCatalogs()
         // Favourites can have changed on another device, or while this one was
         // offline, so the kept set is reconciled whenever a session begins or
         // resumes. It is a no-op unless the setting is on.

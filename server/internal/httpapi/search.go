@@ -158,6 +158,14 @@ func (s *Server) handleCreateRequest(w http.ResponseWriter, r *http.Request) err
 // Errors are already apierr values with messages fit for a person — or an
 // agent — to read.
 func (s *Server) createRequest(ctx context.Context, user model.User, ref, note string, replaces *int64) (*model.Request, error) {
+	return s.createRequestFrom(ctx, user, ref, note, replaces, nil)
+}
+
+// createRequestFrom is createRequest for a caller that already holds the
+// search result the ref came from, as a want from a catalog page does. Its
+// artist and title are used as they are, which saves asking the provider to
+// describe a ref it has only just returned.
+func (s *Server) createRequestFrom(ctx context.Context, user model.User, ref, note string, replaces *int64, known *provider.Result) (*model.Request, error) {
 	if user.Role == model.RoleChild {
 		return nil, apierr.Forbidden("Adding to Wanted is not available on a child account")
 	}
@@ -193,7 +201,13 @@ func (s *Server) createRequest(ctx context.Context, user model.User, ref, note s
 	// Look the ref up so the request carries a human-readable artist and title.
 	// Those two fields are what lets the library scanner complete the request
 	// later without the provider's help, so it is worth a round trip.
-	artist, title, year, artURL := s.describeRef(ctx, prov, parsed, ref)
+	var artist, title, artURL string
+	var year *int
+	if known != nil && known.Ref == ref {
+		artist, title, year, artURL = known.Artist, known.Title, known.Year, known.ArtURL
+	} else {
+		artist, title, year, artURL = s.describeRef(ctx, prov, parsed, ref)
+	}
 
 	created, err := s.Store.CreateRequest(ctx, store.NewRequest{
 		UserID:          user.ID,

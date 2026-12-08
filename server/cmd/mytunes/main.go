@@ -24,6 +24,10 @@ import (
 
 	"github.com/austinarlint/mytunes/server/internal/artwork"
 	"github.com/austinarlint/mytunes/server/internal/auth"
+	"github.com/austinarlint/mytunes/server/internal/catalog"
+	"github.com/austinarlint/mytunes/server/internal/catalog/deezer"
+	"github.com/austinarlint/mytunes/server/internal/catalog/lastfm"
+	"github.com/austinarlint/mytunes/server/internal/catalog/musicbrainz"
 	"github.com/austinarlint/mytunes/server/internal/config"
 	"github.com/austinarlint/mytunes/server/internal/httpapi"
 	"github.com/austinarlint/mytunes/server/internal/library"
@@ -162,8 +166,25 @@ func run() error {
 		videos = video.New(st, cfg.YTDLURL, cfg.YTDLToken, cfg.MusicRoot, cfg.VideoMaxHeight, log)
 	}
 
+	// Catalogs: the music databases artist pages come from. All three are
+	// registered; which are on is the admin's choice (Settings), starting from
+	// MYTUNES_CATALOGS.
+	catalog.SetVersion(config.Version)
+	catalogs, err := catalog.NewService(ctx, st, log, cfg.Catalogs,
+		musicbrainz.New(musicbrainz.Options{}),
+		deezer.New(deezer.Options{}),
+		lastfm.New(lastfm.Options{APIKey: cfg.LastFMAPIKey}),
+	)
+	if err != nil {
+		return err
+	}
+	if on := catalogs.Enabled(); len(on) > 0 {
+		log.Info("catalogs enabled", "catalogs", on)
+	}
+
 	srv, err := httpapi.New(httpapi.Deps{
 		Store:        st,
+		Catalogs:     catalogs,
 		Signer:       signer,
 		StreamSigner: streamSigner,
 		Limiter:      limiter,

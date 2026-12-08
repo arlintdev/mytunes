@@ -1732,3 +1732,203 @@ Empty for an artist nobody has played alongside anything yet.
 - Artist pages get a **Radio** button (`artist-<id>`) and a Fans also like row
   (§19.7). Track menus get **Start radio** (`track-<id>`).
 
+
+## 20. Finding new music: catalog artist and album pages
+
+Catalogs are music databases the server can look things up in: **MusicBrainz**
+(complete discographies, with covers from the Cover Art Archive), **Deezer**
+(artist photos, popular songs, albums and singles, related artists) and
+**Last.fm** (popular songs and similar artists from listening data, bios; needs
+`MYTUNES_LASTFM_API_KEY`). They let a person search for any artist, open their
+page, see their songs and albums, and add a song, an album or the whole artist
+to Wanted.
+
+Catalogs are plugins (docs/PLUGINS.md, "Catalog plugins"). They are **off until
+an admin turns one on** (§20.7), because every artist search goes to that
+service. The apps name none of them: they only see the shapes below.
+
+A catalog only describes music. Wanting something from it creates ordinary
+Wanted items (§4) through the configured providers, so progress, cancelling and
+completion work as they do for anything else.
+
+Every route here is for signed-in users who are not child accounts: a child gets
+`403 forbidden` (and an empty list from §20.1). With no catalog on, the
+browsing routes answer `404 not_found`. A catalog that is slow or down answers
+`503 provider_unavailable` with a message to show.
+
+### 20.1 `GET /api/v1/catalogs`
+
+```json
+{ "catalogs": [ { "name": "musicbrainz", "display_name": "MusicBrainz" } ],
+  "can_want": true }
+```
+
+The catalogs that are on, first the one artist search uses. An empty list means
+the app shows none of §20 (no Artists results in Search, no Discography button).
+`can_want` is false when no provider can download, or for a child: show pages
+without Want buttons.
+
+### 20.2 Shapes
+
+**Refs** are opaque strings (`catalog:<name>:<kind>:<id>`), passed back as they
+are in a `ref` query parameter (URL-encode it).
+
+**Artist**
+```json
+{ "ref": "catalog:deezer:artist:399", "name": "Radiohead",
+  "disambiguation": "", "image_url": "https://…", "mbid": "",
+  "fans": 4137896,
+  "library_artist_id": 12,
+  "wanted": null }
+```
+`image_url` may be empty. `library_artist_id` is set when the library has this
+artist (offer "Open in your library"). `wanted` is `{"id","status"}` when the
+artist is on the user's Wanted list.
+
+**Album**
+```json
+{ "ref": "catalog:musicbrainz:album:b139…", "title": "OK Computer",
+  "artist": "Radiohead", "artist_ref": "catalog:…", "year": 1997,
+  "type": "album", "art_url": "https://…", "track_count": 12, "mbid": "b139…",
+  "library_album_id": null,
+  "wanted": { "id": 41, "status": "downloading" } }
+```
+`type` is one of `album`, `ep`, `single`, `compilation`, `live`. `art_url` may
+be empty or may not load (some albums have no cover): show a placeholder.
+`library_album_id` set → the library has it (open it, don't offer Want).
+
+**Track**
+```json
+{ "title": "Airbag", "artist": "Radiohead", "album": "OK Computer",
+  "album_ref": "catalog:…", "art_url": "https://…", "duration_s": 284,
+  "disc": 1, "position": 1,
+  "library_track_id": null, "library_album_id": null, "wanted": null }
+```
+`library_track_id` set → play that track instead of offering Want.
+
+`wanted` on an album or a track is set only by a Wanted entry of the same kind:
+wanting the album *Kid A* doesn't mark its title song as wanted, and wanting a
+song doesn't mark an album of the same name.
+
+### 20.3 `GET /api/v1/catalog/search?q=&limit=`
+
+→ `{"artists": [ Artist ]}`, best match first (default 12, at most 30). Search
+shows these after the library's own results, as **Artists**.
+
+### 20.4 `GET /api/v1/catalog/artist?ref=`
+
+```json
+{ "artist": Artist, "bio": "…",
+  "top_tracks": [ Track ], "albums": [ Album ], "related": [ Artist ],
+  "can_want": true }
+```
+
+`albums` is the discography, newest first; group it by `type` (Albums, Singles
+and EPs, then Live and compilations). `top_tracks` (popular songs), `related`
+(fans also like) and `bio` may be empty. When the catalog that owns the artist
+lacks a photo, popular songs, related artists or a bio, the server fills them in
+from the other catalogs that are on, so these lists can carry refs from more
+than one catalog. Every ref still works.
+
+The first visit to an artist can take a few seconds (MusicBrainz allows one
+request a second). After that the page is cached for a day, and searches for an
+hour.
+
+### 20.5 `GET /api/v1/catalog/album?ref=`
+
+```json
+{ "album": Album, "tracks": [ Track ], "can_want": true }
+```
+
+### 20.6 `GET /api/v1/catalog/lookup?artist=<name>`
+
+→ `{"artist": Artist}` for the catalog artist with exactly this name, or `404`.
+The library's artist page uses it for a **Discography** button that opens §20.4.
+
+### 20.7 `POST /api/v1/catalog/want`
+
+A song:
+```json
+{ "track": Track }
+```
+Send the track object as the page gave it. The server reads `title`, `artist`
+and `album` and ignores the rest.
+
+An album or an artist:
+```json
+{ "ref": "catalog:…:album:…" }
+```
+
+→ `201` when anything was added, otherwise `200`:
+```json
+{ "added": [ Request ],
+  "skipped": [ { "title": "15 Step", "reason": "in_library" } ],
+  "message": "Added 9 songs from Hail to the Thief to Wanted. 1 already in your library." }
+```
+
+Show `message` as it is (in a toast or banner), then reload the page so `wanted`
+states update. `reason` is one of `in_library`, `already_wanted`, `not_found` or
+`failed`.
+
+How the server picks what to download:
+- **A song** is searched for with a provider that downloads single songs (one
+  whose kinds include `video`). Studio uploads by the artist win over live
+  versions, covers and karaoke.
+- **An album** goes to a provider that downloads whole albums (kinds include
+  `album`, e.g. Lidarr). It is matched by MusicBrainz id when both sides have
+  one, otherwise by artist and title. With no such provider, or none that has
+  the album, the album's songs are wanted one by one.
+- **An artist** goes to a provider that follows whole artists (kinds include
+  `artist`, e.g. Lidarr). Otherwise their popular songs are wanted.
+- Songs the library has and things already wanted are skipped, not duplicated.
+
+This can take a while: up to about 30 seconds for a whole album wanted song by
+song. Show progress on the button.
+
+### 20.8 Turning catalogs on: `GET` and `PUT /api/v1/admin/catalogs`
+
+Admin only.
+
+```json
+{ "catalogs": [
+  { "name": "musicbrainz", "display_name": "MusicBrainz",
+    "description": "Complete discographies … Artist names you search for are sent to musicbrainz.org.",
+    "enabled": true },
+  { "name": "lastfm", "display_name": "Last.fm", "description": "…",
+    "enabled": false,
+    "setup": "set MYTUNES_LASTFM_API_KEY on the server (a free key from last.fm/api)" } ] }
+```
+
+The enabled catalogs come first, in order. `setup` means the catalog can't be
+turned on yet: show it with the switch disabled and the text beneath.
+
+`PUT` with `{"enabled": ["deezer", "musicbrainz"]}` replaces the enabled list
+and returns the same shape. Order matters: the first catalog serves artist
+search, and the others fill gaps in its pages. `[]` turns every catalog off.
+The choice is stored on the server and outlasts restarts. Until an admin makes
+one, the server uses `MYTUNES_CATALOGS` (comma-separated; empty by default).
+
+The apps put this in **Settings → Find New Music** (admins only): one switch
+per catalog, with its description, in the order returned. Turning a switch on
+adds the catalog to the end of the list.
+
+### 20.9 What the apps do
+
+- **Search:** after the library results, an **Artists** row from §20.3 (when
+  §20.1 lists a catalog), then the provider's results as before. Tapping an
+  artist opens their page.
+- **Catalog artist page:**
+  - a header with the photo, name and fans, plus **Want** for the whole
+    artist (`ref`), or **In your library** when `library_artist_id` is set
+  - **Popular**: top tracks, each with Want, In library (plays it) or a
+    Wanted status
+  - **Albums**, **Singles and EPs**, and **Live and compilations**: tiles
+    that open §20.5
+  - **Fans also like**: related artists that open their own pages
+  - the bio, if there is one
+- **Catalog album page:** cover, title, artist (opens their page), year, a
+  **Want album** button (or Open in library), and the songs, each with its own
+  Want.
+- **Library artist page:** a **Discography** button (when §20.1 lists a catalog)
+  that looks up §20.6 and opens the catalog page.
+- **Child accounts** see none of it.
