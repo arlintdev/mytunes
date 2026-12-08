@@ -969,6 +969,9 @@ actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI, CatalogAdmi
                 }
             }
             throw APIError.server(status: 404, code: .notFound, message: "No such artist or album.")
+        case .mix(let id):
+            // Demo mode makes no mixes like what you play (§21).
+            throw APIError.server(status: 404, code: .notFound, message: "mix \(id) does not exist")
         }
     }
 

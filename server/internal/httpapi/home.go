@@ -20,7 +20,9 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) error {
 		return apierr.Internal(err, "building the home screen failed")
 	}
 	s.decorateHome(home)
-	return writeJSON(w, http.StatusOK, home)
+	out := s.similarHome(r.Context(), user, home.TopArtists)
+	out.Home = home
+	return writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) decorateHome(h *recommend.Home) {

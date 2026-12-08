@@ -90,6 +90,9 @@ struct Mix: Codable, Sendable, Identifiable, Hashable {
         case discover
         case artistRadio = "artist_radio"
         case trackRadio = "track_radio"
+        /// "Similar to *artist*" (§21): mostly songs the library doesn't
+        /// have, so it has its own page and its own endpoint.
+        case similar
 
         /// "A client must treat an unknown kind like `daily`."
         init(from decoder: any Decoder) throws {
@@ -99,6 +102,20 @@ struct Mix: Codable, Sendable, Identifiable, Hashable {
 
         var isRadio: Bool { self == .artistRadio || self == .trackRadio }
     }
+
+    /// Which page opens a mix, and so which endpoint it is read from.
+    enum Page: Equatable, Sendable {
+        /// `GET /mixes/{id}`: library songs (§19.4).
+        case library
+        /// `GET /discover/mixes/{id}`: songs from the catalogs, some of them
+        /// in the library (§21.2). Never `GET /mixes/{id}`, which has no such
+        /// mix.
+        case discover
+    }
+
+    /// The page this mix opens. Every kind but `similar` — an unknown one
+    /// included, which is read as daily — is a library mix.
+    var page: Page { kind == .similar ? .discover : .library }
 
     /// Opaque to the app beyond being handed back to `GET /mixes/{id}`.
     var id: String
@@ -289,6 +306,14 @@ struct Home: Decodable, Sendable {
     var suggestionsStatus: SuggestionsStatus
     var wanted: [MusicRequest]
     var wantedOpen: Int
+    /// "Artists like *artist*", one row for each of the top three (§21.1).
+    var similar: [SimilarRow]
+    /// "Songs you might like": popular songs by the similar artists.
+    var similarSongs: [CatalogTrack]
+    /// Where the catalog lookups behind `similar` have got to. A server from
+    /// before §21 sends none of these keys, which reads as `unavailable`:
+    /// nothing is coming, so there is nothing to wait for.
+    var similarStatus: SuggestionsStatus
 
     enum CodingKeys: String, CodingKey {
         case generatedAt = "generated_at"
@@ -304,6 +329,9 @@ struct Home: Decodable, Sendable {
         case suggestionsStatus = "suggestions_status"
         case wanted
         case wantedOpen = "wanted_open"
+        case similar
+        case similarSongs = "similar_songs"
+        case similarStatus = "similar_status"
     }
 
     init(from decoder: any Decoder) throws {
@@ -324,6 +352,9 @@ struct Home: Decodable, Sendable {
         suggestionsStatus = (try? c.decodeIfPresent(SuggestionsStatus.self, forKey: .suggestionsStatus)) ?? .ready
         wanted = c.lossyList(MusicRequest.self, forKey: .wanted)
         wantedOpen = (try? c.decodeIfPresent(Int.self, forKey: .wantedOpen)) ?? wanted.count
+        similar = c.lossyList(SimilarRow.self, forKey: .similar)
+        similarSongs = c.lossyList(CatalogTrack.self, forKey: .similarSongs)
+        similarStatus = (try? c.decodeIfPresent(SuggestionsStatus.self, forKey: .similarStatus)) ?? .unavailable
     }
 
     init(
@@ -339,7 +370,10 @@ struct Home: Decodable, Sendable {
         suggestions: [Suggestion] = [],
         suggestionsStatus: SuggestionsStatus = .ready,
         wanted: [MusicRequest] = [],
-        wantedOpen: Int? = nil
+        wantedOpen: Int? = nil,
+        similar: [SimilarRow] = [],
+        similarSongs: [CatalogTrack] = [],
+        similarStatus: SuggestionsStatus = .unavailable
     ) {
         self.generatedAt = generatedAt
         self.favoritesCount = favoritesCount
@@ -354,5 +388,76 @@ struct Home: Decodable, Sendable {
         self.suggestionsStatus = suggestionsStatus
         self.wanted = wanted
         self.wantedOpen = wantedOpen ?? wanted.count
+        self.similar = similar
+        self.similarSongs = similarSongs
+        self.similarStatus = similarStatus
     }
+}
+
+// MARK: - Music like what you play (§21)
+
+/// "Artists like *because*": artists like one of the person's top artists,
+/// from the catalogs and from the library, and a mix of their songs.
+struct SimilarRow: Decodable, Sendable, Hashable, Identifiable {
+    /// The library artist the row is built around.
+    var because: Artist
+    /// §20.2 artists. One the library has carries `library_artist_id`, and
+    /// one only the library knows may have an empty `ref`.
+    var artists: [CatalogArtist]
+    /// "Similar to *artist*", or nil while it would be too short.
+    var mix: Mix?
+
+    var id: Int { because.id }
+
+    init(because: Artist, artists: [CatalogArtist] = [], mix: Mix? = nil) {
+        self.because = because
+        self.artists = artists
+        self.mix = mix
+    }
+
+    enum CodingKeys: String, CodingKey { case because, artists, mix }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        because = try c.decode(Artist.self, forKey: .because)
+        artists = c.lossyList(CatalogArtist.self, forKey: .artists)
+        mix = (try? c.decodeIfPresent(Mix.self, forKey: .mix)) ?? nil
+    }
+
+    /// Nothing to show: no artists, and no mix to lead the row.
+    var isEmpty: Bool { artists.isEmpty && mix == nil }
+}
+
+/// `GET /discover/mixes/{id}` (§21.2): a `similar` mix and its songs, in play
+/// order. `mix` is nil, with `status` pending, while the catalog lookups
+/// behind it are still running.
+struct DiscoverMixDetail: Decodable, Sendable {
+    var mix: Mix?
+    var tracks: [CatalogTrack]
+    var status: SuggestionsStatus
+    /// False when nothing can be downloaded: no Want buttons.
+    var canWant: Bool
+
+    init(mix: Mix?, tracks: [CatalogTrack] = [], status: SuggestionsStatus = .ready, canWant: Bool = false) {
+        self.mix = mix
+        self.tracks = tracks
+        self.status = status
+        self.canWant = canWant
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case mix, tracks, status
+        case canWant = "can_want"
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mix = (try? c.decodeIfPresent(Mix.self, forKey: .mix)) ?? nil
+        tracks = c.lossyList(CatalogTrack.self, forKey: .tracks)
+        status = (try? c.decodeIfPresent(SuggestionsStatus.self, forKey: .status)) ?? .ready
+        canWant = (try? c.decodeIfPresent(Bool.self, forKey: .canWant)) ?? false
+    }
+
+    /// Still being put together: show "Finding songs…" and ask again.
+    var isPending: Bool { mix == nil && status == .pending }
 }

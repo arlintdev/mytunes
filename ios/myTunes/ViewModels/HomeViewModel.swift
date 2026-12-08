@@ -36,9 +36,14 @@ final class HomeViewModel {
     private(set) var wanting: Set<String> = []
     private(set) var wantedRefs: Set<String> = []
 
+    /// "Songs you might like" on their way to Wanted (§21). The same
+    /// buttons a catalog page has, so only the tapped one spins.
+    let songWants = CatalogWants()
+
     private let api: any MyTunesAPI
     private var loadedAt: Date?
     private var suggestionRetry: Task<Void, Never>?
+    private var similarRetry: Task<Void, Never>?
 
     /// How long the server takes to finish looking, when it says `pending`.
     /// The contract asks for one retry after about five seconds; a test sets
@@ -79,10 +84,10 @@ final class HomeViewModel {
         await refresh()
     }
 
-    private func fetch(quietly: Bool = false) async {
+    private func fetch(quietly: Bool = false, isSimilarRetry: Bool = false) async {
         do {
             let fresh = try await api.home()
-            apply(fresh)
+            apply(fresh, isSimilarRetry: isSimilarRetry)
             serverHasMixes = true
         } catch is CancellationError {
             return
@@ -100,12 +105,14 @@ final class HomeViewModel {
         }
     }
 
-    private func apply(_ fresh: Home) {
+    private func apply(_ fresh: Home, isSimilarRetry: Bool = false) {
         home = fresh
         hasLoadedOnce = true
         loadedAt = Date()
         errorMessage = nil
         scheduleSuggestionRetryIfPending()
+        // The retry itself must not schedule another: once, not a loop.
+        if !isSimilarRetry { scheduleSimilarRetryIfPending() }
     }
 
     private func fallbackHome() async -> Home {
@@ -140,6 +147,36 @@ final class HomeViewModel {
     /// Waits for the pending-suggestions retry, if one is scheduled. For tests.
     func settleSuggestionRetry() async {
         await suggestionRetry?.value
+    }
+
+    /// `similar_status` pending (§21.1): the catalog lookups are running.
+    /// Its rows have no endpoint of their own, so Home is read once more,
+    /// quietly, a few seconds on — once, as for suggestions.
+    private func scheduleSimilarRetryIfPending() {
+        similarRetry?.cancel()
+        similarRetry = nil
+        guard home?.similarStatus == .pending else { return }
+        let delay = pendingRetryDelay
+        similarRetry = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            await self.fetch(quietly: true, isSimilarRetry: true)
+        }
+    }
+
+    /// Waits for the pending-similar retry, if one is scheduled. For tests.
+    func settleSimilarRetry() async {
+        await similarRetry?.value
+    }
+
+    // MARK: Wanting a song like what you play (§21)
+
+    /// `POST /catalog/want` with the song as Home gave it. When the server
+    /// took it, Home is re-read so the song shows its Wanted status.
+    func want(song: CatalogTrack) async -> CatalogWantOutcome? {
+        let outcome = await songWants.want(.track(song), api: api)
+        if case .done = outcome { await refresh() }
+        return outcome
     }
 
     // MARK: Wanting a suggestion
@@ -221,10 +258,23 @@ final class HomeViewModel {
         home.suggestionsStatus != .unavailable && !home.suggestions.isEmpty
     }
 
+    /// "Artists like …" rows with something in them (§21.3). None when the
+    /// server says there never will be.
+    nonisolated static func similarRows(_ home: Home) -> [SimilarRow] {
+        guard home.similarStatus != .unavailable else { return [] }
+        return home.similar.filter { !$0.isEmpty }
+    }
+
+    /// "Songs you might like" shows when it has songs and is not unavailable.
+    nonisolated static func showsSimilarSongs(_ home: Home) -> Bool {
+        home.similarStatus != .unavailable && !home.similarSongs.isEmpty
+    }
+
     /// Whether Home has anything at all to show, for the empty state.
     nonisolated static func isEmpty(_ home: Home) -> Bool {
         tiles(for: home).isEmpty && home.mixes.isEmpty && home.jumpBackIn.isEmpty
             && home.topArtists.isEmpty && home.fansAlsoLike == nil && home.rediscover.isEmpty
             && home.recentlyAdded.isEmpty && !showsSuggestions(home) && home.wanted.isEmpty
+            && similarRows(home).isEmpty && !showsSimilarSongs(home)
     }
 }

@@ -316,6 +316,9 @@ class Api(
 
     suspend fun mix(id: String): MixDetail = get("mixes/$id")
 
+    /** A `similar` mix (§21.2): catalog songs, some of them in the library. Never `mix(id)`, which would 404. */
+    suspend fun discoverMix(id: String): DiscoverMixDetail = get("discover/mixes/$id")
+
     suspend fun rediscover(offset: Int, limit: Int = 30): Page<RecAlbum> =
         get("recommendations/rediscover", mapOf("limit" to limit.toString(), "offset" to offset.toString()))
 
@@ -360,6 +363,9 @@ class Api(
 
     /** Wants an album or a whole artist by its ref. */
     suspend fun catalogWant(ref: String): CatalogWantResult = catalogWant(catalogWantBody(ref = ref))
+
+    /** Wants every song in a `similar` mix that the library doesn't have ("Want all", §21.2). */
+    suspend fun catalogWantMix(mixId: String): CatalogWantResult = catalogWant(catalogWantBody(mix = mixId))
 
     private suspend fun catalogWant(body: JsonObject): CatalogWantResult =
         json.decodeFromString(CatalogWantResult.serializer(), call("POST", "catalog/want", body = body, slow = true))
@@ -520,13 +526,15 @@ class Api(
 
         /**
          * The body of `POST /catalog/want` (§20.7): `{"track": …}` for a song,
-         * the track as the page gave it, or `{"ref": …}` for an album or an artist.
+         * the track as the page gave it, `{"ref": …}` for an album or an artist,
+         * or `{"mix": …}` for every song of a §21 mix the library lacks.
          */
-        internal fun catalogWantBody(track: CatalogTrack? = null, ref: String? = null): JsonObject = buildJsonObject {
+        internal fun catalogWantBody(track: CatalogTrack? = null, ref: String? = null, mix: String? = null): JsonObject = buildJsonObject {
             when {
                 track != null -> put("track", json.encodeToJsonElement(CatalogTrack.serializer(), track))
                 ref != null -> put("ref", ref)
-                else -> throw IllegalArgumentException("Want needs a track or a ref")
+                mix != null -> put("mix", mix)
+                else -> throw IllegalArgumentException("Want needs a track, a ref or a mix")
             }
         }
 

@@ -332,6 +332,8 @@ func (s *Server) wantSources() []wantSource {
 type wantBody struct {
 	Ref   string          `json:"ref"`
 	Track json.RawMessage `json:"track"`
+	// Mix is a §21 mix id: every song in it the library doesn't have.
+	Mix string `json:"mix"`
 }
 
 type skipped struct {
@@ -378,6 +380,12 @@ func (s *Server) handleCatalogWant(w http.ResponseWriter, r *http.Request) error
 	res := &wantResult{Added: []model.Request{}, Skipped: []skipped{}}
 
 	switch {
+	case body.Mix != "":
+		title, err := s.wantMix(ctx, user, sources, body.Mix, res)
+		if err != nil {
+			return err
+		}
+		res.Message = describeMixWant(res, title)
 	case len(body.Track) > 0 && string(body.Track) != "null":
 		// The song is sent as the page showed it; only what a search needs
 		// is read, and the decorations the page added are ignored.
@@ -411,7 +419,7 @@ func (s *Server) handleCatalogWant(w http.ResponseWriter, r *http.Request) error
 			return apierr.BadRequest("send a song as track, or the ref of an album or artist")
 		}
 	default:
-		return apierr.BadRequest("ref or track is required")
+		return apierr.BadRequest("ref, track or mix is required")
 	}
 
 	status := http.StatusOK
@@ -629,6 +637,9 @@ func (s *Server) handleAdminSetCatalogs(w http.ResponseWriter, r *http.Request) 
 	}
 	if err := s.Catalogs.SetEnabled(r.Context(), body.Enabled); err != nil {
 		return apierr.BadRequest("%s", err.Error())
+	}
+	if s.similar != nil {
+		s.similar.Forget()
 	}
 	s.log.InfoContext(r.Context(), "catalogs changed", "enabled", body.Enabled)
 	return writeJSON(w, http.StatusOK, map[string]any{"catalogs": s.Catalogs.Admin()})

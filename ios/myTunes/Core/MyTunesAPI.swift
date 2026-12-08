@@ -93,6 +93,11 @@ protocol MyTunesAPI: AnyObject, Sendable, OfflineSource {
     /// up to about 30 seconds.
     func catalogWant(_ request: CatalogWantRequest) async throws -> CatalogWantResult
 
+    // MARK: Music like what you play (§21)
+    /// `GET /discover/mixes/{id}`: a mix of kind `similar` and its songs. The
+    /// only way such a mix is opened — `mix(id:)` has no such mix.
+    func discoverMix(id: String) async throws -> DiscoverMixDetail
+
     // MARK: Library
     func artists(limit: Int, offset: Int) async throws -> Page<Artist>
     func artist(id: Int) async throws -> ArtistDetail
@@ -369,6 +374,7 @@ extension MyTunesAPI {
     func catalogAlbum(ref: String) async throws -> CatalogAlbumPage { throw Self.noCatalogs }
     func catalogLookup(artist name: String) async throws -> CatalogArtist { throw Self.noCatalogs }
     func catalogWant(_ request: CatalogWantRequest) async throws -> CatalogWantResult { throw Self.noCatalogs }
+    func discoverMix(id: String) async throws -> DiscoverMixDetail { throw Self.noCatalogs }
 
     private static var noCatalogs: APIError {
         .server(status: 404, code: .notFound, message: "This server has no catalogs turned on.")

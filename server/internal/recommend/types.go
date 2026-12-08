@@ -49,6 +49,11 @@ const (
 	MixArtistRadio MixKind = "artist_radio"
 	// MixTrackRadio is artist radio that starts with one song.
 	MixTrackRadio MixKind = "track_radio"
+	// MixSimilar is "Similar to <artist>": popular songs by artists like one
+	// you play, from the catalogs and the library (docs/API.md §21). It is
+	// opened with GET /discover/mixes/{id}, not GET /mixes/{id}, because
+	// most of its songs are not in the library.
+	MixSimilar MixKind = "similar"
 )
 
 // Mix describes a mix without its tracks.

@@ -27,7 +27,9 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -79,6 +81,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
 
@@ -164,7 +167,7 @@ private fun <T> rememberCatalogPage(key: String, snackbar: SnackbarHostState, fe
  * tapped. Each is fetched from its library album, for its loudness and video;
  * one that can't be keeps what the page said.
  */
-private fun playFromCatalog(api: Api, player: PlayerConnection, scope: CoroutineScope, tracks: List<CatalogTrack>, tapped: CatalogTrack) {
+internal fun playFromCatalog(api: Api, player: PlayerConnection, scope: CoroutineScope, tracks: List<CatalogTrack>, tapped: CatalogTrack) {
     val playable = tracks.filter { it.libraryTrackId != null }
     val start = playable.indexOf(tapped).coerceAtLeast(0)
     scope.launch {
@@ -193,7 +196,7 @@ private fun CatalogSectionTitle(text: String) {
 
 /** Want, with a spinner in place of its icon while the server works. */
 @Composable
-private fun WantButton(label: String, busy: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, compact: Boolean = false) {
+internal fun WantButton(label: String, busy: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, compact: Boolean = false) {
     FilledTonalButton(
         onClick = onClick, enabled = !busy,
         modifier = modifier.heightIn(min = if (compact) 32.dp else 40.dp),
@@ -265,7 +268,7 @@ private fun CatalogAlbumCard(album: CatalogAlbum, onClick: () -> Unit) {
  * says how far it has got; any other can be wanted, when wanting is possible.
  */
 @Composable
-private fun CatalogTrackRow(
+internal fun CatalogTrackRow(
     track: CatalogTrack,
     leading: @Composable () -> Unit,
     subtitle: String,
@@ -514,6 +517,106 @@ fun CatalogAlbumScreen(
         }
     }
 }
+
+// MARK: Similar mix (§21.2)
+
+/**
+ * A `similar` mix: popular songs by artists like one the person plays, some
+ * in the library and most not. Play plays the library's songs in order; Want
+ * all wants the rest. While the lookups behind it run it says so, and asks
+ * again once, a few seconds on.
+ */
+@Composable
+fun DiscoverMixScreen(mixId: String, onBack: () -> Unit) {
+    val api = LocalApi.current
+    val player = LocalPlayer.current
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    val page = rememberCatalogPage("discover-mix/$mixId", snackbar) { api.discoverMix(mixId) }
+    // Asked again once, a few seconds on (§21.2); after that, a button.
+    var askedAgain by remember(mixId) { mutableStateOf(false) }
+    var retried by remember(mixId) { mutableStateOf(false) }
+    val pending = (page.state as? Load.Ready)?.value?.isPending == true
+    LaunchedEffect(pending) {
+        if (!pending || askedAgain) return@LaunchedEffect
+        askedAgain = true
+        delay(5_000)
+        page.load()
+        retried = true
+    }
+
+    CatalogScaffold(null, onBack, snackbar) {
+        CatalogLoadView(page) { p ->
+            val mix = p.mix
+            when {
+                mix == null && p.isPending -> if (retried) {
+                    Message(Icons.Outlined.HourglassEmpty, "Finding songs…", "This can take a little while the first time.", "Try again") { page.retry() }
+                } else {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(color = Palette.secondaryText)
+                            Text("Finding songs…", color = Palette.secondaryText, modifier = Modifier.padding(top = 16.dp))
+                        }
+                    }
+                }
+                mix == null -> Message(Icons.Outlined.LibraryMusic, "Nothing in this mix yet")
+                else -> {
+                    val tracks = p.tracks
+                    val playable = tracks.filter { it.libraryTrackId != null }
+                    val wantable = p.canWant && tracks.any { it.libraryTrackId == null && it.wanted.canWantAgain() }
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+                        item("header") {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                MixArt(mix, Modifier.fillMaxWidth(if (isLandscape()) 0.32f else 0.62f).aspectRatio(1f), 12.dp)
+                                Text(
+                                    mix.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center, modifier = Modifier.padding(top = 18.dp),
+                                )
+                                mix.subtitle?.takeIf { it.isNotBlank() }?.let {
+                                    Text(
+                                        it, style = MaterialTheme.typography.bodyMedium, color = Palette.secondaryText,
+                                        textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp),
+                                    )
+                                }
+                                Text(
+                                    "${tracks.size} song${if (tracks.size == 1) "" else "s"}" +
+                                        if (playable.isNotEmpty()) " · ${playable.size} in your library" else "",
+                                    style = MaterialTheme.typography.bodySmall, color = Palette.tertiaryText, modifier = Modifier.padding(top = 4.dp),
+                                )
+                                Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Button(
+                                        onClick = { playFromCatalog(api, player, scope, tracks, playable.first()) },
+                                        enabled = playable.isNotEmpty(),
+                                        modifier = Modifier.weight(1f).height(48.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Palette.accent),
+                                    ) { Icon(Icons.Filled.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Play") }
+                                    if (wantable) {
+                                        WantButton("Want all", WANT_ALL in page.busy, { page.want(WANT_ALL) { api.catalogWantMix(mixId) } }, Modifier.weight(1f).height(48.dp))
+                                    }
+                                }
+                                HorizontalDivider(color = Palette.hairline)
+                            }
+                        }
+                        itemsIndexed(tracks, key = { i, _ -> "track-$i" }) { i, t ->
+                            val key = "track-$i"
+                            CatalogTrackRow(
+                                t,
+                                leading = { Artwork(t.artUrl, t.album.ifBlank { t.title }, Modifier.size(46.dp), ArtSize.Small, 6.dp) },
+                                subtitle = listOf(t.artist, t.album).filter { it.isNotBlank() }.joinToString(" · "),
+                                canWant = p.canWant,
+                                busy = key in page.busy || WANT_ALL in page.busy,
+                                onPlay = { playFromCatalog(api, player, scope, tracks, t) },
+                                onWant = { page.want(key) { api.catalogWant(t) } },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private const val WANT_ALL = "want-all"
 
 // MARK: Settings › Find New Music (admins, §20.8)
 

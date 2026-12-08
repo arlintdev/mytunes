@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -50,6 +51,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -65,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.coerceAtMost
 import androidx.compose.ui.unit.dp
 import dev.notdone.mytunes.MyTunesApp
 import dev.notdone.mytunes.data.Album
@@ -72,10 +75,13 @@ import dev.notdone.mytunes.data.Api
 import dev.notdone.mytunes.data.ApiException
 import dev.notdone.mytunes.data.ArtSize
 import dev.notdone.mytunes.data.Artist
+import dev.notdone.mytunes.data.CatalogArtist
+import dev.notdone.mytunes.data.CatalogTrack
 import dev.notdone.mytunes.data.Home
 import dev.notdone.mytunes.data.Mix
 import dev.notdone.mytunes.data.MusicRequest
 import dev.notdone.mytunes.data.RecAlbum
+import dev.notdone.mytunes.data.SimilarRow
 import dev.notdone.mytunes.data.Suggestion
 import dev.notdone.mytunes.data.SuggestionsStatus
 import dev.notdone.mytunes.playback.PlayerConnection
@@ -101,6 +107,39 @@ private var lastHome: Pair<Api, Home>? = null
 private val cardWidth = 148.dp
 
 /**
+ * Where a mix opens. A `similar` mix (§21) is mostly songs the library
+ * doesn't have and has its own page and route; every other kind, known or
+ * not, opens as a library mix (§19.3).
+ */
+fun mixRoute(mix: Mix): String = if (mix.isSimilar) "discover-mix/${mix.id}" else "mix/${mix.id}"
+
+/** What an "Artists like …" circle opens (§21.3): the library's page when it has the artist, else the catalog's; null for neither. */
+sealed interface SimilarArtistTarget {
+    data class Library(val artistId: Long) : SimilarArtistTarget
+    data class Catalog(val ref: String) : SimilarArtistTarget
+
+    companion object {
+        fun of(artist: CatalogArtist): SimilarArtistTarget? = when {
+            artist.libraryArtistId != null -> Library(artist.libraryArtistId)
+            artist.ref.isNotEmpty() -> Catalog(artist.ref)
+            else -> null
+        }
+    }
+}
+
+/** A card in an "Artists like …" row: the row's mix leads, then the artists. */
+private sealed interface SimilarCard {
+    data class MixCardItem(val mix: Mix) : SimilarCard
+    data class ArtistCardItem(val index: Int, val artist: CatalogArtist) : SimilarCard
+}
+
+private fun similarCards(row: SimilarRow): List<SimilarCard> =
+    listOfNotNull(row.mix?.let { SimilarCard.MixCardItem(it) }) + row.artists.mapIndexed { i, a -> SimilarCard.ArtistCardItem(i, a) }
+
+/** Songs to a column in "Songs you might like", which scrolls sideways a column at a time. */
+private const val songsPerColumn = 4
+
+/**
  * Home (§19): the greeting and a grid of what was just played, then rows of
  * mixes and recommendations, each left out when it has nothing in it. Pull to
  * refresh; it also reloads when `/sync` says something changed.
@@ -109,7 +148,8 @@ private val cardWidth = 148.dp
 fun HomeScreen(
     onAlbum: (Long) -> Unit,
     onArtist: (Long) -> Unit,
-    onMix: (String) -> Unit,
+    onCatalogArtist: (String) -> Unit,
+    onMix: (Mix) -> Unit,
     onLikedSongs: () -> Unit,
     onRediscover: () -> Unit,
     onWanted: () -> Unit,
@@ -125,6 +165,12 @@ fun HomeScreen(
     // Suggestions still being looked up are asked for again once, a few seconds on (§19.6).
     var askedAgain by remember(api) { mutableStateOf(false) }
     val wantedRefs = remember(api) { mutableStateListOf<String>() }
+    // Music like what you play (§21): asked again once too, the whole Home this time.
+    var askedSimilarAgain by remember(api) { mutableStateOf(false) }
+    val wantingSongs = remember(api) { mutableStateListOf<String>() }
+    val player = LocalPlayer.current
+    val catalogs by api.catalogs.collectAsState()
+    val canWantSongs = catalogs?.canWant == true
 
     suspend fun load() {
         try {
@@ -145,6 +191,29 @@ fun HomeScreen(
         delay(5_000)
         runCatching { api.suggestions() }.onSuccess { page ->
             home = home?.copy(suggestions = page.items, suggestionsStatus = page.status)
+        }
+    }
+
+    LaunchedEffect(home?.similarStatus) {
+        if (home?.similarStatus != SuggestionsStatus.PENDING || askedSimilarAgain) return@LaunchedEffect
+        askedSimilarAgain = true
+        delay(5_000)
+        load()
+    }
+
+    /** Wants one of "Songs you might like" (§20.7), says what the server did, and reloads so its Wanted state shows. */
+    fun wantSong(key: String, t: CatalogTrack) {
+        if (key in wantingSongs) return
+        wantingSongs += key
+        scope.launch {
+            try {
+                toast(context, api.catalogWant(t).message.ifBlank { "Added to Wanted." })
+                load()
+            } catch (e: ApiException) {
+                toast(context, e.message ?: "Couldn't add “${t.title}” to Wanted.")
+            } finally {
+                wantingSongs -= key
+            }
         }
     }
 
@@ -191,7 +260,36 @@ fun HomeScreen(
                     }
                 }
                 tileGrid(h, onAlbum, onLikedSongs)
-                if (h.mixes.isNotEmpty()) section("Made for you", h.mixes, { it.id }) { MixCard(it) { onMix(it.id) } }
+                if (h.mixes.isNotEmpty()) section("Made for you", h.mixes, { it.id }) { MixCard(it) { onMix(it) } }
+                h.similarRows.forEachIndexed { i, row ->
+                    val cards = similarCards(row)
+                    section(
+                        "Artists like ${row.because?.name.orEmpty()}", cards,
+                        { c -> when (c) { is SimilarCard.MixCardItem -> "mix"; is SimilarCard.ArtistCardItem -> c.index } },
+                        key = "similar-$i",
+                    ) { c ->
+                        when (c) {
+                            is SimilarCard.MixCardItem -> MixCard(c.mix) { onMix(c.mix) }
+                            is SimilarCard.ArtistCardItem -> CatalogArtistCard(c.artist) {
+                                when (val target = SimilarArtistTarget.of(c.artist)) {
+                                    is SimilarArtistTarget.Library -> onArtist(target.artistId)
+                                    is SimilarArtistTarget.Catalog -> onCatalogArtist(target.ref)
+                                    null -> {}
+                                }
+                            }
+                        }
+                    }
+                }
+                val songs = h.similarSongsShown
+                if (songs.isNotEmpty()) {
+                    item("similar-songs") {
+                        SimilarSongsRow(
+                            songs, canWant = canWantSongs, busy = wantingSongs,
+                            onPlay = { t -> playFromCatalog(api, player, scope, songs, t) },
+                            onWant = ::wantSong,
+                        )
+                    }
+                }
                 if (h.jumpBackIn.isNotEmpty()) section("Jump back in", h.jumpBackIn, { it.id }) { AlbumCard(it, onAlbum) }
                 if (h.topArtists.isNotEmpty()) section("Your top artists", h.topArtists, { it.id }) { ArtistCard(it) { onArtist(it.id) } }
                 h.fansAlsoLike?.takeIf { it.items.isNotEmpty() }?.let { f ->
@@ -275,21 +373,68 @@ private fun <T> LazyListScope.section(
 ) {
     item(key) {
         Column(Modifier.padding(top = 24.dp)) {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                )
-                if (seeAll != null) {
-                    Text(
-                        seeAllLabel, style = MaterialTheme.typography.labelLarge, color = Palette.secondaryText,
-                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = seeAll).padding(8.dp),
-                    )
-                }
-            }
+            SectionTitle(title, seeAll, seeAllLabel)
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 items(items, key = id) { card(it) }
             }
+        }
+    }
+}
+
+/**
+ * "Songs you might like" (§21.3): catalog songs in columns of a few, the row
+ * scrolling sideways a column at a time. Each plays when the library has it,
+ * says how far it has got once wanted, or offers Want.
+ */
+@Composable
+private fun SimilarSongsRow(
+    songs: List<CatalogTrack>,
+    canWant: Boolean,
+    busy: List<String>,
+    onPlay: (CatalogTrack) -> Unit,
+    onWant: (String, CatalogTrack) -> Unit,
+) {
+    Column(Modifier.padding(top = 24.dp)) {
+        SectionTitle("Songs you might like")
+        // A column a little narrower than the screen, so the next one peeks in.
+        BoxWithConstraints {
+            val columnWidth = (maxWidth * 0.88f).coerceAtMost(420.dp)
+            LazyRow {
+                items(songs.chunked(songsPerColumn).withIndex().toList(), key = { it.index }) { (_, column) ->
+                    Column(Modifier.width(columnWidth)) {
+                        column.forEach { t ->
+                            val key = similarSongKey(t)
+                            CatalogTrackRow(
+                                t,
+                                leading = { Artwork(t.artUrl, t.album.ifBlank { t.title }, Modifier.size(46.dp), ArtSize.Small, 6.dp) },
+                                subtitle = t.artist,
+                                canWant = canWant,
+                                busy = key in busy,
+                                onPlay = { onPlay(t) },
+                                onWant = { onWant(key, t) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun similarSongKey(t: CatalogTrack) = "${t.artist}|${t.title}|${t.album}"
+
+@Composable
+private fun SectionTitle(title: String, seeAll: (() -> Unit)? = null, seeAllLabel: String = "See all") {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+        )
+        if (seeAll != null) {
+            Text(
+                seeAllLabel, style = MaterialTheme.typography.labelLarge, color = Palette.secondaryText,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = seeAll).padding(8.dp),
+            )
         }
     }
 }

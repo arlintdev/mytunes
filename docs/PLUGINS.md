@@ -184,6 +184,12 @@ apps learn which catalogs are on from `GET /api/v1/catalogs` and render only
 the names it returns: the rule at the top of this document holds for catalogs
 too. The routes are in [API.md §20](API.md).
 
+With a catalog on, Home also recommends music **like** what each person plays:
+similar artists, their popular songs and "Similar to …" mixes, from the
+catalogs that know similar artists (Deezer, Last.fm), mixed with what the
+household's own listening says goes together. These lookups run in the
+background, once a day per artist ([API.md §21](API.md)).
+
 Set `MYTUNES_CATALOGS` (e.g. `musicbrainz,deezer`) to turn catalogs on before
 anyone has chosen in Settings; once an admin chooses, their choice is kept in
 the database and wins.
