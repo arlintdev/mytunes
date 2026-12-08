@@ -18,6 +18,10 @@ BUNDLE_ID = "dev.notdone.mytunes"
 TEAM = "2S4A4V6TJD"
 DEPLOYMENT_TARGET = "26.0"
 SWIFT_VERSION = "6.0"
+# The app version shown in Settings and the App Store. Keep it in step with
+# android/app/build.gradle.kts, so every download in a release matches.
+VERSION = "1.0.4"
+BUILD = "1"
 
 # The Mac app. A second target over the same sources rather than a Catalyst
 # build of the first: everything under myTunes/ is compiled again for macOS,
@@ -584,14 +588,14 @@ def main():
         "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
         "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "AccentColor",
         "CODE_SIGN_STYLE": "Automatic",
-        "CURRENT_PROJECT_VERSION": "1",
+        "CURRENT_PROJECT_VERSION": BUILD,
         "DEVELOPMENT_ASSET_PATHS": '""',
         "DEVELOPMENT_TEAM": TEAM,
         "ENABLE_PREVIEWS": "YES",
         "GENERATE_INFOPLIST_FILE": "NO",
         "INFOPLIST_FILE": f'"{APP}/Support/Info.plist"',
         "LD_RUNPATH_SEARCH_PATHS": '("$(inherited)", "@executable_path/Frameworks")',
-        "MARKETING_VERSION": "1.0",
+        "MARKETING_VERSION": VERSION,
         "PRODUCT_BUNDLE_IDENTIFIER": BUNDLE_ID,
         "PRODUCT_NAME": '"$(TARGET_NAME)"',
         "SWIFT_EMIT_LOC_STRINGS": "YES",
@@ -617,14 +621,14 @@ def main():
     shared_test_target = {
         "BUNDLE_LOADER": '"$(TEST_HOST)"',
         "CODE_SIGN_STYLE": "Automatic",
-        "CURRENT_PROJECT_VERSION": "1",
+        "CURRENT_PROJECT_VERSION": BUILD,
         "DEVELOPMENT_TEAM": TEAM,
         "GENERATE_INFOPLIST_FILE": "YES",
         "IPHONEOS_DEPLOYMENT_TARGET": DEPLOYMENT_TARGET,
         "LD_RUNPATH_SEARCH_PATHS": (
             '("$(inherited)", "@executable_path/Frameworks", "@loader_path/Frameworks")'
         ),
-        "MARKETING_VERSION": "1.0",
+        "MARKETING_VERSION": VERSION,
         "PRODUCT_BUNDLE_IDENTIFIER": f"{BUNDLE_ID}.tests",
         "PRODUCT_NAME": '"$(TARGET_NAME)"',
         "SWIFT_EMIT_LOC_STRINGS": "NO",
@@ -649,7 +653,7 @@ def main():
         "ENABLE_HARDENED_RUNTIME": "YES",
         "CODE_SIGN_STYLE": "Automatic",
         "COMBINE_HIDPI_IMAGES": "YES",
-        "CURRENT_PROJECT_VERSION": "1",
+        "CURRENT_PROJECT_VERSION": BUILD,
         "DEVELOPMENT_ASSET_PATHS": '""',
         "DEVELOPMENT_TEAM": TEAM,
         "ENABLE_PREVIEWS": "YES",
@@ -657,7 +661,7 @@ def main():
         "INFOPLIST_FILE": f'"{MAC_DIR}/Support/Info.plist"',
         "LD_RUNPATH_SEARCH_PATHS": '("$(inherited)", "@executable_path/../Frameworks")',
         "MACOSX_DEPLOYMENT_TARGET": MAC_DEPLOYMENT_TARGET,
-        "MARKETING_VERSION": "1.0",
+        "MARKETING_VERSION": VERSION,
         "PRODUCT_BUNDLE_IDENTIFIER": MAC_BUNDLE_ID,
         # The target is myTunes-Mac so the two are told apart in Xcode and on
         # the xcodebuild command line; the app the user sees is myTunes.
