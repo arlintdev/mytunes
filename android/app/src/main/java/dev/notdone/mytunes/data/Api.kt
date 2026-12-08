@@ -64,21 +64,29 @@ class Api(
 
     // MARK: Plumbing
 
-    private fun url(path: String, query: Map<String, String?> = emptyMap()): HttpUrl {
-        val b = apiBase.newBuilder().addPathSegments(path.trimStart('/'))
-        query.forEach { (k, v) -> if (!v.isNullOrEmpty()) b.addQueryParameter(k, v) }
-        return b.build()
-    }
+    private fun url(path: String, query: Map<String, String?> = emptyMap()): HttpUrl = apiUrl(apiBase, path, query)
 
-    private suspend fun execute(request: Request): Pair<Int, String> = withContext(Dispatchers.IO) {
+    /**
+     * For calls that may take a while: a catalog artist's first visit, and
+     * wanting a whole album song by song, which can take about 30 seconds (§20.7).
+     */
+    private val slowHttp: OkHttpClient by lazy { http.newBuilder().readTimeout(120, TimeUnit.SECONDS).build() }
+
+    private suspend fun execute(request: Request, slow: Boolean = false): Pair<Int, String> = withContext(Dispatchers.IO) {
         try {
-            http.newCall(request).execute().use { it.code to it.body.string() }
+            (if (slow) slowHttp else http).newCall(request).execute().use { it.code to it.body.string() }
         } catch (e: IOException) {
             throw ApiException(0, "transport", "Can't reach the server. ${e.message.orEmpty()}".trim())
         }
     }
 
-    private suspend fun call(method: String, path: String, query: Map<String, String?> = emptyMap(), body: JsonObject? = null): String {
+    private suspend fun call(
+        method: String,
+        path: String,
+        query: Map<String, String?> = emptyMap(),
+        body: JsonObject? = null,
+        slow: Boolean = false,
+    ): String {
         val requestBody = body?.toString()?.toRequestBody(jsonType)
             ?: if (method == "POST" || method == "PUT" || method == "PATCH") ByteArray(0).toRequestBody(jsonType) else null
         val build = { token: String ->
@@ -88,18 +96,18 @@ class Api(
                 .build()
         }
         val seen = generation
-        var (code, text) = execute(build(session.accessToken))
+        var (code, text) = execute(build(session.accessToken), slow)
         if (code == 401) {
             refresh(seen)
-            val retry = execute(build(session.accessToken))
+            val retry = execute(build(session.accessToken), slow)
             code = retry.first; text = retry.second
         }
         if (code !in 200..299) throw errorFrom(code, text)
         return text
     }
 
-    private suspend inline fun <reified T> get(path: String, query: Map<String, String?> = emptyMap()): T =
-        json.decodeFromString(serializer<T>(), call("GET", path, query))
+    private suspend inline fun <reified T> get(path: String, query: Map<String, String?> = emptyMap(), slow: Boolean = false): T =
+        json.decodeFromString(serializer<T>(), call("GET", path, query, slow = slow))
 
     private fun errorFrom(code: Int, text: String): ApiException {
         val body = runCatching { json.decodeFromString(ServerErrorEnvelope.serializer(), text).error }.getOrNull()
@@ -316,6 +324,55 @@ class Api(
     /** "Fans also like" for an artist page. */
     suspend fun relatedArtists(artistId: Long): List<Artist> = get<Page<Artist>>("library/artists/$artistId/related").items
 
+    // MARK: Finding new music: catalogs (§20)
+
+    private val _catalogs = MutableStateFlow<CatalogsResponse?>(null)
+    /**
+     * The catalogs that are on, from `GET /catalogs`; null until it answers.
+     * With none, Search shows no Artists and artist pages no Discography.
+     */
+    val catalogs: StateFlow<CatalogsResponse?> = _catalogs
+
+    suspend fun refreshCatalogs(): CatalogsResponse {
+        val fresh = try {
+            get<CatalogsResponse>("catalogs")
+        } catch (e: ApiException) {
+            // An older server, or an account that may not use them: nothing to show.
+            if (e.status == 404 || e.status == 403) CatalogsResponse() else throw e
+        }
+        _catalogs.value = fresh
+        return fresh
+    }
+
+    suspend fun catalogSearch(query: String, limit: Int = 12): List<CatalogArtist> =
+        get<CatalogSearchResponse>("catalog/search", mapOf("q" to query, "limit" to limit.toString()), slow = true).artists
+
+    suspend fun catalogArtist(ref: String): CatalogArtistPage = get("catalog/artist", mapOf("ref" to ref), slow = true)
+
+    suspend fun catalogAlbum(ref: String): CatalogAlbumPage = get("catalog/album", mapOf("ref" to ref), slow = true)
+
+    /** The catalog artist with exactly this name, for a library artist's Discography; 404 when there is none. */
+    suspend fun catalogLookup(artistName: String): CatalogArtist =
+        get<CatalogLookupResponse>("catalog/lookup", mapOf("artist" to artistName), slow = true).artist
+
+    /** Wants one song from a catalog page. */
+    suspend fun catalogWant(track: CatalogTrack): CatalogWantResult = catalogWant(catalogWantBody(track = track))
+
+    /** Wants an album or a whole artist by its ref. */
+    suspend fun catalogWant(ref: String): CatalogWantResult = catalogWant(catalogWantBody(ref = ref))
+
+    private suspend fun catalogWant(body: JsonObject): CatalogWantResult =
+        json.decodeFromString(CatalogWantResult.serializer(), call("POST", "catalog/want", body = body, slow = true))
+
+    suspend fun adminCatalogs(): List<AdminCatalog> = get<AdminCatalogsResponse>("admin/catalogs").catalogs
+
+    /** Replaces the enabled list, in order; the first serves artist search (§20.8). */
+    suspend fun setCatalogs(enabled: List<String>): List<AdminCatalog> =
+        json.decodeFromString(
+            AdminCatalogsResponse.serializer(),
+            call("PUT", "admin/catalogs", body = buildJsonObject { putJsonArray("enabled") { enabled.forEach { add(it) } } }),
+        ).catalogs
+
     // MARK: Playlists
 
     suspend fun playlists(): List<Playlist> = all("playlists")
@@ -449,6 +506,29 @@ class Api(
 
     companion object {
         const val TRACK_CEILING = 5_000
+
+        /**
+         * A route under `/api/v1` with its query. Values are percent-encoded
+         * here, so a catalog ref (colons, and sometimes `=` and `&`) arrives as
+         * one value; empty values are left out.
+         */
+        internal fun apiUrl(apiBase: HttpUrl, path: String, query: Map<String, String?> = emptyMap()): HttpUrl {
+            val b = apiBase.newBuilder().addPathSegments(path.trimStart('/'))
+            query.forEach { (k, v) -> if (!v.isNullOrEmpty()) b.addQueryParameter(k, v) }
+            return b.build()
+        }
+
+        /**
+         * The body of `POST /catalog/want` (§20.7): `{"track": …}` for a song,
+         * the track as the page gave it, or `{"ref": …}` for an album or an artist.
+         */
+        internal fun catalogWantBody(track: CatalogTrack? = null, ref: String? = null): JsonObject = buildJsonObject {
+            when {
+                track != null -> put("track", json.encodeToJsonElement(CatalogTrack.serializer(), track))
+                ref != null -> put("ref", ref)
+                else -> throw IllegalArgumentException("Want needs a track or a ref")
+            }
+        }
 
         fun httpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.PersonRemove
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.TravelExplore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -101,7 +102,7 @@ private fun formatInstant(raw: String?, style: FormatStyle = FormatStyle.MEDIUM)
 }
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onFamily: () -> Unit, onAgents: () -> Unit, onSignOut: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onFamily: () -> Unit, onAgents: () -> Unit, onFindNewMusic: () -> Unit, onSignOut: () -> Unit) {
     val api = LocalApi.current
     val context = LocalContext.current
     val app = context.applicationContext as MyTunesApp
@@ -168,6 +169,9 @@ fun SettingsScreen(onBack: () -> Unit, onFamily: () -> Unit, onAgents: () -> Uni
                     HorizontalDivider(color = Palette.hairline, modifier = Modifier.padding(top = 8.dp))
                     LinkRow(Icons.Outlined.Groups, "Family", onClick = onFamily)
                     Footnote("Create accounts, and choose what music each child can see.")
+                    HorizontalDivider(color = Palette.hairline, modifier = Modifier.padding(top = 8.dp))
+                    LinkRow(Icons.Outlined.TravelExplore, "Find New Music", onClick = onFindNewMusic)
+                    Footnote("Choose the catalogs people can search for artists, albums and songs to add to Wanted.")
                 }
 
                 HorizontalDivider(color = Palette.hairline, modifier = Modifier.padding(top = 8.dp))

@@ -382,3 +382,159 @@ object SuggestionsStatus {
     const val PENDING = "pending"
     const val UNAVAILABLE = "unavailable"
 }
+
+// MARK: Finding new music: catalogs (§20)
+//
+// A catalog is a music database on the server. The app never names one: it
+// shows only `display_name` strings and the shapes below. Refs are opaque and
+// passed back as they are.
+
+/** One catalog that is on (§20.1). */
+@Serializable
+data class CatalogInfo(val name: String, @SerialName("display_name") val displayName: String = name)
+
+/** `GET /catalogs`: an empty list means none of §20 shows. */
+@Serializable
+data class CatalogsResponse(
+    val catalogs: List<CatalogInfo> = emptyList(),
+    @SerialName("can_want") val canWant: Boolean = false,
+) {
+    val any: Boolean get() = catalogs.isNotEmpty()
+}
+
+/** Where something on a catalog page is on the user's Wanted list. */
+@Serializable
+data class CatalogWanted(val id: Long = 0, val status: String = "pending")
+
+@Serializable
+data class CatalogArtist(
+    val ref: String,
+    val name: String = "",
+    val disambiguation: String = "",
+    @SerialName("image_url") val imageUrl: String = "",
+    val fans: Long = 0,
+    @SerialName("library_artist_id") val libraryArtistId: Long? = null,
+    val wanted: CatalogWanted? = null,
+)
+
+@Serializable
+data class CatalogAlbum(
+    val ref: String,
+    val title: String = "",
+    val artist: String = "",
+    @SerialName("artist_ref") val artistRef: String = "",
+    val year: Int? = null,
+    /** `album`, `ep`, `single`, `compilation` or `live`; anything else is shown as an album. */
+    val type: String = "album",
+    @SerialName("art_url") val artUrl: String = "",
+    @SerialName("track_count") val trackCount: Int = 0,
+    @SerialName("library_album_id") val libraryAlbumId: Long? = null,
+    val wanted: CatalogWanted? = null,
+)
+
+@Serializable
+data class CatalogTrack(
+    val title: String = "",
+    val artist: String = "",
+    val album: String = "",
+    @SerialName("album_ref") val albumRef: String = "",
+    @SerialName("art_url") val artUrl: String = "",
+    @SerialName("duration_s") val durationS: Int = 0,
+    val disc: Int? = null,
+    val position: Int? = null,
+    @SerialName("library_track_id") val libraryTrackId: Long? = null,
+    @SerialName("library_album_id") val libraryAlbumId: Long? = null,
+    val wanted: CatalogWanted? = null,
+) {
+    /** A library song to play in place of this one, when the library has it. */
+    fun libraryTrack(): Track? = libraryTrackId?.let {
+        Track(id = it, albumId = libraryAlbumId, artist = artist, album = album, title = title, disc = disc, number = position, durationS = durationS)
+    }
+}
+
+@Serializable
+data class CatalogSearchResponse(val artists: List<CatalogArtist> = emptyList())
+
+@Serializable
+data class CatalogLookupResponse(val artist: CatalogArtist)
+
+/** `GET /catalog/artist` (§20.4). Every list may be empty. */
+@Serializable
+data class CatalogArtistPage(
+    val artist: CatalogArtist,
+    val bio: String = "",
+    @SerialName("top_tracks") val topTracks: List<CatalogTrack> = emptyList(),
+    val albums: List<CatalogAlbum> = emptyList(),
+    val related: List<CatalogArtist> = emptyList(),
+    @SerialName("can_want") val canWant: Boolean = false,
+)
+
+/** `GET /catalog/album` (§20.5). */
+@Serializable
+data class CatalogAlbumPage(
+    val album: CatalogAlbum,
+    val tracks: List<CatalogTrack> = emptyList(),
+    @SerialName("can_want") val canWant: Boolean = false,
+)
+
+@Serializable
+data class CatalogSkip(val title: String = "", val reason: String = "")
+
+/** What `POST /catalog/want` did; [message] is shown as it is (§20.7). */
+@Serializable
+data class CatalogWantResult(
+    val added: List<MusicRequest> = emptyList(),
+    val skipped: List<CatalogSkip> = emptyList(),
+    val message: String = "",
+)
+
+/** A catalog as an admin sees it (§20.8). `setup` means it can't be turned on yet. */
+@Serializable
+data class AdminCatalog(
+    val name: String,
+    @SerialName("display_name") val displayName: String = name,
+    val description: String = "",
+    val enabled: Boolean = false,
+    val setup: String? = null,
+) {
+    val needsSetup: Boolean get() = !setup.isNullOrBlank()
+}
+
+@Serializable
+data class AdminCatalogsResponse(val catalogs: List<AdminCatalog> = emptyList())
+
+/** The rows of an artist's discography, in the order a catalog page shows them (§20.4). */
+enum class AlbumGroup(val title: String) {
+    Albums("Albums"),
+    SinglesAndEps("Singles and EPs"),
+    LiveAndCompilations("Live and compilations");
+
+    companion object {
+        /** An unknown type is shown with the albums rather than lost. */
+        fun of(type: String): AlbumGroup = when (type.lowercase()) {
+            "single", "ep" -> SinglesAndEps
+            "live", "compilation" -> LiveAndCompilations
+            else -> Albums
+        }
+    }
+}
+
+/** A discography split into its rows, each keeping the server's order (newest first); empty rows left out. */
+fun groupAlbums(albums: List<CatalogAlbum>): List<Pair<AlbumGroup, List<CatalogAlbum>>> {
+    val byGroup = albums.groupBy { AlbumGroup.of(it.type) }
+    return AlbumGroup.entries.mapNotNull { g -> byGroup[g]?.let { g to it } }
+}
+
+/**
+ * The enabled list to send after one switch moves (§20.8): the enabled
+ * catalogs in their order, with one turned on added at the end and one turned
+ * off taken out.
+ */
+fun enabledAfterToggle(catalogs: List<AdminCatalog>, name: String, on: Boolean): List<String> {
+    val enabled = catalogs.filter { it.enabled }.map { it.name }
+    return when {
+        on && name in enabled -> enabled
+        on -> enabled + name
+        else -> enabled - name
+    }
+}

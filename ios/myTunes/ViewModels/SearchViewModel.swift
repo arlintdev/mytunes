@@ -32,6 +32,24 @@ final class SearchViewModel {
     private(set) var hasSearchedLibrary = false
     private(set) var libraryError: String?
 
+    // MARK: Artists (docs/API.md §20.3)
+
+    /// Whether a catalog is on, so whether to look for artists at all. Set by
+    /// the app whenever it re-reads `GET /catalogs`.
+    var searchesCatalogs = false {
+        didSet {
+            guard !searchesCatalogs else { return }
+            catalogArtists = []
+            hasSearchedCatalog = false
+            catalogError = nil
+        }
+    }
+    /// Artists from the catalogs, best match first.
+    private(set) var catalogArtists: [CatalogArtist] = []
+    private(set) var isSearchingCatalog = false
+    private(set) var hasSearchedCatalog = false
+    private(set) var catalogError: String?
+
     // MARK: Find something new
 
     private(set) var results: [SearchResult] = []
@@ -140,6 +158,9 @@ final class SearchViewModel {
             libraryAlbums = []
             hasSearchedLibrary = false
             libraryError = nil
+            catalogArtists = []
+            hasSearchedCatalog = false
+            catalogError = nil
             return
         }
         searchTask = Task { [weak self] in
@@ -163,8 +184,34 @@ final class SearchViewModel {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         async let library: Void = searchLibrary(trimmed)
+        async let artists: Void = searchCatalog(trimmed)
         async let provider: Void = searchProvider(trimmed)
-        _ = await (library, provider)
+        _ = await (library, artists, provider)
+    }
+
+    /// Artists from the catalogs, shown after the library (§20.9).
+    func searchCatalog(_ trimmed: String) async {
+        guard searchesCatalogs else { return }
+        isSearchingCatalog = true
+        catalogError = nil
+        do {
+            let found = try await api.catalogSearch(query: trimmed, limit: 12)
+            guard !Task.isCancelled else { return }
+            catalogArtists = found
+            hasSearchedCatalog = true
+        } catch is CancellationError {
+        } catch let error as APIError where error.isNotFound {
+            // Every catalog was turned off since we last asked: no row.
+            guard !Task.isCancelled else { return }
+            catalogArtists = []
+            hasSearchedCatalog = true
+        } catch {
+            guard !Task.isCancelled else { return }
+            catalogArtists = []
+            catalogError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            hasSearchedCatalog = true
+        }
+        isSearchingCatalog = false
     }
 
     func searchLibrary(_ trimmed: String) async {

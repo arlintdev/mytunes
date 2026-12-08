@@ -419,6 +419,27 @@ func (s *Store) HasSong(ctx context.Context, artist, title string) (bool, error)
 	return n > 0, err
 }
 
+// FindSong finds a library song by artist and title, compared
+// case-insensitively, and returns its track and album ids, for a catalog page
+// that wants to play what the library already has.
+func (s *Store) FindSong(ctx context.Context, artist, title string) (trackID, albumID int64, err error) {
+	artist, title = strings.TrimSpace(artist), strings.TrimSpace(title)
+	if artist == "" || title == "" {
+		return 0, 0, ErrNotFound
+	}
+	err = s.db.QueryRowContext(ctx, `
+		SELECT t.id, t.album_id FROM tracks t
+		  JOIN albums al ON al.id = t.album_id
+		  JOIN artists ar ON ar.id = al.artist_id
+		 WHERE t.title = ? COLLATE NOCASE
+		   AND (ar.name = ? COLLATE NOCASE OR t.artist = ? COLLATE NOCASE)
+		 LIMIT 1`, title, artist, artist).Scan(&trackID, &albumID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, ErrNotFound
+	}
+	return trackID, albumID, err
+}
+
 // FindArtistID resolves an artist by name, case-insensitively.
 func (s *Store) FindArtistID(ctx context.Context, name string) (int64, error) {
 	var id int64

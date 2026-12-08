@@ -148,6 +148,51 @@ prevents the server from booting. **The library must survive any provider
 failure** — audio on disk is playable whether or not the thing that fetched it
 still exists, or was ever installed.
 
+## Catalog plugins
+
+Providers fetch music. **Catalogs** only describe it: artist pages with photos,
+popular songs, albums, singles and EPs, related artists and a bio, for music
+that isn't in the library yet. They are built into the server
+(`server/internal/catalog/…`) and are off until an admin turns them on in
+**Settings → Find New Music**, because each artist search made through a
+catalog is sent to that service.
+
+| Name | Shown as | Needs | Best at |
+| --- | --- | --- | --- |
+| `musicbrainz` | MusicBrainz | nothing | complete discographies; MusicBrainz ids, so Lidarr gets the exact album |
+| `deezer` | Deezer | nothing | photos, popular songs, related artists |
+| `lastfm` | Last.fm | `MYTUNES_LASTFM_API_KEY` | listening-based popular songs, similar artists, bios |
+
+The first catalog turned on answers artist searches. The others fill in what
+it doesn't have (a photo, popular songs, related artists, a bio), matched to
+the same artist by MusicBrainz id or by name; one catalog's albums are never
+mixed with another's. Answers are cached in memory: searches for an hour,
+pages for a day.
+
+**Want** on a catalog page goes through the providers, which are the only
+things that fetch music:
+
+- A **song** goes to a provider that finds single songs (`youtube`).
+- An **album** goes to a provider that finds albums (`lidarr`), by MusicBrainz
+  id when the catalog has one, otherwise by artist and title. With no album
+  provider, the album's songs are wanted one by one.
+- An **artist** goes to a provider that follows artists, or failing that, their
+  popular songs are wanted.
+
+Songs and albums already in the library or already wanted are skipped. The
+apps learn which catalogs are on from `GET /api/v1/catalogs` and render only
+the names it returns: the rule at the top of this document holds for catalogs
+too. The routes are in [API.md §20](API.md).
+
+Set `MYTUNES_CATALOGS` (e.g. `musicbrainz,deezer`) to turn catalogs on before
+anyone has chosen in Settings; once an admin chooses, their choice is kept in
+the database and wins.
+
+A new catalog is a Go package implementing `catalog.Catalog` (search, artist
+page, album page), plus one line in `cmd/mytunes/main.go`. If it is good at
+only some parts of a page, it implements `Fills()` to say which, so it is
+asked only for those when it isn't the first catalog.
+
 ## Writing into the library
 
 Providers that write audio need the music root mounted **read-write**. myTunes

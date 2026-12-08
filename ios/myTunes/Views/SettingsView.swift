@@ -53,6 +53,20 @@ struct SettingsView: View {
                     }
                 }
 
+                // Admins only, like Family: which catalogs artist pages come
+                // from (docs/API.md §20.8).
+                if let catalogAdmin = app.catalogAdmin {
+                    Section {
+                        NavigationLink {
+                            CatalogSettingsView(api: catalogAdmin)
+                        } label: {
+                            Label("Find New Music", systemImage: "sparkle.magnifyingglass")
+                        }
+                    } footer: {
+                        Text("Choose the catalogs people can search for any artist's music.")
+                    }
+                }
+
                 // Every account, children included: an agent can only ever do
                 // what the account that connected it can. Not in demo mode,
                 // which has no server for an agent to reach.

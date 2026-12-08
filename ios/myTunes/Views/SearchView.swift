@@ -28,6 +28,8 @@ struct SearchView: View {
             .myTunesBackground()
             .navigationTitle("Search")
             .navigationDestination(for: Album.self) { AlbumDetailView(album: $0) }
+            .navigationDestination(for: Artist.self) { ArtistDetailView(artist: $0) }
+            .catalogDestinations()
             .overlay(alignment: .bottom) {
                 if let toast {
                     Text(toast)
@@ -63,6 +65,9 @@ struct SearchView: View {
                 .listRowSeparator(.hidden)
             } else {
                 librarySection(model)
+                if model.searchesCatalogs {
+                    artistsSection(model)
+                }
                 if model.searchesProviders {
                     providerSection(model)
                 }
@@ -147,6 +152,56 @@ struct SearchView: View {
             }
         } header: {
             sectionHeader("In your library")
+        }
+    }
+
+    // MARK: Artists (docs/API.md §20.3)
+
+    /// Artists from the server's catalogs, after the library. Tapping one
+    /// opens their page, where anything can be wanted. No row when nobody
+    /// matched: an empty shelf says nothing.
+    @ViewBuilder
+    private func artistsSection(_ model: SearchViewModel) -> some View {
+        if !model.catalogArtists.isEmpty || model.isSearchingCatalog || !model.hasSearchedCatalog
+            || model.catalogError != nil {
+            Section {
+                if let error = model.catalogError {
+                    Text(error)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.secondaryText)
+                        .padding(.vertical, 6)
+                        .listRowBackground(Theme.background)
+                        .listRowSeparator(.hidden)
+                } else if model.catalogArtists.isEmpty {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Looking for artists…").foregroundStyle(Theme.secondaryText)
+                    }
+                    .font(.subheadline)
+                    .padding(.vertical, 6)
+                    .listRowBackground(Theme.background)
+                    .listRowSeparator(.hidden)
+                } else {
+                    ScrollView(.horizontal) {
+                        LazyHStack(alignment: .top, spacing: 14) {
+                            ForEach(model.catalogArtists) { artist in
+                                NavigationLink(value: CatalogRoute.artist(ref: artist.ref, name: artist.name)) {
+                                    CatalogArtistCard(artist: artist, width: 110)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 4)
+                    }
+                    .scrollIndicators(.hidden)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Theme.background)
+                    .listRowSeparator(.hidden)
+                }
+            } header: {
+                sectionHeader("Artists")
+            }
         }
     }
 

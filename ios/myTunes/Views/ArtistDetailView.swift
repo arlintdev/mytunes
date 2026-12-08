@@ -10,6 +10,9 @@ struct ArtistDetailView: View {
 
     @Environment(AppModel.self) private var app
     @State private var model: ArtistDetailViewModel?
+    /// The catalog page Discography opens (docs/API.md §20.6).
+    @State private var discography: CatalogRoute?
+    @State private var lookingUp = false
 
     @Environment(\.isSideways) private var isSideways
 
@@ -79,12 +82,17 @@ struct ArtistDetailView: View {
         // Changed elsewhere — an agent, another device, something Wanted arriving —
         // while this screen is open: show it. See LiveUpdates.
         .onChange(of: app.live.library) { _, _ in Task { await model?.reload() } }
+        .navigationDestination(item: $discography) { CatalogRouteView(route: $0) }
     }
+
+    /// The artist as the server last described them. The one this page was
+    /// opened with can be a stub — from a catalog page, say — with no counts.
+    private var shown: Artist { model?.detail?.artist ?? artist }
 
     private var header: some View {
         VStack(spacing: 12) {
             ArtworkView(
-                source: .path(artist.artURL),
+                source: .path(shown.artURL),
                 seed: artist.name,
                 size: .lg,
                 shape: .circle,
@@ -98,30 +106,76 @@ struct ArtistDetailView: View {
                 .font(.title2.bold())
                 .foregroundStyle(Theme.primaryText)
                 .multilineTextAlignment(.center)
-            Text("\(artist.albumCount) album\(artist.albumCount == 1 ? "" : "s") · \(artist.trackCount) tracks")
+            Text("\(shown.albumCount) album\(shown.albumCount == 1 ? "" : "s") · \(shown.trackCount) tracks")
                 .font(.caption)
                 .foregroundStyle(Theme.secondaryText)
 
-            // This artist and the ones that go with them, different each time
-            // (docs/API.md §19.3). Beside the name rather than among Play and
-            // Shuffle: those play this artist; radio plays a neighbourhood.
-            if app.hasMixes {
-                Button {
-                    Task { await app.startRadio(mixID: Mix.artistRadioID(artist.id), for: artist.name) }
-                } label: {
-                    Label("Radio", systemImage: "dot.radiowaves.left.and.right")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 6)
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .tint(Theme.accent)
-                .accessibilityLabel("\(artist.name) Radio")
-                .accessibilityHint("Plays \(artist.name) and artists like them")
-                .padding(.top, 2)
+            HStack(spacing: 10) {
+                radioButton
+                discographyButton
             }
+            .padding(.top, 2)
         }
         .padding(.horizontal, 24)
+    }
+
+    /// Everything this artist has made, from the server's catalogs — not only
+    /// what is in the library. Only when a catalog is on.
+    @ViewBuilder
+    private var discographyButton: some View {
+        if app.hasCatalogs {
+            Button {
+                Task { await openDiscography() }
+            } label: {
+                HStack(spacing: 6) {
+                    if lookingUp {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "square.stack.3d.up")
+                    }
+                    Text("Discography")
+                }
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 6)
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .tint(Theme.accent)
+            .disabled(lookingUp)
+            .accessibilityHint("Shows all of \(artist.name)'s music, with Want on what you don't have")
+        }
+    }
+
+    private func openDiscography() async {
+        lookingUp = true
+        defer { lookingUp = false }
+        do {
+            let found = try await app.api.catalogLookup(artist: shown.name)
+            discography = .artist(ref: found.ref, name: found.name)
+        } catch {
+            app.banner = catalogErrorMessage(error)
+        }
+    }
+
+    /// This artist and the ones that go with them, different each time
+    /// (docs/API.md §19.3). Beside the name rather than among Play and
+    /// Shuffle: those play this artist; radio plays a neighbourhood.
+    @ViewBuilder
+    private var radioButton: some View {
+        if app.hasMixes {
+            Button {
+                Task { await app.startRadio(mixID: Mix.artistRadioID(artist.id), for: artist.name) }
+            } label: {
+                Label("Radio", systemImage: "dot.radiowaves.left.and.right")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 6)
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .tint(Theme.accent)
+            .accessibilityLabel("\(artist.name) Radio")
+            .accessibilityHint("Plays \(artist.name) and artists like them")
+        }
     }
 
     private func playAll(shuffled: Bool, model: ArtistDetailViewModel) async {

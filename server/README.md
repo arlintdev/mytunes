@@ -205,6 +205,8 @@ falls back to the default instead of binding port 80.
 | `MYTUNES_LOUDNESS_TARGET_LUFS` | `-14` | The loudness tracks are normalised towards. Applied on read, so a change needs no re-analysis. |
 | `MYTUNES_VIDEOS` | `true` | Music videos (docs/API.md §18). On only when `MYTUNES_YTDL_URL` is set too: the sidecar finds and fetches them. A video is fetched only when someone asks for it, never for the whole library. |
 | `MYTUNES_VIDEO_MAX_HEIGHT` | `1080` | Tallest video fetched, 144–2160. A 1080p music video is roughly 60–120 MB. The sidecar's own `VIDEO_MAX_HEIGHT` caps it as well. |
+| `MYTUNES_CATALOGS` | — | Catalogs turned on until an admin chooses in Settings → Find New Music: a comma-separated list of `musicbrainz`, `deezer` and `lastfm`, the first answering artist searches. Off by default, because artist searches are sent to each one. See docs/PLUGINS.md, "Catalog plugins". |
+| `MYTUNES_LASTFM_API_KEY` | — | A free key from last.fm/api, needed only for the `lastfm` catalog. |
 
 Generate the secrets with:
 

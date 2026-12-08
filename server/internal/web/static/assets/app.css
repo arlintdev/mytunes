@@ -603,3 +603,8 @@ input[type="range"] { accent-color: var(--accent); height: 4px; cursor: pointer;
   .shelf { grid-auto-columns: 136px; gap: 12px; }
   .detail-head .mix-art.lg { width: 160px; }
 }
+
+/* Finding new music (API.md §20) */
+.row-num { width: 28px; text-align: right; color: var(--text-2); font-variant-numeric: tabular-nums; flex: none; }
+.bio { color: var(--text-2); line-height: 1.55; max-width: 72ch; white-space: pre-line; }
+.shelf > .faint, .shelf > .muted { margin: 8px 0; }

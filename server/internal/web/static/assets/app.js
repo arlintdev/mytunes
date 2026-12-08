@@ -90,6 +90,10 @@ const state = {
   me: null,
   providers: [],
   videos: false,
+  // Catalogs that are on (API.md §20.1): artist pages for music not in the
+  // library. Empty for a child account or when an admin has turned none on.
+  catalogs: [],
+  catalogWant: false,
   mediaToken: null,
   mediaTokenExpires: 0,
 };
@@ -628,6 +632,10 @@ views.artist = {
             h("button", { class: "button primary", type: "button", onclick: () => playAll(false).catch(showError) }, "▶ Play"),
             h("button", { class: "button", type: "button", onclick: () => playAll(true).catch(showError) }, "⤮ Shuffle"),
             h("button", { class: "button", type: "button", onclick: () => playMix(`artist-${artist.id}`).catch(showError) }, "📻 Radio"),
+            state.catalogs.length ? h("button", {
+              class: "button", type: "button",
+              onclick: (e) => openDiscography(artist.name, e.currentTarget).catch(showError),
+            }, "Discography") : null,
           ),
         ),
       ),
@@ -767,6 +775,12 @@ views.search = {
     }
     if (!tracks.length) out.append(h("p", { class: "muted" }, "Nothing in your library matches."));
 
+    if (state.catalogs.length) {
+      const row = h("div", { class: "shelf" }, h("p", { class: "faint" }, "Searching…"));
+      out.append(h("h2", { class: "section-title" }, "Artists"), row);
+      searchCatalog(q, row);
+    }
+
     const sources = requestable();
     if (sources.length) {
       const results = h("div", { class: "rows" }, h("p", { class: "faint" }, "Searching…"));
@@ -782,7 +796,7 @@ views.search = {
           searchProvider(q, source, results);
         },
       }, s.display_name))) : null;
-      out.append(h("h2", { class: "section-title" }, "Find something new"), tabs, results);
+      out.append(h("h2", { class: "section-title" }, "Find something new"), ...(tabs ? [tabs] : []), results);
       searchProvider(q, source, results);
     }
     return out;
@@ -1174,11 +1188,244 @@ views.settings = {
           h("div", null, "Server"),
           h("div", { class: "hint" }, `${location.origin}${health ? ` · version ${health.version}` : ""}`)),
         h("a", { class: "button", href: "/" }, "Get the apps")),
+      me.role === "admin" ? await catalogSettings() : null,
       me.role === "admin" ? h("p", { class: "faint" },
         "Family accounts and sharing are managed in the iPhone, Mac and Android apps, under Settings › Family.") : null,
     );
   },
 };
+
+// ---------------------------------------------------------------------------
+// Finding new music (API.md §20): artist and album pages from the catalogs an
+// admin has turned on, for music the library doesn't have yet. Nothing here
+// knows which catalog answered.
+
+async function loadCatalogs() {
+  try {
+    const r = await api("/catalogs");
+    state.catalogs = r.catalogs || [];
+    state.catalogWant = !!r.can_want;
+  } catch {
+    state.catalogs = [];
+    state.catalogWant = false;
+  }
+}
+
+const findArtist = (ref) => `#/find/artist?ref=${encodeURIComponent(ref)}`;
+const findAlbum = (ref) => `#/find/album?ref=${encodeURIComponent(ref)}`;
+
+function catalogArtistTile(a) {
+  const sub = a.library_artist_id ? "In your library" : a.disambiguation || (a.fans ? `${fmtFans(a.fans)} fans` : "Artist");
+  return h("a", { class: "tile artist", href: findArtist(a.ref) },
+    cover(a.image_url, a.name, { round: true }),
+    h("div", { class: "tile-title" }, a.name),
+    h("div", { class: "tile-sub" }, sub));
+}
+
+function catalogAlbumTile(a) {
+  const sub = [a.year, a.library_album_id ? "In library" : a.wanted ? "Wanted" : null].filter(Boolean).join(" · ");
+  return h("a", { class: "tile", href: findAlbum(a.ref) },
+    cover(a.art_url, a.title),
+    h("div", { class: "tile-title", title: a.title }, a.title),
+    h("div", { class: "tile-sub" }, sub || TYPE_LABEL[a.type] || "Album"));
+}
+
+function fmtFans(n) {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M`;
+  if (n >= 1e3) return `${Math.round(n / 1e3)}K`;
+  return String(n);
+}
+
+const TYPE_LABEL = { album: "Album", ep: "EP", single: "Single", compilation: "Compilation", live: "Live" };
+
+async function searchCatalog(q, row) {
+  const token = (row.dataset.seq = String(Number(row.dataset.seq || 0) + 1));
+  let r;
+  try {
+    r = await api(`/catalog/search?q=${encodeURIComponent(q)}&limit=12`);
+  } catch (e) {
+    if (row.dataset.seq === token) row.replaceChildren(h("p", { class: "muted" }, e.message));
+    return;
+  }
+  if (row.dataset.seq !== token) return;
+  const artists = r.artists || [];
+  row.replaceChildren(...(artists.length ? artists.map(catalogArtistTile) : [h("p", { class: "muted" }, "No artists found.")]));
+}
+
+async function openDiscography(name, btn) {
+  btn.disabled = true;
+  try {
+    const r = await api(`/catalog/lookup?artist=${encodeURIComponent(name)}`);
+    location.hash = findArtist(r.artist.ref);
+  } catch (e) {
+    toast(e.status === 404 ? `Couldn't find ${name} in the catalog` : e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// Wanting can take a while (a whole album wanted song by song), so the button
+// says so, and the server's own sentence says what happened.
+function catalogWantButton(body, label, { small = true } = {}) {
+  return h("button", {
+    class: `button ${small ? "small " : ""}primary`, type: "button",
+    onclick: async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "Adding…";
+      try {
+        const r = await api("/catalog/want", { method: "POST", body });
+        toast(r.message || "Done");
+        render({ quiet: true });
+      } catch (err) {
+        showError(err);
+        btn.disabled = false;
+        btn.textContent = label;
+      }
+    },
+  }, label);
+}
+
+function wantedPill(w) {
+  const status = KNOWN_STATUS.includes(w.status) ? w.status : "pending";
+  return h("a", { class: `pill ${status}`, href: "#/wanted" }, status === "available" ? "In library" : `Wanted · ${STATUS_LABEL[status]}`);
+}
+
+async function playLibraryTrack(trackID, albumID) {
+  const { tracks } = await api(`/library/albums/${albumID}`);
+  const i = tracks.findIndex((t) => t.id === trackID);
+  player.playList(tracks, i < 0 ? 0 : i);
+}
+
+function catalogTrackRow(t, canWant, { showArt = true, n } = {}) {
+  let side = null;
+  if (t.library_track_id && t.library_album_id) {
+    side = h("button", {
+      class: "button small", type: "button",
+      onclick: () => playLibraryTrack(t.library_track_id, t.library_album_id).catch(showError),
+    }, "▶ Play");
+  } else if (t.wanted) {
+    side = wantedPill(t.wanted);
+  } else if (canWant) {
+    side = catalogWantButton({ track: t }, "＋ Want");
+  }
+  return h("div", { class: "row" },
+    showArt ? cover(t.art_url, t.album || t.title) : h("div", { class: "row-num" }, n != null ? String(n) : ""),
+    h("div", { class: "row-main" },
+      h("div", { class: "row-title" }, t.title),
+      h("div", { class: "row-sub" }, [showArt ? t.album : t.artist, t.duration_s ? fmtTime(t.duration_s) : null].filter(Boolean).join(" · "))),
+    h("div", { class: "row-side" }, side));
+}
+
+views.catalogArtist = {
+  areas: ["wanted", "library"],
+  async render(_m, params) {
+    const ref = params.get("ref") || "";
+    const p = await api(`/catalog/artist?ref=${encodeURIComponent(ref)}`);
+    const a = p.artist;
+    let action = null;
+    if (a.library_artist_id) {
+      action = h("a", { class: "button", href: `#/artists/${a.library_artist_id}` }, "In your library");
+    }
+    const wantArtist = a.wanted ? wantedPill(a.wanted) : p.can_want ? catalogWantButton({ ref: a.ref }, "＋ Want artist", { small: false }) : null;
+
+    const groups = [
+      ["Albums", (x) => x.type === "album"],
+      ["Singles and EPs", (x) => x.type === "single" || x.type === "ep"],
+      ["Live and compilations", (x) => x.type === "live" || x.type === "compilation"],
+    ];
+    const out = h("div", null,
+      h("div", { class: "detail-head" },
+        cover(a.image_url, a.name, { size: "lg", round: true }),
+        h("div", null,
+          h("div", { class: "kind" }, "Artist"),
+          h("h1", null, a.name),
+          h("div", { class: "sub" }, [a.disambiguation, a.fans ? `${fmtFans(a.fans)} fans` : null].filter(Boolean).join(" · ")),
+          h("div", { class: "actions" }, action, wantArtist))));
+    if (p.top_tracks?.length) {
+      out.append(h("h2", { class: "section-title" }, "Popular"),
+        h("div", { class: "rows" }, ...p.top_tracks.map((t) => catalogTrackRow(t, p.can_want))));
+    }
+    for (const [title, keep] of groups) {
+      const list = (p.albums || []).filter(keep);
+      if (list.length) out.append(shelf(title, list.map(catalogAlbumTile)));
+    }
+    if (!p.albums?.length && !p.top_tracks?.length) out.append(empty("No releases listed for this artist."));
+    if (p.related?.length) out.append(shelf("Fans also like", p.related.map(catalogArtistTile)));
+    if (p.bio) out.append(h("h2", { class: "section-title" }, "About"), h("p", { class: "bio" }, p.bio));
+    return out;
+  },
+};
+
+views.catalogAlbum = {
+  areas: ["wanted", "library"],
+  async render(_m, params) {
+    const ref = params.get("ref") || "";
+    const p = await api(`/catalog/album?ref=${encodeURIComponent(ref)}`);
+    const al = p.album;
+    let action = null;
+    if (al.library_album_id) action = h("a", { class: "button primary", href: `#/albums/${al.library_album_id}` }, "Open in library");
+    else if (al.wanted) action = wantedPill(al.wanted);
+    else if (p.can_want) action = catalogWantButton({ ref: al.ref }, "＋ Want album", { small: false });
+    const artist = al.artist_ref ? h("a", { href: findArtist(al.artist_ref) }, al.artist) : al.artist;
+    const tracks = p.tracks || [];
+    return h("div", null,
+      h("div", { class: "detail-head" },
+        cover(al.art_url, al.title, { size: "lg" }),
+        h("div", null,
+          h("div", { class: "kind" }, TYPE_LABEL[al.type] || "Album"),
+          h("h1", null, al.title),
+          h("div", { class: "sub" }, artist, [al.year, tracks.length ? plural(tracks.length, "song") : null].filter(Boolean).map((x) => ` · ${x}`).join("")),
+          h("div", { class: "actions" }, action))),
+      tracks.length
+        ? h("div", { class: "rows" }, ...tracks.map((t, i) => catalogTrackRow(t, p.can_want && !al.library_album_id, { showArt: false, n: t.position || i + 1 })))
+        : empty("The songs on this release aren't listed."));
+  },
+};
+
+// Settings › Find New Music, for admins: which catalogs are on, in order.
+async function catalogSettings() {
+  let list;
+  try {
+    list = (await api("/admin/catalogs")).catalogs || [];
+  } catch {
+    return null;
+  }
+  if (!list.length) return null;
+  const box = h("div", null, h("h2", { class: "section-title" }, "Find New Music"),
+    h("p", { class: "hint" }, "Artist pages for music that isn't in the library, so people can find it and add it to Wanted. Each source you turn on is sent the artist names people search for."));
+  const draw = (items) => {
+    box.replaceChildren(box.children[0], box.children[1], ...items.map((c) => {
+      const id = `set-cat-${c.name}`;
+      return h("div", { class: "setting" },
+        h("div", null,
+          h("label", { for: id }, c.display_name),
+          h("div", { class: "hint" }, c.description),
+          c.setup ? h("div", { class: "hint error-text" }, `To turn this on, ${c.setup}.`) : null),
+        h("input", {
+          type: "checkbox", id, checked: c.enabled, disabled: !!c.setup && !c.enabled,
+          onchange: async (e) => {
+            const on = items.filter((x) => x.enabled).map((x) => x.name).filter((n) => n !== c.name);
+            if (e.target.checked) on.push(c.name);
+            e.target.disabled = true;
+            try {
+              const r = await api("/admin/catalogs", { method: "PUT", body: { enabled: on } });
+              await loadCatalogs();
+              draw(r.catalogs || []);
+            } catch (err) {
+              showError(err);
+              e.target.checked = !e.target.checked;
+              e.target.disabled = false;
+            }
+          },
+        }));
+    }));
+  };
+  draw(list);
+  return box;
+}
 
 // ---------------------------------------------------------------------------
 // Router
@@ -1199,6 +1446,8 @@ const routes = [
   [/^\/home$/, "home", "home"],
   [/^\/mixes\/([\w-]+)$/, "mix", "home"],
   [/^\/rediscover$/, "rediscover", "home"],
+  [/^\/find\/artist$/, "catalogArtist", null],
+  [/^\/find\/album$/, "catalogAlbum", null],
   [/^\/settings$/, "settings", "settings"],
   [/^\/now$/, "now", null],
 ];
@@ -1237,7 +1486,7 @@ async function render({ quiet = false } = {}) {
     if (quiet) return; // keep what is on screen; the next poll will try again
     console.error(e);
     view.replaceChildren(h("div", { class: "empty" },
-      h("p", null, e.status === 404 ? "That isn't in the library any more." : (e.message || "Something went wrong.")),
+      h("p", null, e.status === 404 && !route.name.startsWith("catalog") ? "That isn't in the library any more." : (e.message || "Something went wrong.")),
       h("button", { class: "button", type: "button", onclick: () => render() }, "Try again")));
   }
 }
@@ -1999,6 +2248,7 @@ async function start() {
     state.videos = false;
   }
   $("#nav-wanted").hidden = !state.providers.length;
+  await loadCatalogs();
   $("#login").hidden = true;
   $("#shell").hidden = false;
   updateModeButtons();

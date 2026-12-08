@@ -43,6 +43,7 @@ struct HomeView: View {
                 .navigationDestination(for: Album.self) { AlbumDetailView(album: $0) }
                 .navigationDestination(for: Artist.self) { ArtistDetailView(artist: $0) }
                 .navigationDestination(for: Mix.self) { MixDetailView(mix: $0) }
+                .catalogDestinations()
                 .navigationDestination(for: HomeRoute.self) { route in
                     switch route {
                     case .likedSongs: LikedSongsView()

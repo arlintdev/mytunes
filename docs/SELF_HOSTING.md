@@ -166,6 +166,16 @@ rename them with `MYTUNES_PROVIDER_<NAME>_DISPLAY_NAME`. Make sure you're
 allowed to download what you request where you live. Writing your own provider
 is covered in [PLUGINS.md](PLUGINS.md).
 
+### Artist pages for music you don't have yet
+
+In **Settings → Find New Music**, an admin can turn on MusicBrainz, Deezer
+and Last.fm. Search then shows artists, each with a page of their popular
+songs, albums and singles, and anyone can want a song, an album or the whole
+artist from there. Wanting still goes through the providers above. Artist
+names people search for are sent to the services you turn on. Last.fm needs a
+free API key in `MYTUNES_LASTFM_API_KEY`. See
+[PLUGINS.md](PLUGINS.md#catalog-plugins).
+
 ## 8. Volume equalisation (optional)
 
 A background analyser measures each track's loudness once, and the apps play

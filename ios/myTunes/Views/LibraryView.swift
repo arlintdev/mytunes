@@ -75,6 +75,7 @@ struct LibraryView: View {
             }
             .navigationDestination(for: Album.self) { AlbumDetailView(album: $0) }
             .navigationDestination(for: Artist.self) { ArtistDetailView(artist: $0) }
+            .catalogDestinations()
             .sheet(isPresented: $showingSettings) { SettingsView() }
         }
         .task { await model.load() }

@@ -1,7 +1,9 @@
 package dev.notdone.mytunes.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +37,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +54,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.notdone.mytunes.data.Album
+import dev.notdone.mytunes.data.CatalogArtist
 import dev.notdone.mytunes.data.ApiException
 import dev.notdone.mytunes.data.Track
 import dev.notdone.mytunes.data.ArtSize
@@ -75,7 +79,7 @@ private const val SEARCH_MIN_CHARS = 2
  * could add to Wanted. With no provider it searches the library only.
  */
 @Composable
-fun SearchScreen(canSearch: Boolean, onAlbum: (Long) -> Unit, onWanted: () -> Unit) {
+fun SearchScreen(canSearch: Boolean, onAlbum: (Long) -> Unit, onWanted: () -> Unit, onCatalogArtist: (String) -> Unit) {
     val api = LocalApi.current
     val player = LocalPlayer.current
     val scope = rememberCoroutineScope()
@@ -84,6 +88,10 @@ fun SearchScreen(canSearch: Boolean, onAlbum: (Long) -> Unit, onWanted: () -> Un
     var query by rememberSaveable { mutableStateOf("") }
     var library by remember { mutableStateOf<List<Track>?>(null) }
     var results by remember { mutableStateOf<List<SearchResult>?>(null) }
+    // Artists from the catalogs (§20.3), when any is on; empty when none answered.
+    val catalogs by api.catalogs.collectAsState()
+    val hasCatalogs = catalogs?.any == true
+    var artists by remember { mutableStateOf<List<CatalogArtist>?>(null) }
     var searching by remember { mutableStateOf(false) }
     var libraryError by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -102,7 +110,8 @@ fun SearchScreen(canSearch: Boolean, onAlbum: (Long) -> Unit, onWanted: () -> Un
         job?.cancel()
         lastSearched = q
         searching = true; error = null; libraryError = null
-        library = null; results = null
+        library = null; results = null; artists = null
+        val withCatalogs = hasCatalogs
         job = scope.launch {
             // The library answers at once; the provider can take seconds, so
             // each half shows as soon as it has an answer.
@@ -113,6 +122,10 @@ fun SearchScreen(canSearch: Boolean, onAlbum: (Long) -> Unit, onWanted: () -> Un
                     libraryError = e.message; library = emptyList()
                 }
             }
+            // A catalog that is slow or down leaves the row out; the rest of Search goes on.
+            val catalog = if (withCatalogs) launch {
+                artists = try { api.catalogSearch(q) } catch (e: ApiException) { emptyList() }
+            } else null
             if (canSearch) {
                 try {
                     results = api.search(q)
@@ -121,6 +134,7 @@ fun SearchScreen(canSearch: Boolean, onAlbum: (Long) -> Unit, onWanted: () -> Un
                 }
             }
             local.join()
+            catalog?.join()
             searching = false
         }
     }
@@ -145,7 +159,7 @@ fun SearchScreen(canSearch: Boolean, onAlbum: (Long) -> Unit, onWanted: () -> Un
             leadingIcon = { Icon(Icons.Filled.Search, null) },
             trailingIcon = {
                 if (query.isNotEmpty()) IconButton(onClick = {
-                    job?.cancel(); query = ""; lastSearched = null; searching = false; results = null; library = null; error = null; libraryError = null
+                    job?.cancel(); query = ""; lastSearched = null; searching = false; results = null; library = null; artists = null; error = null; libraryError = null
                 }) { Icon(Icons.Filled.Close, "Clear") }
             },
             singleLine = true,
@@ -162,19 +176,23 @@ fun SearchScreen(canSearch: Boolean, onAlbum: (Long) -> Unit, onWanted: () -> Un
         // The albums the matching songs are on, in the order their songs came.
         val albums = remember(library) { albumsOf(songs, api::albumArtPath) }
         val provider = results.orEmpty()
+        val found = artists.orEmpty()
         when {
             lastSearched == null && !searching -> Message(
                 Icons.Filled.Search,
-                if (canSearch) "Find something new" else "Search your library",
-                if (canSearch) "Search your library, or for an artist or album to add to Wanted. It appears in your library when it arrives."
-                else "Find albums and songs in your library.",
+                if (canSearch || hasCatalogs) "Find something new" else "Search your library",
+                when {
+                    canSearch -> "Search your library, or for an artist or album to add to Wanted. It appears in your library when it arrives."
+                    hasCatalogs -> "Search your library, or for any artist to see their albums and songs."
+                    else -> "Find albums and songs in your library."
+                },
             )
             library == null -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator(Modifier.padding(top = 48.dp), color = Palette.secondaryText)
             }
-            !searching && songs.isEmpty() && provider.isEmpty() && error == null && libraryError == null ->
+            !searching && songs.isEmpty() && provider.isEmpty() && found.isEmpty() && error == null && libraryError == null ->
                 Message(Icons.Filled.Search, "No results", "Try a different spelling, or just the artist's name.")
-            !searching && songs.isEmpty() && provider.isEmpty() && (error ?: libraryError) != null ->
+            !searching && songs.isEmpty() && provider.isEmpty() && found.isEmpty() && (error ?: libraryError) != null ->
                 Message(Icons.Outlined.CloudOff, "Couldn't search", error ?: libraryError, "Try again") { run(query.trim(), fromKeyboard = true) }
             else -> LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)) {
                 if (songs.isNotEmpty()) {
@@ -203,6 +221,20 @@ fun SearchScreen(canSearch: Boolean, onAlbum: (Long) -> Unit, onWanted: () -> Un
                             onClick = { player.play(api, songs, i) },
                             onAlbum = onAlbum,
                         )
+                    }
+                }
+                if (hasCatalogs && (found.isNotEmpty() || (artists == null && searching))) {
+                    item("catalog-artists") {
+                        Column {
+                            SearchHeader("Artists")
+                            if (artists == null) {
+                                Box(Modifier.fillMaxWidth().height(searchArtistRowHeight), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(Modifier.size(28.dp), color = Palette.secondaryText)
+                                }
+                            } else {
+                                CatalogArtistsRow(found, onCatalogArtist)
+                            }
+                        }
                     }
                 }
                 if (canSearch) {
