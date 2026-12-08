@@ -173,9 +173,7 @@ struct AlbumDetailView: View {
                     .font(compact ? .title3.bold() : .title2.bold())
                     .multilineTextAlignment(compact ? .leading : .center)
                     .foregroundStyle(Theme.primaryText)
-                Text(resolved.artist)
-                    .font(.headline)
-                    .foregroundStyle(Theme.accent)
+                artistLine
                 Text(subtitle)
                     .font(.caption)
                     .foregroundStyle(Theme.secondaryText)
@@ -184,6 +182,25 @@ struct AlbumDetailView: View {
             .padding(.horizontal, compact ? 0 : 24)
         }
         .padding(.horizontal, compact ? 16 : 0)
+    }
+
+    /// The artist's name, which opens their page. A stub album from a search
+    /// result has no artist id until the detail loads, so it is plain text
+    /// until then.
+    @ViewBuilder
+    private var artistLine: some View {
+        let name = Text(resolved.artist)
+            .font(.headline)
+            .foregroundStyle(Theme.accent)
+        if resolved.artistID > 0 {
+            NavigationLink(value: Artist(id: resolved.artistID, name: resolved.artist, albumCount: 0, trackCount: 0)) {
+                name
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the artist")
+        } else {
+            name
+        }
     }
 
     private var compact: Bool { isSideways }

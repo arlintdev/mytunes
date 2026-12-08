@@ -26,6 +26,7 @@ struct WantedView: View {
             .myTunesBackground()
             .navigationTitle("Wanted")
             .navigationDestination(for: Album.self) { AlbumDetailView(album: $0) }
+            .navigationDestination(for: Artist.self) { ArtistDetailView(artist: $0) }
             .toolbar {
                 ToolbarItem(placement: .barTrailing) {
                     Menu {
