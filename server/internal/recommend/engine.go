@@ -40,6 +40,11 @@ const (
 	homePage     = 12
 	sampleProbes = 80
 
+	// signalWindow is how far back skips and picks count, and signalRows
+	// how many of them a profile reads.
+	signalWindow = 90 * 24 * time.Hour
+	signalRows   = 5000
+
 	profileTTL = 15 * time.Minute
 	graphTTL   = 6 * time.Hour
 )
@@ -95,6 +100,10 @@ type profile struct {
 	trackLast    map[int64]time.Time
 	favTracks    map[int64]bool
 	playedAlbums map[int64]bool
+	// trackSkips and trackPicks count the songs a user skipped and chose in
+	// the last signalWindow.
+	trackSkips map[int64]int
+	trackPicks map[int64]int
 
 	rediscover []recRef
 	mixes      []builtMix
@@ -125,8 +134,12 @@ func (e *Engine) profileFor(ctx context.Context, user model.User) (*profile, err
 	if err != nil {
 		return nil, err
 	}
+	signal, err := e.store.LatestSignalID(ctx, user.ID)
+	if err != nil {
+		return nil, err
+	}
 	now := e.now()
-	key := fmt.Sprintf("%d|%s|%s|%s|%s", latest, lib, favs, now.Format("2006-01-02"), user.Role)
+	key := fmt.Sprintf("%d|%s|%s|%d|%s|%s", latest, lib, favs, signal, now.Format("2006-01-02"), user.Role)
 
 	e.mu.Lock()
 	p := e.profiles[user.ID]
@@ -162,6 +175,20 @@ func (e *Engine) buildProfile(ctx context.Context, user model.User, now time.Tim
 		trackLast:    map[int64]time.Time{},
 		favTracks:    map[int64]bool{},
 		playedAlbums: map[int64]bool{},
+		trackSkips:   map[int64]int{},
+		trackPicks:   map[int64]int{},
+	}
+	signals, err := e.store.RecentSignals(ctx, user.ID, now.Add(-signalWindow), signalRows)
+	if err != nil {
+		return nil, fmt.Errorf("reading skips and picks: %w", err)
+	}
+	for _, sg := range signals {
+		switch sg.Kind {
+		case store.SignalSkip:
+			p.trackSkips[sg.TrackID]++
+		case store.SignalPick:
+			p.trackPicks[sg.TrackID]++
+		}
 	}
 
 	albumPlays := map[int64]int{}
@@ -713,13 +740,7 @@ func (e *Engine) radioTracks(ctx context.Context, user model.User, p *profile, a
 			ids[j] = r.ID
 			w := 1.0
 			if p != nil {
-				if p.favTracks[r.ID] {
-					w += 3
-				}
-				w += math.Min(float64(p.trackPlays[r.ID]), 10) * 0.3
-				if last, ok := p.trackLast[r.ID]; ok && e.now().Sub(last) < 24*time.Hour {
-					w *= 0.3
-				}
+				w = p.trackWeight(r.ID, e.now())
 			}
 			weights[j] = w
 		}
@@ -745,6 +766,54 @@ func (e *Engine) radioTracks(ctx context.Context, user model.User, p *profile, a
 		out = out[:mixLength]
 	}
 	return out, nil
+}
+
+// trackWeight is how likely a song is to be picked for a mix or the radio,
+// against 1 for a song nothing is known about. Favourites, songs played a lot
+// and songs the user chooses to play come up more; each recent skip halves
+// it, so a song skipped again and again all but stops coming up; and a song
+// played in the last day is held back so a mix isn't the same songs as
+// yesterday's.
+func (p *profile) trackWeight(id int64, now time.Time) float64 {
+	w := 1.0
+	if p.favTracks[id] {
+		w += 3
+	}
+	w += math.Min(float64(p.trackPlays[id]), 20) * 0.3
+	w += math.Min(float64(p.trackPicks[id]), 10) * 0.6
+	if n := p.trackSkips[id]; n > 0 {
+		w *= math.Pow(0.5, math.Min(float64(n), 6))
+	}
+	if last, ok := p.trackLast[id]; ok && now.Sub(last) < 24*time.Hour {
+		w *= 0.3
+	}
+	return w
+}
+
+// Disliked says whether a user has skipped a song at least twice lately and
+// not chosen it since, so the radio leaves it out of the songs it adds on top
+// of its weighted picks.
+func (e *Engine) Disliked(ctx context.Context, user model.User, trackID int64) bool {
+	p, err := e.profileFor(ctx, user)
+	if err != nil || p == nil {
+		return false
+	}
+	return p.trackSkips[trackID] >= 2 && p.trackPicks[trackID] == 0
+}
+
+// RadioTracks picks songs for a radio station from a set of library artists,
+// the first being the one it was started on, weighted the way a radio mix is.
+// Each call picks afresh, so a station can ask again when it runs low.
+func (e *Engine) RadioTracks(ctx context.Context, user model.User, artists []int64) ([]int64, error) {
+	if len(artists) == 0 {
+		return nil, nil
+	}
+	p, err := e.profileFor(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	rng := rand.New(rand.NewPCG(uint64(e.now().UnixNano()), uint64(artists[0])^rand.Uint64()))
+	return e.radioTracks(ctx, user, p, artists, rng)
 }
 
 // describe fills in a mix's track count and cover collage.

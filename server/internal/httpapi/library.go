@@ -204,6 +204,44 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+type signalBody struct {
+	TrackID  int64  `json:"track_id"`
+	Kind     string `json:"kind"`
+	At       string `json:"at"`
+	MsPlayed int64  `json:"ms_played"`
+}
+
+// handleSignal records a skip or a pick (§22.4). Fire and forget, like
+// history.
+func (s *Server) handleSignal(w http.ResponseWriter, r *http.Request) error {
+	user := mustUser(r)
+	var body signalBody
+	if err := decodeJSON(r, &body); err != nil {
+		return err
+	}
+	if body.TrackID <= 0 {
+		return apierr.BadRequest("track_id is required")
+	}
+	if body.Kind != store.SignalSkip && body.Kind != store.SignalPick {
+		return apierr.BadRequest("kind must be %q or %q", store.SignalSkip, store.SignalPick)
+	}
+	if body.MsPlayed < 0 {
+		return apierr.BadRequest("ms_played must not be negative")
+	}
+	at, err := parseOptionalTime(body.At)
+	if err != nil {
+		return apierr.BadRequest("at must be an RFC3339 timestamp: %v", err)
+	}
+	if _, err := s.Store.GetTrack(r.Context(), user.ID, body.TrackID); err != nil {
+		return storeError(err, "track %d", body.TrackID)
+	}
+	if err := s.Store.AddSignal(r.Context(), user.ID, body.TrackID, body.Kind, at, body.MsPlayed); err != nil {
+		return apierr.Internal(err, "recording the %s failed", body.Kind)
+	}
+	w.WriteHeader(http.StatusAccepted)
+	return nil
+}
+
 // decorateTracks fills in the response-only stream_url, and the video's.
 func decorateTracks(tracks []model.Track) {
 	for i := range tracks {
