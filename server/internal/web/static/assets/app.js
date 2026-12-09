@@ -380,7 +380,7 @@ function trackMenu(anchor, track, ctx) {
     { label: "Play next", action: () => { player.playNext([track]); toast("Playing next"); } },
     { label: "Add to Up Next", action: () => { player.enqueue([track]); toast("Added to Up Next"); } },
     { label: "Add to playlist…", keepOpen: true, action: (a) => addToPlaylistMenu(a, [track]) },
-    { label: "Start radio", action: () => playMix(`track-${track.id}`) },
+    { label: "Start radio", action: () => player.startRadio({ track }).catch(showError) },
     "-",
     ctx.kind !== "album" ? { label: "Go to album", action: () => { location.hash = `#/albums/${track.album_id}`; } } : null,
     v && v.status === "available" ? { label: "Watch the music video", action: () => player.playTrackVideo(track) } : null,
@@ -437,7 +437,7 @@ function trackTable(ctx) {
       onclick: (e) => {
         if (e.target.closest("a, button")) return;
         const idx = ctx.list.indexOf(track);
-        player.playList(ctx.list, idx < 0 ? 0 : idx);
+        player.playList(ctx.list, idx < 0 ? 0 : idx, { pick: true });
       },
     },
       h("td", { class: "t-num" }, numbers ? (track.number || i + 1) : i + 1),
@@ -631,7 +631,7 @@ views.artist = {
           h("div", { class: "actions" },
             h("button", { class: "button primary", type: "button", onclick: () => playAll(false).catch(showError) }, "▶ Play"),
             h("button", { class: "button", type: "button", onclick: () => playAll(true).catch(showError) }, "⤮ Shuffle"),
-            h("button", { class: "button", type: "button", onclick: () => playMix(`artist-${artist.id}`).catch(showError) }, "📻 Radio"),
+            h("button", { class: "button", type: "button", onclick: () => player.startRadio({ artistId: artist.id }).catch(showError) }, "📻 Radio"),
             state.catalogs.length ? h("button", {
               class: "button", type: "button",
               onclick: (e) => openDiscography(artist.name, e.currentTarget).catch(showError),
@@ -1238,6 +1238,7 @@ views.now = {
         h("div", { class: "actions" },
           favButton(t),
           h("button", { class: "button", type: "button", onclick: (e) => addToPlaylistMenu(e.currentTarget, [t]).catch(showError) }, "Add to playlist…"),
+          player.radio ? null : h("button", { class: "button", type: "button", onclick: () => player.startRadio({ track: t }).catch(showError) }, "📻 Start radio"),
           h("a", { class: "button", href: `#/albums/${t.album_id}` }, "Go to album")),
       ),
     );
@@ -1396,7 +1397,7 @@ function wantedPill(w) {
 async function playLibraryTrack(trackID, albumID) {
   const { tracks } = await api(`/library/albums/${albumID}`);
   const i = tracks.findIndex((t) => t.id === trackID);
-  player.playList(tracks, i < 0 ? 0 : i);
+  player.playList(tracks, i < 0 ? 0 : i, { pick: true });
 }
 
 function catalogTrackRow(t, canWant, { showArt = true, n, sub } = {}) {
@@ -1703,12 +1704,19 @@ const player = {
   lastPos: 0,
   startedAt: null,
   retried: false,
+  // The radio station playing (API.md §22), or null.
+  radio: null,
+  radioTimer: null,
+  radioBusy: false,
 
   current() { return this.queue[this.index] || null; },
 
-  playList(tracks, start = 0, { shuffle = false } = {}) {
+  playList(tracks, start = 0, { shuffle = false, pick = false } = {}) {
     if (!tracks.length) return;
-    this.reportListen();
+    this.endRadio();
+    // Tapping one song moves on from this one (a skip, if it was early);
+    // playing a whole album or playlist doesn't say anything about it.
+    if (pick) { this.leave(); signal(tracks[start], "pick"); } else this.reportListen();
     if (shuffle) {
       this.queue = shuffled(tracks);
       this.index = 0;
@@ -1740,6 +1748,7 @@ const player = {
   async load(autoplay) {
     const t = this.current();
     if (!t) return;
+    this.topUpRadio();
     this.listenedMs = 0;
     this.lastPos = 0;
     this.startedAt = new Date();
@@ -1774,7 +1783,7 @@ const player = {
 
   next({ ended = false } = {}) {
     if (!this.queue.length) return;
-    this.reportListen(ended);
+    if (!ended) this.leave(); else this.reportListen(true);
     if (ended && this.repeat === "one") {
       active().currentTime = 0;
       this.listenedMs = 0;
@@ -1810,7 +1819,8 @@ const player = {
 
   jump(i) {
     if (i === this.index) return;
-    this.reportListen();
+    this.leave();
+    signal(this.queue[i], "pick");
     this.index = i;
     this.load(true);
   },
@@ -1823,6 +1833,7 @@ const player = {
   },
 
   clearUpNext() {
+    this.endRadio();
     this.queue = this.index >= 0 ? [this.queue[this.index]] : [];
     this.index = this.queue.length ? 0 : -1;
     renderQueue();
@@ -1841,6 +1852,84 @@ const player = {
   cycleRepeat() {
     this.repeat = { off: "all", all: "one", one: "off" }[this.repeat];
     updateModeButtons();
+  },
+
+  // Moving on from the song playing: a skip (API.md §22.4) when less than
+  // half of it was heard, and its play counted if it had played long enough.
+  leave() {
+    const t = this.current();
+    if (t && this.startedAt) {
+      const ms = Math.round(this.listenedMs);
+      const half = (t.duration_s || 60) * 500;
+      if (ms < half) signal(t, "skip", ms);
+    }
+    this.reportListen();
+  },
+
+  // --- radio (API.md §22) ---
+
+  // Starts a station on a song or an artist. On the song that is playing, it
+  // carries on and the station's songs replace what follows it.
+  async startRadio({ track = null, artistId = 0 }) {
+    const body = track ? { track_id: track.id } : { artist_id: artistId };
+    const r = await api("/radio", { method: "POST", body });
+    if (!r.tracks.length && !track) { toast("Nothing to play on that radio yet"); return; }
+    const cur = this.current();
+    if (track && cur && cur.id === track.id) {
+      this.endRadio();
+      this.queue = [...this.queue.slice(0, this.index + 1), ...r.tracks];
+      renderQueue();
+    } else {
+      this.endRadio();
+      this.leave();
+      this.queue = track ? [track, ...r.tracks] : r.tracks.slice();
+      this.index = 0;
+      this.load(true);
+    }
+    this.radio = r.station;
+    this.scheduleRadio();
+    renderQueue();
+    toast(`Playing ${r.station.title}`);
+  },
+
+  // Asks the station for enough songs to be ten ahead again.
+  async topUpRadio() {
+    const st = this.radio;
+    if (!st || this.radioBusy) return;
+    this.radioBusy = true;
+    try {
+      const ahead = Math.max(0, this.queue.length - this.index - 1);
+      let r;
+      try {
+        r = await api(`/radio/${st.id}/next`, { method: "POST", body: { ahead } });
+      } catch (e) {
+        if (e.status !== 404 || !this.current()) throw e;
+        // The station is gone (a server restart): start again from here.
+        r = await api("/radio", { method: "POST", body: { track_id: this.current().id } });
+        this.queue = this.queue.slice(0, this.index + 1);
+      }
+      if (this.radio !== st) return; // stopped meanwhile
+      this.radio = r.station;
+      if (r.tracks.length) this.queue.push(...r.tracks);
+      renderQueue();
+      this.scheduleRadio();
+    } catch { /* try again when the next song starts */ } finally {
+      this.radioBusy = false;
+    }
+  },
+
+  // While the station is downloading, look again in a minute.
+  scheduleRadio() {
+    clearTimeout(this.radioTimer);
+    if (this.radio?.downloading > 0) this.radioTimer = setTimeout(() => this.topUpRadio(), 60_000);
+  },
+
+  endRadio() {
+    if (!this.radio) return;
+    api(`/radio/${this.radio.id}`, { method: "DELETE" }).catch(() => {});
+    this.radio = null;
+    clearTimeout(this.radioTimer);
+    renderQueue();
   },
 
   // Play history (API.md §6): a song counts once it has played for half a
@@ -2100,9 +2189,25 @@ function updateNowPlaying() {
   }
 }
 
+// Skips and picks (API.md §22.4). Fire and forget.
+function signal(track, kind, ms) {
+  if (!track?.id) return;
+  api("/signals", { method: "POST", body: { track_id: track.id, kind, ...(ms != null ? { ms_played: ms } : {}) } }).catch(() => {});
+}
+
 function renderQueue() {
   const panel = $("#queue-panel");
   if (panel.hidden) return;
+  const radio = $("#queue-radio");
+  const st = player.radio;
+  radio.hidden = !st;
+  if (st) {
+    radio.replaceChildren(
+      h("div", { class: "q-text" },
+        h("div", { class: "q-title" }, "📻 ", st.title),
+        h("div", { class: "q-sub" }, st.downloading > 0 ? "Finding new songs…" : st.subtitle)),
+      h("button", { class: "button small", type: "button", onclick: () => player.endRadio() }, "Stop radio"));
+  }
   const list = $("#queue-list");
   if (!player.queue.length) {
     list.replaceChildren(h("li", { class: "faint" }, "Nothing queued."));

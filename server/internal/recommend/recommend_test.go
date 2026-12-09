@@ -140,3 +140,47 @@ func TestJoinNames(t *testing.T) {
 		}
 	}
 }
+
+func TestTrackWeightFollowsSkipsPicksAndPlays(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	p := &profile{
+		trackPlays: map[int64]int{2: 15},
+		trackLast:  map[int64]time.Time{2: now.Add(-72 * time.Hour), 7: now.Add(-time.Hour)},
+		favTracks:  map[int64]bool{5: true},
+		trackSkips: map[int64]int{3: 1, 4: 4, 5: 6},
+		trackPicks: map[int64]int{6: 5},
+	}
+	w := func(id int64) float64 { return p.trackWeight(id, now) }
+	neutral := w(1)
+	if neutral != 1 {
+		t.Errorf("a song nothing is known about weighs %v, want 1", neutral)
+	}
+	if w(2) <= 4*neutral {
+		t.Errorf("played 15 times: %v, want well above %v", w(2), neutral)
+	}
+	if w(6) <= 3*neutral {
+		t.Errorf("picked 5 times: %v, want well above %v", w(6), neutral)
+	}
+	if !(w(3) < neutral && w(4) < w(3)) {
+		t.Errorf("skipped once %v, four times %v: want each skip to lower it", w(3), w(4))
+	}
+	if w(5) >= neutral {
+		t.Errorf("a favourite skipped six times weighs %v, want below an unknown song", w(5))
+	}
+	if w(7) >= neutral {
+		t.Errorf("played an hour ago: %v, want held back", w(7))
+	}
+
+	// In a mix, a song skipped again and again rarely comes up.
+	ids := []int64{1, 4}
+	got := 0
+	for i := range 2000 {
+		rng := seededRand(int64(i), 1)
+		if weightedSample(rng, ids, []float64{w(1), w(4)}, 1)[0] == 4 {
+			got++
+		}
+	}
+	if got > 300 {
+		t.Errorf("a song skipped four times was picked first %d times in 2000 against an unknown one", got)
+	}
+}

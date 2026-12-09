@@ -133,6 +133,20 @@ CREATE TABLE IF NOT EXISTS history (
 );
 CREATE INDEX IF NOT EXISTS history_user_time ON history (user_id, played_at DESC);
 
+-- What a listener does with a song besides playing it through: "skip" when
+-- they moved on before hearing half of it, "pick" when they chose it
+-- themselves rather than it coming up next. Recommendations play skipped
+-- songs less and picked ones more.
+CREATE TABLE IF NOT EXISTS track_signals (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id   INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    track_id  INTEGER NOT NULL REFERENCES tracks (id) ON DELETE CASCADE,
+    kind      TEXT    NOT NULL,
+    at        TEXT    NOT NULL,
+    ms_played INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS track_signals_user_time ON track_signals (user_id, at DESC);
+
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL

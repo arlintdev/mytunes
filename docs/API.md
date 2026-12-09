@@ -2017,3 +2017,109 @@ On Home, after Made for you, each row hidden when empty:
 - **A `similar` mix page**: the mix's cover collage, title and subtitle, Play
   (the library's songs, in order), **Want all**, and the songs, each with Play
   or Want. After a Want, show the server's message and reload the page.
+
+## 22. Radio, skips and picks
+
+Radio is started on a song or an artist and keeps the queue **10 songs
+ahead** for as long as it plays: by the artist it started on, artists the
+household plays with them, and artists the music catalogs say are like them.
+Library songs fill the queue at once. When a catalog is on (§20) and a
+provider can download, the station also **wants** a few recommended songs the
+library doesn't have, in the background, about one for every two songs it
+hands out and at most two at a time. Each joins the queue on the next ask
+after it has downloaded. They are ordinary Wanted requests (§4), owned by the
+listener, and stay in the library. A child's station never downloads.
+
+Songs are picked with the listener's habits in mind (§22.4): favourites,
+songs played a lot and songs they choose themselves come up more; each recent
+skip halves a song's chances. The same weighting applies to Daily Mixes and
+the artist and song radio mixes of §19.
+
+Stations live in the server's memory. One not asked for 12 hours is
+forgotten, and so are all of them when the server restarts; an account keeps
+at most 8.
+
+### 22.1 `POST /api/v1/radio`
+
+```json
+{ "track_id": 12 }
+```
+
+or `{ "artist_id": 3 }`. → `201`:
+
+```json
+{
+  "station": {
+    "id": "9f2c41d0a7b3e8c5d1",
+    "title": "15 Step Radio",
+    "subtitle": "Radiohead, Aphex Twin and more",
+    "art_urls": ["/api/v1/albums/1/art"],
+    "seed_track_id": 12,
+    "seed_artist_id": 3,
+    "downloads": true,
+    "downloading": 0
+  },
+  "tracks": [ Track ]
+}
+```
+
+`tracks` are the 10 songs to queue **after** the seed, which is not among
+them: started on the song that's playing, the app appends them; started from a
+list, it plays the seed and then them. Started on an artist,
+`seed_track_id` is `null` and the app plays `tracks` from the first.
+`downloads` says whether the station adds songs that aren't in the library;
+`downloading` is how many it is getting now. → `404` for a song or artist this
+account can't see, `400` with neither.
+
+### 22.2 `POST /api/v1/radio/{id}/next`
+
+```json
+{ "ahead": 7 }
+```
+
+`ahead` is how many songs the app still has queued after the one playing. →
+`200` with the same shape: `tracks` to append, enough to bring it back to 10.
+Songs that have just finished downloading come first, even when the queue is
+already full. Ask when a new song starts, and every minute or so while
+`downloading` is above 0. → `404` once the station is gone (stopped,
+forgotten, or the server restarted): start a new one on the song that's
+playing, with that song as `track_id`.
+
+### 22.3 `DELETE /api/v1/radio/{id}`
+
+→ `204`. Downloads already started carry on and land in the library. Playing
+something else (an album, a playlist, a mix) also ends the radio in the app;
+it should send this.
+
+### 22.4 `POST /api/v1/signals`
+
+```json
+{ "track_id": 12, "kind": "skip", "ms_played": 8200, "at": "2026-12-09T18:00:00Z" }
+```
+
+`kind` is:
+
+- `skip`: the listener pressed Next, or tapped another song to play, before
+  hearing half of this one. A song that ends on its own, one they go back to
+  with Previous, and one they leave by playing a whole album, playlist or mix
+  are not skips.
+- `pick`: the listener chose this song themselves: tapped it in a list, a
+  search result or Up Next. A song the queue, a mix or the radio moved on to
+  is not a pick; neither is pressing Play on a whole album or playlist.
+
+`ms_played` and `at` are optional (`at` defaults to now). → `202`, fire and
+forget like §6 history. → `400` for another `kind`, `404` for a song this
+account can't see. Skips and picks from the last 90 days count.
+
+### 22.5 What the apps do
+
+- **Start radio** on a song (its menu, and Now Playing) and on an artist (the
+  artist page's Radio button) starts a station: §22.1, then play as described
+  there. It replaces the queue.
+- While a station plays, ask §22.2 each time a new song starts and once a
+  minute while `downloading` > 0, and append what comes back. Up Next shows
+  the station's title, and "Finding new songs…" while `downloading` > 0.
+- Stop the station (§22.3) when the listener plays anything else, clears the
+  queue, or stops radio from Up Next. On a `404` from §22.2, start again from
+  the current song.
+- Send §22.4 skips and picks for every song, radio or not.

@@ -46,6 +46,7 @@ const (
 type env struct {
 	t        *testing.T
 	srv      *httptest.Server
+	api      *httpapi.Server
 	store    *store.Store
 	scanner  *library.Scanner
 	fake     *fake.Provider
@@ -201,9 +202,11 @@ func newEnv(t *testing.T, opts ...func(*config.Config)) *env {
 
 	srv := httptest.NewServer(apiServer.Handler())
 	t.Cleanup(srv.Close)
+	// Before the store closes: background work still writes to it.
+	t.Cleanup(apiServer.Wait)
 
 	e := &env{
-		t: t, srv: srv, store: st, scanner: scanner, fake: fakeProv, songs: songs, testCat: testCat,
+		t: t, srv: srv, api: apiServer, store: st, scanner: scanner, fake: fakeProv, songs: songs, testCat: testCat,
 		limiter: limiter, remover: remover, videos: videos,
 		musicDir: musicDir, trashDir: cfg.TrashDir, cfg: cfg,
 	}

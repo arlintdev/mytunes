@@ -77,6 +77,9 @@ type Server struct {
 	// similar finds music like what people play, through the catalogs
 	// (docs/API.md §21). Nil when there are no catalogs.
 	similar *discover.Finder
+
+	// radio holds the radio stations that are playing (docs/API.md §22).
+	radio *radioStations
 }
 
 // New validates the dependencies and returns a Server.
@@ -107,6 +110,7 @@ func New(d Deps) (*Server, error) {
 		refreshReplay: newRefreshReplay(),
 		recs:          recommend.New(d.Store, d.Registry, d.Logger),
 		similar:       newFinder(d),
+		radio:         newRadioStations(),
 	}, nil
 }
 
@@ -192,6 +196,9 @@ func (s *Server) Handler() http.Handler {
 	api("POST", "/catalog/want", s.handleCatalogWant)
 	api("GET", "/mixes/{id}", s.handleGetMix)
 	api("GET", "/discover/mixes/{id}", s.handleSimilarMix)
+	api("POST", "/radio", s.handleStartRadio)
+	api("POST", "/radio/{id}/next", s.handleRadioNext)
+	api("DELETE", "/radio/{id}", s.handleStopRadio)
 	api("GET", "/recommendations/rediscover", s.handleRediscover)
 	api("GET", "/recommendations/suggestions", s.handleSuggestions)
 	api("GET", "/library/artists/{id}/related", s.handleRelatedArtists)
@@ -230,6 +237,7 @@ func (s *Server) Handler() http.Handler {
 
 	api("PUT", "/tracks/{id}/favorite", s.handleSetFavorite)
 	api("POST", "/history", s.handleHistory)
+	api("POST", "/signals", s.handleSignal)
 
 	// Playback handoff: see where you are listening and move it here, or send
 	// it there. Everything rides the heartbeat a playing client already sends;
