@@ -65,7 +65,6 @@ fun QueueSheet(onDismiss: () -> Unit) {
                     TextButton(onClick = { player.clearQueue(); onDismiss() }) { Text("Clear queue", color = Palette.accent) }
                 }
             }
-            station?.let { st -> item("station") { StationHeader(st, onStop = { app.radio.end() }) } }
             item("playing-header") { QueueHeader("Playing") }
             item("playing") {
                 QueueRow(
@@ -74,7 +73,16 @@ fun QueueSheet(onDismiss: () -> Unit) {
                     trailing = { Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play", tint = Palette.secondaryText) },
                 )
             }
-            item("up-next-header") { QueueHeader(if (upNext.isEmpty()) "Up Next" else "Up Next · ${upNext.size}") }
+            item("up-next-header") {
+                // The station filling the queue, if one is, heads the songs it
+                // queued: they are Up Next, and it is where they come from.
+                val st = station
+                if (st != null) {
+                    StationHeader(st, upNext.size, onStop = { app.radio.end() })
+                } else {
+                    QueueHeader(if (upNext.isEmpty()) "Up Next" else "Up Next · ${upNext.size}")
+                }
+            }
             if (upNext.isEmpty()) {
                 item("nothing") {
                     Text(
@@ -98,21 +106,29 @@ fun QueueSheet(onDismiss: () -> Unit) {
     }
 }
 
-/** The station playing: its name, what it is doing, and Stop radio, which leaves the queue as it is. */
+/**
+ * Up Next's heading while radio plays: the count, the station the songs come
+ * from, "Finding new songs…" while it gets songs the library doesn't have, and
+ * Stop radio, which leaves the queue as it is.
+ */
 @Composable
-private fun StationHeader(station: RadioStation, onStop: () -> Unit) {
+private fun StationHeader(station: RadioStation, count: Int, onStop: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(12.dp)).background(Palette.surfaceRaised)
-            .padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Outlined.Radio, null, tint = Palette.accent)
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(station.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val line = if (station.downloading > 0) "Finding new songs…" else station.subtitle
-            if (line.isNotBlank()) {
-                Text(line, style = MaterialTheme.typography.bodySmall, color = Palette.secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f)) {
+            Text(
+                if (count == 0) "Up Next" else "Up Next · $count",
+                style = MaterialTheme.typography.labelLarge, color = Palette.tertiaryText,
+            )
+            Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Radio, null, tint = Palette.accent, modifier = Modifier.size(16.dp))
+                val line = "From ${station.title}" + if (station.downloading > 0) " · Finding new songs…" else ""
+                Text(
+                    line, style = MaterialTheme.typography.bodySmall, color = Palette.secondaryText,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp),
+                )
             }
         }
         TextButton(onClick = onStop) { Text("Stop radio", color = Palette.accent) }

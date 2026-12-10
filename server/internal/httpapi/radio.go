@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -103,6 +104,11 @@ type station struct {
 	// a set.
 	handed []int64
 	played map[int64]bool
+	// songs are the catalog.SongKey of each song handed out that is still
+	// kept out, so another copy of it isn't, and keys every song's key the
+	// station has seen.
+	songs map[string]bool
+	keys  map[int64]string
 
 	// sources are the artist names whose popular songs it may want, the
 	// seed first; next is the one it is on and tried what it has looked at.
@@ -192,7 +198,8 @@ func (s *Server) handleStartRadio(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	ctx := r.Context()
-	st := &station{userID: user.ID, played: map[int64]bool{}, tried: map[string]bool{}, last: time.Now()}
+	st := &station{userID: user.ID, played: map[int64]bool{}, songs: map[string]bool{}, keys: map[int64]string{},
+		tried: map[string]bool{}, last: time.Now()}
 	switch {
 	case body.TrackID > 0:
 		tracks, err := s.Store.TracksByIDs(ctx, user.ID, []int64{body.TrackID})
@@ -212,8 +219,8 @@ func (s *Server) handleStartRadio(w http.ResponseWriter, r *http.Request) error 
 		}
 		st.seed, st.seedTrack = *a, body.TrackID
 		st.title = tracks[0].Title + " Radio"
-		st.played[body.TrackID] = true
-		st.handed = []int64{body.TrackID}
+		st.keys[body.TrackID] = catalog.SongKey(tracks[0].Artist, tracks[0].Title)
+		st.hand(body.TrackID)
 	case body.ArtistID > 0:
 		a, _, err := s.Store.GetArtist(ctx, user.ID, body.ArtistID)
 		if err != nil {
@@ -329,6 +336,15 @@ func (s *Server) radioNext(ctx context.Context, user model.User, st *station, ah
 func (st *station) hand(id int64) {
 	st.handed = append(st.handed, id)
 	st.played[id] = true
+	if k := st.keys[id]; k != "" {
+		st.songs[k] = true
+	}
+}
+
+// fresh says whether a song may be handed out: neither it nor another copy
+// of it is among the songs kept out.
+func (st *station) fresh(id int64) bool {
+	return !st.played[id] && !st.songs[st.keys[id]]
 }
 
 // radioPick takes the next library song from the pool, filling it when it
@@ -338,7 +354,7 @@ func (s *Server) radioPick(ctx context.Context, user model.User, st *station) (i
 		for len(st.pool) > 0 {
 			id := st.pool[0]
 			st.pool = st.pool[1:]
-			if !st.played[id] {
+			if st.fresh(id) {
 				return id, true, nil
 			}
 		}
@@ -401,7 +417,8 @@ func (s *Server) radioFill(ctx context.Context, user model.User, st *station) ([
 	seen := map[int64]bool{}
 	out := make([]int64, 0, len(visible))
 	for _, t := range visible {
-		if !seen[t.ID] && !st.played[t.ID] {
+		st.keys[t.ID] = catalog.SongKey(t.Artist, t.Title)
+		if !seen[t.ID] && st.fresh(t.ID) {
 			seen[t.ID] = true
 			out = append(out, t.ID)
 		}
@@ -458,17 +475,23 @@ func (st *station) forget() {
 		// small library still plays.
 		keep = keep[len(keep)-min(len(keep), 3):]
 	}
+	st.keepOut(keep)
+}
+
+// keepOut makes ids the only songs kept out of the queue.
+func (st *station) keepOut(ids []int64) {
 	st.played = map[int64]bool{}
-	for _, id := range keep {
+	st.songs = map[string]bool{}
+	for _, id := range ids {
 		st.played[id] = true
+		if k := st.keys[id]; k != "" {
+			st.songs[k] = true
+		}
 	}
 }
 
 func (st *station) forgetAllButLast() {
-	st.played = map[int64]bool{}
-	if n := len(st.handed); n > 0 {
-		st.played[st.handed[n-1]] = true
-	}
+	st.keepOut(st.handed[max(0, len(st.handed)-1):])
 }
 
 // --- downloads -----------------------------------------------------------------
@@ -486,6 +509,7 @@ func (s *Server) radioDownloaded(ctx context.Context, user model.User, st *stati
 		switch req.Status {
 		case model.StateAvailable:
 			if id := s.radioTrackFor(ctx, user, p, req); id > 0 {
+				st.keys[id] = catalog.SongKey(p.artist, p.title)
 				done = append(done, id)
 			}
 		case model.StateFailed, model.StateCancelled:
@@ -620,13 +644,23 @@ func (s *Server) radioDescribe(ctx context.Context, user model.User, st *station
 		id := st.seedTrack
 		out.SeedTrackID = &id
 	}
+	// Each name once: a library can hold "Evan Honer" twice, once per
+	// spelling of an album artist.
 	names := []string{st.seed.Name}
-	if artists, err := s.Store.ArtistsByIDs(ctx, user.ID, st.artists[1:min(len(st.artists), 4)]); err == nil {
+	more := st.downloads
+	if artists, err := s.Store.ArtistsByIDs(ctx, user.ID, st.artists[1:]); err == nil {
 		for _, a := range artists {
+			if slices.ContainsFunc(names, func(n string) bool { return catalog.SameName(firstCredit(n), firstCredit(a.Name)) }) {
+				continue
+			}
+			if len(names) == 4 {
+				more = true
+				break
+			}
 			names = append(names, a.Name)
 		}
 	}
-	out.Subtitle = joinArtistNames(names, len(st.artists) > 4 || st.downloads)
+	out.Subtitle = joinArtistNames(names, more)
 	seen := map[int64]bool{}
 	recent := st.handed[max(0, len(st.handed)-20):]
 	if loaded, err := s.Store.TracksByIDs(ctx, user.ID, recent); err == nil {
@@ -638,6 +672,11 @@ func (s *Server) radioDescribe(ctx context.Context, user model.User, st *station
 		}
 	}
 	return out
+}
+
+// firstCredit is the first artist of "A, B" or "A feat. B".
+func firstCredit(name string) string {
+	return strings.SplitN(catalog.SongKey(name, ""), "\x00", 2)[0]
 }
 
 // joinArtistNames is "A, B and C", or "A, B, C and more".

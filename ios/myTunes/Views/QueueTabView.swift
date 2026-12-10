@@ -55,15 +55,6 @@ struct QueueList: View {
             }
 
             Section {
-                // The station filling the queue, if one is: what it is, what
-                // it is doing, and the way to stop it.
-                if let station = player.station {
-                    RadioStationRow(station: station, stop: player.stopRadio)
-                        .listRowBackground(Theme.background)
-                        .listRowSeparatorTint(Theme.hairline)
-                        .deleteDisabled(true)
-                        .moveDisabled(true)
-                }
                 if player.upNext.isEmpty {
                     Text("Nothing queued after this.")
                         .foregroundStyle(Theme.secondaryText)
@@ -99,7 +90,11 @@ struct QueueList: View {
                 }
                 .onMove { player.moveInUpNext(fromOffsets: $0, toOffset: $1) }
             } header: {
-                if !player.upNext.isEmpty {
+                // The station filling the queue, if one is, heads the songs
+                // it queued: they are Up Next, and it is where they come from.
+                if let station = player.station {
+                    RadioQueueHeader(station: station, count: player.upNext.count, stop: player.stopRadio)
+                } else if !player.upNext.isEmpty {
                     Text("Up Next · \(player.upNext.count)")
                         .foregroundStyle(Theme.tertiaryText)
                 }
@@ -120,52 +115,44 @@ struct QueueList: View {
 
 // MARK: - Radio
 
-/// The radio station filling the queue (docs/API.md §22), at the top of Up
-/// Next: its name, "Finding new songs…" while it is getting songs the library
-/// doesn't have, and Stop Radio. Stopping keeps the songs it has queued.
-struct RadioStationRow: View {
+/// Up Next's heading while a radio station fills the queue (docs/API.md §22):
+/// the count, the station the songs come from, "Finding new songs…" while it
+/// is getting songs the library doesn't have, and Stop Radio. Stopping keeps
+/// the songs it has queued.
+struct RadioQueueHeader: View {
     let station: RadioStation
+    let count: Int
     let stop: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "dot.radiowaves.left.and.right")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(Theme.accent)
-                .frame(width: 40, height: 40)
-                .background(Theme.surfaceRaised, in: .rect(cornerRadius: 8, style: .continuous))
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(station.title)
-                    .font(.body)
-                    .foregroundStyle(Theme.primaryText)
-                    .lineLimit(1)
-                Group {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(count > 0 ? "Up Next · \(count)" : "Up Next")
+                    .foregroundStyle(Theme.tertiaryText)
+                HStack(spacing: 6) {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .foregroundStyle(Theme.accent)
+                        .accessibilityHidden(true)
+                    Text("From \(station.title)")
+                        .foregroundStyle(Theme.secondaryText)
+                        .lineLimit(1)
                     if station.isDownloading {
-                        HStack(spacing: 6) {
-                            ProgressView()
-                                .controlSize(.mini)
-                            Text("Finding new songs…")
-                        }
-                    } else if !station.subtitle.isEmpty {
-                        Text(station.subtitle)
+                        Text("· Finding new songs…")
+                            .foregroundStyle(Theme.tertiaryText)
+                            .lineLimit(1)
+                            .layoutPriority(-1)
                     }
                 }
                 .font(.caption)
-                .foregroundStyle(Theme.secondaryText)
-                .lineLimit(1)
             }
-
             Spacer(minLength: 8)
-
             Button("Stop Radio", action: stop)
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
-                .tint(Theme.accent)
+                .buttonStyle(.borderless)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.accent)
                 .accessibilityHint("Keeps the songs already queued")
         }
+        .textCase(nil)
         .padding(.vertical, 2)
     }
 }

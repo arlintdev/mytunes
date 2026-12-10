@@ -315,10 +315,11 @@ input[type="range"] { accent-color: var(--accent); height: 4px; cursor: pointer;
 }
 .queue-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .queue-head h2 { font-size: 17px; margin: 0; }
-.queue-radio { display: flex; align-items: center; gap: 8px; padding: 8px; margin-bottom: 8px; border-radius: 8px; background: var(--surface); }
-.queue-radio .q-text { flex: 1; min-width: 0; }
-.queue-radio .q-title { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.queue-radio .q-sub { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.queue-radio { display: flex; align-items: baseline; gap: 8px; margin: -4px 0 10px; font-size: 12px; color: var(--text-2); }
+.queue-radio .q-from { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.queue-radio strong { color: var(--text); font-weight: 600; }
+.link-btn { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--accent); cursor: pointer; }
+.link-btn:hover { text-decoration: underline; }
 .queue-list { list-style: none; margin: 0; padding: 0; }
 .queue-list li {
   display: flex;
