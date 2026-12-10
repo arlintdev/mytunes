@@ -70,6 +70,15 @@ enum APIError: Error, Sendable {
         }
     }
 
+    /// The server has no such *endpoint*: an older server, answering for a
+    /// feature it predates. Its router answers a bare 404 (or 405) with no
+    /// error envelope, where a server that has the endpoint and no such
+    /// song or artist answers with one.
+    var isMissingEndpoint: Bool {
+        if case .unexpectedStatus(let status) = self { return status == 404 || status == 405 }
+        return false
+    }
+
     /// `provider_unavailable` is distinct on purpose: search and requests can
     /// fail while the library stays perfectly playable, and the app should say
     /// so rather than appearing broken.

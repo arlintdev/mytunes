@@ -266,8 +266,9 @@ struct SimilarMixView: View {
             app.banner = "Couldn't find these songs in your library."
             return
         }
-        let start = trackID.flatMap { id in tracks.firstIndex { $0.id == id } } ?? 0
-        app.player.play(tracks, startingAt: start, source: resolved.title)
+        let start = trackID.flatMap { id in tracks.firstIndex { $0.id == id } }
+        // A song tapped is a pick; Play on the whole mix is not.
+        app.player.play(tracks, startingAt: start ?? 0, source: resolved.title, picked: start != nil)
     }
 }
 
@@ -378,7 +379,7 @@ private struct TrackCollectionPage<Art: View>: View {
                                     showsArtwork: true,
                                     showsAlbum: true,
                                     isCurrent: app.player.currentTrack?.id == track.id,
-                                    onPlay: { app.player.play(tracks, startingAt: index, source: source) },
+                                    onPlay: { app.player.play(tracks, startingAt: index, source: source, picked: true) },
                                     onToggleFavorite: { onToggleFavorite(track) }
                                 )
                                 .padding(.horizontal, 16)

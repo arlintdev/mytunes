@@ -218,7 +218,7 @@ fun SearchScreen(canSearch: Boolean, onAlbum: (Long) -> Unit, onWanted: () -> Un
                             track = track,
                             leading = { Artwork(track.albumId?.let { api.albumArtPath(it) }, track.album, Modifier.size(46.dp), ArtSize.Small, 6.dp) },
                             subtitle = listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · "),
-                            onClick = { player.play(api, songs, i) },
+                            onClick = { player.play(api, songs, i, pick = true) },
                             onAlbum = onAlbum,
                         )
                     }

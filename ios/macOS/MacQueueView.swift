@@ -38,6 +38,9 @@ struct MacQueueView: View {
             }
 
             Section("Up Next") {
+                if let station = player.station {
+                    RadioStationRow(station: station, stop: player.stopRadio)
+                }
                 ForEach(player.upNext) { track in
                     MacQueueRow(
                         track: track,
@@ -74,7 +77,7 @@ struct MacQueueView: View {
 
     private func play(_ track: Track) {
         guard let index = player.queue.firstIndex(of: track) else { return }
-        player.play(at: index)
+        player.play(at: index, picked: true)
     }
 
     private func remove(_ track: Track) {

@@ -245,7 +245,7 @@ struct PlaylistDetailView: View {
                             showsArtwork: true,
                             isCurrent: app.player.currentTrack?.id == track.id,
                             onPlay: {
-                                app.player.play(model.tracks, startingAt: index, source: playlist.name)
+                                app.player.play(model.tracks, startingAt: index, source: playlist.name, picked: true)
                             },
                             onToggleFavorite: { Task { await model.toggleFavorite(track) } },
                             onDelete: app.canDelete ? { pendingDeletion = track } : nil

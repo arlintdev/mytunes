@@ -263,6 +263,21 @@ final class PlayerEngine {
     private var playStartedAt: Date?
     private var playedMilliseconds: Double = 0
 
+    // MARK: Radio (docs/API.md §22)
+
+    /// The radio station playing, or nil. While there is one, it keeps the
+    /// queue ten songs ahead.
+    private(set) var station: RadioStation?
+    /// The station an ask for more songs is out for, so a song starting
+    /// meanwhile does not send a second one…
+    private var radioAskingFor: String?
+    /// …but asks again once it is answered, with the queue as it is then.
+    private var radioAskAgain = false
+    /// Asks again a minute on while the station is downloading songs.
+    private var radioTimer: Task<Void, Never>?
+    /// How long that minute is. A setting only so the tests need not wait.
+    var radioRecheckInterval: Duration = .seconds(60)
+
     // MARK: Init
 
     #if os(iOS)
@@ -338,6 +353,8 @@ final class PlayerEngine {
 
     /// Swapped when the app signs in, signs out, or enters demo mode.
     func replaceAPI(_ api: any MyTunesAPI) {
+        // Stopped on the server it was started on.
+        endRadio()
         self.api = api
         Task { await stopAndClear() }
     }
@@ -345,9 +362,31 @@ final class PlayerEngine {
     // MARK: - Transport
 
     /// Replaces the queue with `tracks` and starts at `index`.
-    func play(_ tracks: [Track], startingAt index: Int = 0, source: String? = nil, shuffled: Bool = false) {
+    ///
+    /// `picked` says the listener tapped that one song to play it — in a
+    /// list or a search result — rather than playing the whole album,
+    /// playlist or mix: it is a pick, and moving on from an early song for
+    /// it is a skip (docs/API.md §22.4).
+    func play(
+        _ tracks: [Track], startingAt index: Int = 0, source: String? = nil,
+        shuffled: Bool = false, picked: Bool = false
+    ) {
+        play(
+            tracks, startingAt: index, source: source, shuffled: shuffled,
+            leaving: picked ? .pickedAnother : .playedCollection, pick: picked
+        )
+    }
+
+    private func play(
+        _ tracks: [Track], startingAt index: Int, source: String?, shuffled: Bool,
+        leaving: ListeningRules.Leaving, pick: Bool
+    ) {
         guard !tracks.isEmpty else { return }
-        reportPlayIfNeeded()
+        let chosen = tracks[min(max(index, 0), tracks.count - 1)]
+        // Something else is playing now, so the radio has ended.
+        endRadio()
+        leave(leaving, for: chosen)
+        if pick { signal(.pick, chosen) }
 
         unshuffledQueue = tracks
         queueSource = source
@@ -366,8 +405,8 @@ final class PlayerEngine {
         loadCurrentItem(autoPlay: true)
     }
 
-    func play(_ track: Track, source: String? = nil) {
-        play([track], startingAt: 0, source: source)
+    func play(_ track: Track, source: String? = nil, picked: Bool = false) {
+        play([track], startingAt: 0, source: source, picked: picked)
     }
 
     func togglePlayPause() {
@@ -407,11 +446,11 @@ final class PlayerEngine {
             return
         }
         if currentIndex > 0 {
-            reportPlayIfNeeded()
+            leave(.previous)
             self.currentIndex = currentIndex - 1
             loadCurrentItem(autoPlay: true)
         } else if repeatMode == .all, !queue.isEmpty {
-            reportPlayIfNeeded()
+            leave(.previous)
             self.currentIndex = queue.count - 1
             loadCurrentItem(autoPlay: true)
         } else {
@@ -452,14 +491,22 @@ final class PlayerEngine {
         seek(to: currentTime + seconds)
     }
 
-    func play(at index: Int) {
+    /// Jumps to a song in the queue. `picked` when the listener tapped it in
+    /// Up Next: a pick, and moving on from an early song for it a skip.
+    func play(at index: Int, picked: Bool = false) {
         guard queue.indices.contains(index) else { return }
-        reportPlayIfNeeded()
+        if picked {
+            leave(.pickedAnother, for: queue[index])
+            signal(.pick, queue[index])
+        } else {
+            reportPlayIfNeeded()
+        }
         currentIndex = index
         loadCurrentItem(autoPlay: true)
     }
 
     func stopAndClear() async {
+        endRadio()
         reportPlayIfNeeded()
         player.pause()
         player.replaceCurrentItem(with: nil)
@@ -630,6 +677,9 @@ final class PlayerEngine {
         // file, so a queue that mixes a loud remaster with a quiet rip is set
         // differently for each one.
         applyVolume()
+        // A new song has started: the station, if one is playing, tops the
+        // queue back up.
+        askRadioForMore()
 
         // The video, where it may play, beats even an offline copy: a person
         // on Wi-Fi with the video on has asked to see it. Offline copies are
@@ -857,7 +907,7 @@ final class PlayerEngine {
     }
 
     private func advance(userInitiated: Bool) {
-        reportPlayIfNeeded()
+        leave(userInitiated ? .next : .ended)
         guard let currentIndex else { return }
 
         if repeatMode == .one, !userInitiated {
@@ -1241,6 +1291,153 @@ final class PlayerEngine {
             ) { @Sendable _ in artwork }
             MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         }
+    }
+
+    // MARK: - Radio (docs/API.md §22)
+
+    /// Plays a station the server has just started (§22.1).
+    ///
+    /// Started on the song playing, that song carries on and the station's
+    /// songs replace what follows it. Started on another song, that song
+    /// plays and the station's follow it. Started on an artist, the
+    /// station's songs play from the first.
+    func playRadio(_ page: RadioPage, from seed: Track? = nil) {
+        if let seed, seed.id == currentTrack?.id {
+            endRadio()
+            queueSource = page.station.title
+            replaceUpNext(with: page.tracks)
+        } else if let seed {
+            // Moving on to another song by choice, as a tap in a list is.
+            play(
+                [seed] + page.tracks, startingAt: 0, source: page.station.title, shuffled: false,
+                leaving: .pickedAnother, pick: false
+            )
+        } else {
+            guard !page.tracks.isEmpty else { return }
+            play(page.tracks, source: page.station.title)
+        }
+        station = page.station
+        scheduleRadioCheck()
+    }
+
+    /// Stop Radio in Up Next: ends the station and keeps what it queued.
+    func stopRadio() {
+        endRadio()
+    }
+
+    /// Ends the station, telling the server (§22.3) without waiting for it.
+    private func endRadio() {
+        guard let station else { return }
+        self.station = nil
+        radioAskingFor = nil
+        radioAskAgain = false
+        radioTimer?.cancel()
+        radioTimer = nil
+        let api = self.api
+        Task.detached { await api.stopRadio(stationID: station.id) }
+    }
+
+    /// Asks the station for enough songs to be ten ahead again (§22.2).
+    ///
+    /// A 404 means the station is gone — the server restarted, or forgot it
+    /// — so a new one starts on the song playing and its songs replace what
+    /// follows. Any other failure is left for the next song to try again:
+    /// the radio is never worth interrupting the music for.
+    private func askRadioForMore() {
+        guard let station else { return }
+        guard radioAskingFor != station.id else {
+            radioAskAgain = true
+            return
+        }
+        radioAskingFor = station.id
+        radioAskAgain = false
+        let ahead = upNext.count
+        let current = currentTrack?.id
+        let api = self.api
+        Task { [weak self] in
+            var page: RadioPage?
+            var restarted = false
+            do {
+                page = try await api.radioNext(stationID: station.id, ahead: ahead)
+            } catch let error as APIError where error.isNotFound {
+                if let current {
+                    page = try? await api.startRadio(.track(current))
+                    restarted = true
+                }
+            } catch {}
+            guard let self, self.station?.id == station.id else { return }
+            self.radioAskingFor = nil
+            if let page {
+                self.station = page.station
+                if restarted {
+                    self.replaceUpNext(with: page.tracks)
+                } else {
+                    self.appendToUpNext(page.tracks)
+                }
+            }
+            if page != nil, self.radioAskAgain {
+                // Songs started while it was asking: ask for them too.
+                self.askRadioForMore()
+            } else {
+                self.radioAskAgain = false
+                self.scheduleRadioCheck()
+            }
+        }
+    }
+
+    /// While the station is downloading songs, asks again in a minute: each
+    /// joins the queue on the first ask after it has landed.
+    private func scheduleRadioCheck() {
+        radioTimer?.cancel()
+        radioTimer = nil
+        guard let station, station.isDownloading else { return }
+        let interval = radioRecheckInterval
+        radioTimer = Task { [weak self] in
+            try? await Task.sleep(for: interval)
+            guard !Task.isCancelled, let self, self.station?.id == station.id else { return }
+            self.askRadioForMore()
+        }
+    }
+
+    /// Everything after the song playing becomes `tracks`, in order.
+    private func replaceUpNext(with tracks: [Track]) {
+        guard let currentIndex else { return }
+        queue = Array(queue[...currentIndex]) + tracks
+        unshuffledQueue = queue
+        isShuffled = false
+        updateNowPlayingQueueInfo()
+    }
+
+    private func appendToUpNext(_ tracks: [Track]) {
+        guard !tracks.isEmpty else { return }
+        queue.append(contentsOf: tracks)
+        // Turning shuffle off goes back to this copy, which must not lose them.
+        if !unshuffledQueue.isEmpty { unshuffledQueue.append(contentsOf: tracks) }
+        updateNowPlayingQueueInfo()
+    }
+
+    // MARK: - Skips and picks (docs/API.md §22.4)
+
+    /// Moving on from the song playing. A skip when the listener chose to
+    /// before half of it was heard; its play counted (§6) either way, if it
+    /// played long enough. `next` is the song being moved to, when one was
+    /// chosen: choosing the song already playing again is not leaving it.
+    private func leave(_ leaving: ListeningRules.Leaving, for next: Track? = nil) {
+        if let track = currentTrack, playStartedAt != nil, next?.id != track.id {
+            let heard = max(playedMilliseconds / 1_000, currentTime)
+            let length = duration > 0 ? duration : Double(track.durationS)
+            if ListeningRules.isSkip(leaving, heard: heard, duration: length) {
+                signal(.skip, track, msPlayed: Int(heard * 1_000))
+            }
+        }
+        reportPlayIfNeeded()
+    }
+
+    /// Fire and forget: a skip or a pick never holds up playback.
+    private func signal(_ kind: ListeningSignal.Kind, _ track: Track, msPlayed: Int? = nil) {
+        let signal = ListeningSignal(trackID: track.id, kind: kind, msPlayed: msPlayed)
+        let api = self.api
+        Task.detached { await api.sendSignal(signal) }
     }
 
     // MARK: - History

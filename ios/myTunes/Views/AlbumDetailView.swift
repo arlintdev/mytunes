@@ -271,6 +271,6 @@ struct AlbumDetailView: View {
 
     private func play(_ track: Track, in model: AlbumDetailViewModel) {
         guard let index = model.tracks.firstIndex(of: track) else { return }
-        app.player.play(model.tracks, startingAt: index, source: resolved.title)
+        app.player.play(model.tracks, startingAt: index, source: resolved.title, picked: true)
     }
 }

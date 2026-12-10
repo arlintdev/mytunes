@@ -12,6 +12,7 @@ import dev.notdone.mytunes.data.Preferences
 import dev.notdone.mytunes.ui.AppLock
 import dev.notdone.mytunes.data.SessionStore
 import dev.notdone.mytunes.playback.Handoff
+import dev.notdone.mytunes.playback.Radio
 import dev.notdone.mytunes.playback.VideoPolicy
 import dev.notdone.mytunes.data.StoredSession
 import kotlinx.coroutines.CoroutineScope
@@ -38,6 +39,7 @@ class MyTunesApp : Application(), SingletonImageLoader.Factory {
     val sessions by lazy { SessionStore(this) }
     val preferences by lazy { Preferences(this) }
     val handoff by lazy { Handoff(this) }
+    val radio by lazy { Radio(this) }
     val offline by lazy { OfflineStore(this) }
     val lock by lazy { AppLock(this) }
     val videos by lazy { VideoPolicy(this, preferences) }
@@ -83,6 +85,8 @@ class MyTunesApp : Application(), SingletonImageLoader.Factory {
 
     suspend fun signOut() {
         val api = api
+        // The station belongs to this account.
+        radio.end()
         _phase.value = Phase.SignedOut
         lock.unlocked()
         // The next account must not inherit this one's offline music.

@@ -179,7 +179,8 @@ internal fun playFromCatalog(api: Api, player: PlayerConnection, scope: Coroutin
         val list = playable.mapNotNull { ct ->
             albums[ct.libraryAlbumId]?.firstOrNull { it.id == ct.libraryTrackId } ?: ct.libraryTrack()
         }
-        player.play(api, list, start)
+        // Tapped on the page: a pick (§22.4).
+        player.play(api, list, start, pick = true)
     }
 }
 

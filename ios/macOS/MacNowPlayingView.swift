@@ -214,6 +214,26 @@ struct MacNowPlayingView: View {
                     }
                 }
                 Spacer(minLength: 0)
+                if app.hasMixes {
+                    Menu {
+                        Button("Start Radio", systemImage: "dot.radiowaves.left.and.right") {
+                            Task { await app.startRadio(on: track) }
+                        }
+                        if player.station != nil {
+                            Button("Stop Radio", systemImage: "stop.circle") { player.stopRadio() }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.title3)
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .frame(width: 32, height: 32)
+                    .help("More")
+                    .accessibilityLabel("More")
+                }
                 MacAirPlayButton(player: player.routingPlayer)
                     .frame(width: 32, height: 32)
                     .help("AirPlay")
@@ -253,6 +273,15 @@ struct MacNowPlayingView: View {
                 Text("Up Next")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Theme.tertiaryText)
+                if let station = player.station {
+                    Label(
+                        station.isDownloading ? "\(station.title) · Finding new songs…" : station.title,
+                        systemImage: "dot.radiowaves.left.and.right"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(Theme.accent)
+                    .lineLimit(1)
+                }
                 ForEach(Array(next.enumerated()), id: \.offset) { _, track in
                     HStack(spacing: 8) {
                         Text(track.title)

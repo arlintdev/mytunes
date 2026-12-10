@@ -354,6 +354,23 @@ struct NowPlayingView: View {
                 }
             }
             Spacer(minLength: 0)
+            if app.hasMixes {
+                Menu {
+                    Button("Start Radio", systemImage: "dot.radiowaves.left.and.right") {
+                        Task { await app.startRadio(on: track) }
+                    }
+                    if player.station != nil {
+                        Button("Stop Radio", systemImage: "stop.circle") { player.stopRadio() }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.title3)
+                        .foregroundStyle(Theme.secondaryText)
+                        .frame(width: 40, height: 40)
+                        .contentShape(.rect)
+                }
+                .accessibilityLabel("More")
+            }
             Button {
                 Task { await toggleFavorite(track) }
             } label: {

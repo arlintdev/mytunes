@@ -76,6 +76,18 @@ protocol MyTunesAPI: AnyObject, Sendable, OfflineSource {
     /// "Fans also like", for an artist page.
     func relatedArtists(artistID: Int, limit: Int) async throws -> Listing<Artist>
 
+    // MARK: Radio, skips and picks (§22)
+    /// `POST /radio`: starts a station on a song or an artist.
+    func startRadio(_ seed: RadioSeed) async throws -> RadioPage
+    /// `POST /radio/{id}/next`: songs to bring the queue back to ten ahead.
+    /// `ahead` is how many are queued after the one playing. 404 once the
+    /// station is gone.
+    func radioNext(stationID: String, ahead: Int) async throws -> RadioPage
+    /// `DELETE /radio/{id}`. Fire and forget.
+    func stopRadio(stationID: String) async
+    /// `POST /signals`: a skip or a pick. Fire and forget, like history.
+    func sendSignal(_ signal: ListeningSignal) async
+
     // MARK: Finding new music (§20)
     /// `GET /catalogs`: the catalogs that are on. Empty means none of §20 is
     /// shown — no Artists in Search, no Discography button.
@@ -361,6 +373,19 @@ extension MyTunesAPI {
     private static var noHome: APIError {
         .server(status: 404, code: .notFound, message: "This server has no home page or mixes.")
     }
+}
+
+// MARK: - Radio defaults
+
+/// A server from before §22 has no stations, and neither do the tests' stubs.
+/// Starting one answers as such a server would — a bare 404 with no error
+/// envelope, which is how `AppModel` knows to fall back to a §19 radio mix —
+/// and skips and picks go nowhere, as history does when it cannot be sent.
+extension MyTunesAPI {
+    func startRadio(_ seed: RadioSeed) async throws -> RadioPage { throw APIError.unexpectedStatus(404) }
+    func radioNext(stationID: String, ahead: Int) async throws -> RadioPage { throw APIError.unexpectedStatus(404) }
+    func stopRadio(stationID: String) async {}
+    func sendSignal(_ signal: ListeningSignal) async {}
 }
 
 // MARK: - Catalog defaults

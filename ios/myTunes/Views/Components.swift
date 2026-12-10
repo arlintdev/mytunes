@@ -145,11 +145,11 @@ struct TrackRow: View {
             Button("Add to Playlist…", systemImage: "music.note.list") {
                 showingPlaylistPicker = true
             }
-            // Radio that starts with this song (docs/API.md §19.3). Not on a
-            // server from before mixes, where it could only fail.
+            // A radio station that starts with this song (docs/API.md §22).
+            // Not on a server from before mixes, where it could only fail.
             if app.hasMixes {
                 Button("Start Radio", systemImage: "dot.radiowaves.left.and.right") {
-                    Task { await app.startRadio(mixID: Mix.trackRadioID(track.id), for: track.title) }
+                    Task { await app.startRadio(on: track) }
                 }
             }
             // Only when the server has a provider that can search. With none,

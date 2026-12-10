@@ -839,6 +839,97 @@ actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI, CatalogAdmi
         .server(status: 404, code: .notFound, message: "mix \(id) does not exist")
     }
 
+    // MARK: - Radio, skips and picks (§22)
+
+    /// A demo station: the songs it still has to hand out, and what it is.
+    private struct DemoStation {
+        var station: RadioStation
+        var pool: [Int]
+    }
+
+    private var demoStations: [String: DemoStation] = [:]
+    private var nextStationNumber = 1
+    /// Every skip and pick sent, oldest first. Read by the tests.
+    private(set) var signals: [ListeningSignal] = []
+
+    /// How many songs a station keeps queued after the one playing.
+    static let radioAhead = 10
+
+    func startRadio(_ seed: RadioSeed) async throws -> RadioPage {
+        let artistID: Int
+        let title: String
+        var seedTrackID: Int?
+        switch seed {
+        case .track(let id):
+            guard let track = tracksByID[id],
+                  let artist = artistsByID.values.first(where: { $0.name == track.artist }) else {
+                throw APIError.server(status: 404, code: .notFound, message: "track \(id) does not exist")
+            }
+            (artistID, title, seedTrackID) = (artist.id, "\(track.title) Radio", id)
+        case .artist(let id):
+            guard let artist = artistsByID[id] else {
+                throw APIError.server(status: 404, code: .notFound, message: "artist \(id) does not exist")
+            }
+            (artistID, title) = (id, "\(artist.name) Radio")
+        }
+        // The same neighbourhood as the radio mixes, round and round: a
+        // station never runs out.
+        let ids = [artistID] + (Self.demoRelated[artistID] ?? [])
+        let names = Set(ids.compactMap { artistsByID[$0]?.name })
+        let pool = tracksByID.values
+            .filter { names.contains($0.artist) && $0.id != seedTrackID }
+            .map(\.id)
+            .shuffled()
+        let subtitle = ids.prefix(3).compactMap { artistsByID[$0]?.name }.joined(separator: ", ") + " and more"
+        let id = "demo-station-\(nextStationNumber)"
+        nextStationNumber += 1
+        demoStations[id] = DemoStation(
+            station: RadioStation(
+                id: id, title: title, subtitle: subtitle,
+                seedTrackID: seedTrackID, seedArtistID: artistID
+            ),
+            pool: pool
+        )
+        return try handOut(stationID: id, ahead: 0)
+    }
+
+    func radioNext(stationID: String, ahead: Int) async throws -> RadioPage {
+        try handOut(stationID: stationID, ahead: ahead)
+    }
+
+    func stopRadio(stationID: String) async {
+        demoStations[stationID] = nil
+    }
+
+    func sendSignal(_ signal: ListeningSignal) async {
+        signals.append(signal)
+    }
+
+    /// Whether a station is still going, for the tests.
+    func hasStation(_ id: String) -> Bool { demoStations[id] != nil }
+
+    /// Forgets a station, as a server restart would, for the tests.
+    func forgetStation(_ id: String) { demoStations[id] = nil }
+
+    private func handOut(stationID: String, ahead: Int) throws -> RadioPage {
+        guard var demo = demoStations[stationID] else {
+            throw APIError.server(status: 404, code: .notFound, message: "this radio station has ended")
+        }
+        var out: [Track] = []
+        for _ in 0..<max(0, Self.radioAhead - ahead) {
+            guard !demo.pool.isEmpty else { break }
+            let id = demo.pool.removeFirst()
+            // Back on the end, so it comes round again once everything else has.
+            demo.pool.append(id)
+            if let track = tracksByID[id] { out.append(track) }
+        }
+        var seen: [Int] = []
+        for track in out where !seen.contains(track.albumID) { seen.append(track.albumID) }
+        demo.station.artURLs = seen.prefix(4).map { "/api/v1/albums/\($0)/art" }
+        demoStations[stationID] = demo
+        return RadioPage(station: demo.station, tracks: out)
+    }
+
     private func demoRediscover() -> [RecAlbum] {
         albumsByID.values
             .filter { !Self.demoRecentlyPlayed.prefix(4).contains($0.id) }

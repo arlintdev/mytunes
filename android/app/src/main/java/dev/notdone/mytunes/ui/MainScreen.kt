@@ -88,6 +88,7 @@ fun MainScreen(api: Api, player: PlayerConnection) {
     val elsewhere by app.handoff.elsewhere.collectAsState()
     val remote = app.handoff.playingElsewhere(elsewhere)
     var showDevices by rememberSaveable { mutableStateOf(false) }
+    var showQueue by rememberSaveable { mutableStateOf(false) }
     // Notice library changes (§17) every 15 seconds while the app is on screen,
     // and at once on coming back: a music video finishing shows up this way.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -302,9 +303,12 @@ fun MainScreen(api: Api, player: PlayerConnection) {
             NowPlayingSheet(
                 onDismiss = { showNowPlaying = false }, onAlbum = { nav.navigate("album/$it") },
                 onDevices = { showNowPlaying = false; showDevices = true },
+                onQueue = { showQueue = true },
                 onFullScreen = ::openFullScreen,
             )
         }
+        // Over Now Playing, which is there again when it closes.
+        if (showQueue && !fullScreen) QueueSheet(onDismiss = { showQueue = false })
         if (fullScreen) FullScreenVideo(onClose = ::closeFullScreen)
         if (showDevices) DevicesSheet(onDismiss = { showDevices = false })
     }

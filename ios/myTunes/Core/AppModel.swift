@@ -483,13 +483,13 @@ final class AppModel {
             if let albumID {
                 let detail = try await api.album(id: albumID)
                 if let index = detail.tracks.firstIndex(where: { $0.id == id }) {
-                    player.play(detail.tracks, startingAt: index, source: detail.album.title)
+                    player.play(detail.tracks, startingAt: index, source: detail.album.title, picked: true)
                     return
                 }
             }
             let page = try await api.tracks(albumID: nil, artistID: nil, query: title, limit: 50, offset: 0)
             if let track = page.items.first(where: { $0.id == id }) {
-                player.play(track, source: track.album)
+                player.play(track, source: track.album, picked: true)
                 return
             }
             banner = "Couldn't find “\(title)” in your library."
@@ -555,20 +555,51 @@ final class AppModel {
         }
     }
 
-    // MARK: Radio (docs/API.md §19.3)
+    // MARK: Radio (docs/API.md §22)
 
     /// Whether this server makes mixes, so whether to offer radio at all. A
     /// server from before §19 answers Home with a 404, and Home remembers it;
     /// until Home has been asked, assume yes — every current server does.
     var hasMixes: Bool { tabs.home.serverHasMixes }
 
-    /// Plays a mix straight away: an artist's radio, or a song's.
+    /// Start Radio on a song: a station that starts with it, or carries on
+    /// from it when it is the one playing.
+    func startRadio(on track: Track) async {
+        await startRadio(.track(track.id), song: track, name: track.title)
+    }
+
+    /// An artist page's Radio button.
+    func startRadio(artistID: Int, name: String) async {
+        await startRadio(.artist(artistID), song: nil, name: name)
+    }
+
+    /// Starts a station (§22.1) and plays it. It keeps the queue ten songs
+    /// ahead from then on; see `PlayerEngine.playRadio`.
     ///
-    /// Radio is different each time it is asked for, so it is fetched at the
-    /// moment of the tap and played, rather than opened as a page to look at
-    /// first. The queue is labelled with the mix's own title ("… Radio"), the
-    /// way an album queue is labelled with the album.
-    func startRadio(mixID: String, for name: String) async {
+    /// A server from before §22 has no stations, only the radio mixes of
+    /// §19.3: a fixed list, which is played instead.
+    private func startRadio(_ seed: RadioSeed, song track: Track?, name: String) async {
+        do {
+            let page = try await api.startRadio(seed)
+            guard track != nil || !page.tracks.isEmpty else {
+                notice = "There is not enough to make a radio for “\(name)” yet."
+                return
+            }
+            player.playRadio(page, from: track)
+        } catch let error as APIError where error.isMissingEndpoint {
+            let mixID = switch seed {
+            case .track(let id): Mix.trackRadioID(id)
+            case .artist(let id): Mix.artistRadioID(id)
+            }
+            await playRadioMix(mixID, for: name)
+        } catch {
+            handle(error)
+            banner = "Could not start the radio: \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+        }
+    }
+
+    /// A §19.3 radio mix, played straight away.
+    private func playRadioMix(_ mixID: String, for name: String) async {
         do {
             let detail = try await api.mix(id: mixID)
             guard !detail.tracks.isEmpty else {
