@@ -84,8 +84,7 @@ import dev.notdone.mytunes.data.RecAlbum
 import dev.notdone.mytunes.data.SimilarRow
 import dev.notdone.mytunes.data.Suggestion
 import dev.notdone.mytunes.data.SuggestionsStatus
-import dev.notdone.mytunes.playback.PlayerConnection
-import kotlinx.coroutines.CoroutineScope
+import dev.notdone.mytunes.playback.RadioSeed
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -627,30 +626,21 @@ fun MixScreen(mixId: String, onBack: () -> Unit, onAlbum: (Long) -> Unit) {
 }
 
 /**
- * Plays a radio mix (§19.3), `artist-<id>` or `track-<id>`: a new one each
- * time, so it is fetched and played rather than opened.
+ * Starts endless radio on a song or an artist (§22), replacing the queue.
+ * When there is nothing to play, it says so.
  */
-fun startRadio(api: Api, player: PlayerConnection, scope: CoroutineScope, context: Context, mixId: String, name: String) {
-    scope.launch {
-        try {
-            val mix = api.mix(mixId)
-            if (mix.tracks.isEmpty()) toast(context, "There isn't enough to make a radio for “$name” yet.")
-            else player.play(api, mix.tracks)
-        } catch (e: ApiException) {
-            toast(context, if (e.status == 404) "There isn't enough to make a radio for “$name” yet." else "Couldn't start the radio: ${e.message}")
-        }
-    }
+fun startRadio(api: Api, context: Context, seed: RadioSeed) {
+    val app = context.applicationContext as MyTunesApp
+    app.radio.start(api, seed) { toast(app, it) }
 }
 
 /** The Radio button on an artist page. */
 @Composable
-fun ArtistRadioButton(mixId: String, name: String, modifier: Modifier = Modifier) {
+fun ArtistRadioButton(artistId: Long, name: String, modifier: Modifier = Modifier) {
     val api = LocalApi.current
-    val player = LocalPlayer.current
-    val scope = rememberCoroutineScope()
     val context = LocalContext.current
     FilledTonalButton(
-        onClick = { startRadio(api, player, scope, context, mixId, name) }, modifier = modifier.height(44.dp),
+        onClick = { startRadio(api, context, RadioSeed.Artist(artistId, name)) }, modifier = modifier.height(44.dp),
         colors = ButtonDefaults.filledTonalButtonColors(containerColor = Palette.surfaceRaised, contentColor = Palette.accent),
     ) { Icon(Icons.Outlined.Radio, null); Spacer(Modifier.width(6.dp)); Text("Radio") }
 }

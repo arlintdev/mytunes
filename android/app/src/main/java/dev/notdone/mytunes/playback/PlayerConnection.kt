@@ -4,11 +4,13 @@ import android.content.ComponentName
 import android.content.Context
 import androidx.core.net.toUri
 import android.os.Bundle
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import dev.notdone.mytunes.MyTunesApp
 import dev.notdone.mytunes.data.Api
 import dev.notdone.mytunes.data.ArtSize
 import dev.notdone.mytunes.data.Track
@@ -37,11 +39,23 @@ data class NowPlaying(
     val videoAspect: Float? = null,
 )
 
+/** A song in the queue, for Up Next: [index] is its place in the player's queue. */
+data class QueueEntry(
+    val index: Int,
+    val trackId: Long,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val artworkUrl: String?,
+    val durationMs: Long,
+)
+
 /**
  * The activity's handle on the playback service: a MediaController, with the
  * state the screens need turned into flows.
  */
 class PlayerConnection(context: Context) {
+    private val app = context.applicationContext as MyTunesApp
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var controller: MediaController? = null
 
@@ -60,8 +74,19 @@ class PlayerConnection(context: Context) {
     private val _favorites = MutableStateFlow<Map<Long, Boolean>>(emptyMap())
     val favorites: StateFlow<Map<Long, Boolean>> = _favorites
 
+    private val _upNext = MutableStateFlow<List<QueueEntry>>(emptyList())
+    /** The songs after the one playing, in the order they will play. */
+    val upNext: StateFlow<List<QueueEntry>> = _upNext
+
     private val listener = object : Player.Listener {
-        override fun onEvents(player: Player, events: Player.Events) = sync(player)
+        override fun onEvents(player: Player, events: Player.Events) {
+            sync(player)
+            if (events.containsAny(
+                    Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION,
+                    Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED,
+                )
+            ) syncUpNext(player)
+        }
     }
 
     init {
@@ -71,6 +96,7 @@ class PlayerConnection(context: Context) {
             controller = c
             c.addListener(listener)
             sync(c)
+            syncUpNext(c)
         }
     }
 
@@ -98,6 +124,30 @@ class PlayerConnection(context: Context) {
         _hasQueue.value = player.mediaItemCount > 0
     }
 
+    private fun syncUpNext(player: Player) {
+        val timeline = player.currentTimeline
+        val out = mutableListOf<QueueEntry>()
+        if (!timeline.isEmpty) {
+            var index = player.currentMediaItemIndex
+            while (out.size < timeline.windowCount) {
+                index = timeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled)
+                if (index == C.INDEX_UNSET || index >= player.mediaItemCount) break
+                val item = player.getMediaItemAt(index)
+                val m = item.mediaMetadata
+                out += QueueEntry(
+                    index = index,
+                    trackId = item.mediaId.toLongOrNull() ?: 0,
+                    title = m.title?.toString().orEmpty(),
+                    artist = m.artist?.toString().orEmpty(),
+                    album = m.albumTitle?.toString().orEmpty(),
+                    artworkUrl = m.artworkUri?.toString(),
+                    durationMs = m.durationMs ?: 0,
+                )
+            }
+        }
+        _upNext.value = out
+    }
+
     fun isFavorite(trackId: Long, fallback: Boolean): Boolean = _favorites.value[trackId] ?: fallback
 
     fun favoriteInQueue(trackId: Long): Boolean {
@@ -122,15 +172,51 @@ class PlayerConnection(context: Context) {
     val positionMs: Long get() = controller?.currentPosition ?: 0
     val bufferedMs: Long get() = controller?.bufferedPosition ?: 0
 
-    fun play(api: Api, tracks: List<Track>, startIndex: Int = 0, shuffle: Boolean = false) {
+    /**
+     * Replaces the queue with [tracks], from [startIndex], and ends any radio.
+     * [pick] says the listener tapped that song in a list (§22.4): it is sent
+     * as a pick, and the song it replaced as a skip if under half of it was
+     * heard. Play and Shuffle on a whole list pass nothing.
+     */
+    fun play(api: Api, tracks: List<Track>, startIndex: Int = 0, shuffle: Boolean = false, pick: Boolean = false) {
         val c = controller ?: return
         if (tracks.isEmpty()) return
+        app.radio.end()
         val items = tracks.map { it.toMediaItem(api) }
         c.shuffleModeEnabled = shuffle
         val start = if (shuffle) (tracks.indices).random() else startIndex.coerceIn(tracks.indices)
+        if (pick && !shuffle) reportPick(api, c, tracks[start].id)
         c.setMediaItems(items, start, 0)
         c.prepare()
         c.play()
+    }
+
+    private fun reportPick(api: Api, c: Player, picked: Long) {
+        val playing = c.currentMediaItem?.mediaId?.toLongOrNull()
+        val heard = c.currentPosition
+        val duration = c.duration.takeIf { it > 0 } ?: c.currentMediaItem?.mediaMetadata?.durationMs ?: 0
+        if (Signals.isSkippedByPick(playing, picked, heard, duration)) app.radio.report(api, playing!!, Signals.SKIP, heard)
+        app.radio.report(api, picked, Signals.PICK)
+    }
+
+    /**
+     * Plays the song at [entry]'s place in the queue, leaving the queue as it
+     * is (a station carries on). A tap in Up Next is a pick; the song it
+     * leaves is reported as a skip by the service, which sees the seek.
+     */
+    fun jumpTo(entry: QueueEntry) {
+        val c = controller ?: return
+        if (entry.index !in 0 until c.mediaItemCount || c.getMediaItemAt(entry.index).mediaId != entry.trackId.toString()) return
+        app.radio.report(app.api, entry.trackId, Signals.PICK)
+        c.seekTo(entry.index, 0)
+        if (c.playbackState == Player.STATE_IDLE) c.prepare()
+        c.play()
+    }
+
+    /** Stops and empties the queue, ending any radio. */
+    fun clearQueue() {
+        app.radio.end()
+        controller?.run { stop(); clearMediaItems() }
     }
 
     fun toggle() {
@@ -162,6 +248,7 @@ class PlayerConnection(context: Context) {
 
     /** Signing out empties the queue: the next account must not inherit it. */
     fun stop() {
+        app.radio.end()
         controller?.run { stop(); clearMediaItems() }
         _favorites.value = emptyMap()
     }

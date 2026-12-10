@@ -75,7 +75,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.notdone.mytunes.data.Album
-import dev.notdone.mytunes.data.Mix
+import dev.notdone.mytunes.playback.RadioSeed
 import androidx.compose.material.icons.outlined.Radio
 import dev.notdone.mytunes.data.ApiException
 import dev.notdone.mytunes.MyTunesApp
@@ -359,7 +359,7 @@ fun TrackList(
                     else Text(track.number?.toString() ?: "", color = Palette.tertiaryText, modifier = Modifier.width(28.dp))
                 },
                 subtitle = if (showArt) track.artist else listOfNotNull(track.format?.uppercase(), track.bitrate?.let { "$it kbps" }).joinToString(" · "),
-                onClick = { player.play(api, tracks, i) },
+                onClick = { player.play(api, tracks, i, pick = true) },
                 onAlbum = onAlbum,
                 extraMenu = extraMenu,
             )
@@ -391,7 +391,6 @@ fun TrackRow(
     val offlineIds by (LocalContext.current.applicationContext as MyTunesApp).offline.stored.collectAsState()
     val context = LocalContext.current
     val canAskForVideo by api.canRequestVideos.collectAsState()
-    val radioScope = rememberCoroutineScope()
 
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
@@ -431,11 +430,11 @@ fun TrackRow(
                     },
                 )
                 DropdownMenuItem(text = { Text("Add to playlist…") }, onClick = { menu = false; addTo = true })
-                // A radio made from this song: it first, then songs like it (§19.3).
+                // A station started on this song: it first, then songs like it, for as long as it plays (§22).
                 DropdownMenuItem(
                     text = { Text("Start radio") },
                     leadingIcon = { Icon(Icons.Outlined.Radio, null) },
-                    onClick = { menu = false; startRadio(api, player, radioScope, context, Mix.trackRadio(track.id), track.title) },
+                    onClick = { menu = false; startRadio(api, context, RadioSeed.Song(track.id, track.title, track)) },
                 )
                 if (onAlbum != null && track.albumId != null) {
                     DropdownMenuItem(text = { Text("Go to album") }, onClick = { menu = false; onAlbum(track.albumId) })
@@ -688,7 +687,7 @@ fun ArtistScreen(artistId: Long, onBack: () -> Unit, onAlbum: (Long) -> Unit, on
                                 "${albums.size} album${if (albums.size == 1) "" else "s"} · ${artist.trackCount} songs",
                                 color = Palette.secondaryText, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
                             )
-                            ArtistRadioButton(Mix.artistRadio(artist.id), artist.name)
+                            ArtistRadioButton(artist.id, artist.name)
                         }
                         // Everything they've made, from the catalogs (§20.6), when any is on.
                         if (catalogs?.any == true) {

@@ -672,6 +672,38 @@ actor APIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI, CatalogAdminAPI
         )
     }
 
+    // MARK: - MyTunesAPI: radio, skips and picks (§22)
+
+    func startRadio(_ seed: RadioSeed) async throws -> RadioPage {
+        struct Payload: Encodable, Sendable {
+            var track_id: Int?
+            var artist_id: Int?
+        }
+        let body: Payload = switch seed {
+        case .track(let id): Payload(track_id: id)
+        case .artist(let id): Payload(artist_id: id)
+        }
+        return try await send(.post, "radio", body: body, as: RadioPage.self)
+    }
+
+    func radioNext(stationID: String, ahead: Int) async throws -> RadioPage {
+        struct Payload: Encodable, Sendable { let ahead: Int }
+        return try await send(
+            .post, "radio/\(stationID)/next", body: Payload(ahead: max(0, ahead)), as: RadioPage.self
+        )
+    }
+
+    func stopRadio(stationID: String) async {
+        // Fire and forget: a station not stopped is forgotten by the server
+        // after twelve hours on its own.
+        _ = try? await perform(.delete, "radio/\(stationID)")
+    }
+
+    func sendSignal(_ signal: ListeningSignal) async {
+        // Fire and forget by contract, like history: never surfaces.
+        _ = try? await perform(.post, "signals", body: signal)
+    }
+
     // MARK: - MyTunesAPI: finding new music (§20)
 
     func catalogs() async throws -> CatalogList {

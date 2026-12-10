@@ -137,7 +137,7 @@ struct SearchView: View {
                         showsArtwork: true,
                         showsAlbum: true,
                         isCurrent: app.player.currentTrack?.id == track.id,
-                        onPlay: { app.player.play(tracks, startingAt: index, source: "Search") },
+                        onPlay: { app.player.play(tracks, startingAt: index, source: "Search", picked: true) },
                         onToggleFavorite: {
                             Task {
                                 if await app.setFavorite(track, to: !track.favorite) {

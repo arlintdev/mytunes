@@ -55,6 +55,15 @@ struct QueueList: View {
             }
 
             Section {
+                // The station filling the queue, if one is: what it is, what
+                // it is doing, and the way to stop it.
+                if let station = player.station {
+                    RadioStationRow(station: station, stop: player.stopRadio)
+                        .listRowBackground(Theme.background)
+                        .listRowSeparatorTint(Theme.hairline)
+                        .deleteDisabled(true)
+                        .moveDisabled(true)
+                }
                 if player.upNext.isEmpty {
                     Text("Nothing queued after this.")
                         .foregroundStyle(Theme.secondaryText)
@@ -105,7 +114,59 @@ struct QueueList: View {
     /// is what `play(at:)` does and what "jump to this one" means.
     private func jump(to track: Track) {
         guard let index = player.queue.firstIndex(where: { $0.id == track.id }) else { return }
-        player.play(at: index)
+        player.play(at: index, picked: true)
+    }
+}
+
+// MARK: - Radio
+
+/// The radio station filling the queue (docs/API.md §22), at the top of Up
+/// Next: its name, "Finding new songs…" while it is getting songs the library
+/// doesn't have, and Stop Radio. Stopping keeps the songs it has queued.
+struct RadioStationRow: View {
+    let station: RadioStation
+    let stop: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "dot.radiowaves.left.and.right")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Theme.accent)
+                .frame(width: 40, height: 40)
+                .background(Theme.surfaceRaised, in: .rect(cornerRadius: 8, style: .continuous))
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(station.title)
+                    .font(.body)
+                    .foregroundStyle(Theme.primaryText)
+                    .lineLimit(1)
+                Group {
+                    if station.isDownloading {
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .controlSize(.mini)
+                            Text("Finding new songs…")
+                        }
+                    } else if !station.subtitle.isEmpty {
+                        Text(station.subtitle)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(Theme.secondaryText)
+                .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            Button("Stop Radio", action: stop)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                .tint(Theme.accent)
+                .accessibilityHint("Keeps the songs already queued")
+        }
+        .padding(.vertical, 2)
     }
 }
 

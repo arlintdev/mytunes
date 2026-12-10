@@ -66,6 +66,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.outlined.MusicVideo
+import androidx.compose.material.icons.outlined.Radio
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import dev.notdone.mytunes.playback.RadioSeed
 import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -79,7 +85,7 @@ import kotlinx.coroutines.launch
 
 /** Artwork for whatever is playing: its URL already carries a token. */
 @Composable
-private fun NowPlayingArt(url: String?, seed: String, modifier: Modifier, corner: Int) {
+internal fun NowPlayingArt(url: String?, seed: String, modifier: Modifier, corner: Int) {
     Box(modifier.clip(RoundedCornerShape(corner.dp)).background(Palette.placeholder(seed))) {
         if (url != null) AsyncImage(url, null, Modifier.fillMaxSize())
     }
@@ -140,7 +146,7 @@ fun MiniPlayer(onExpand: () -> Unit) {
 }
 
 @Composable
-fun NowPlayingSheet(onDismiss: () -> Unit, onAlbum: (Long) -> Unit, onDevices: () -> Unit, onFullScreen: () -> Unit) {
+fun NowPlayingSheet(onDismiss: () -> Unit, onAlbum: (Long) -> Unit, onDevices: () -> Unit, onQueue: () -> Unit, onFullScreen: () -> Unit) {
     val api = LocalApi.current
     val player = LocalPlayer.current
     val scope = rememberCoroutineScope()
@@ -184,7 +190,7 @@ fun NowPlayingSheet(onDismiss: () -> Unit, onAlbum: (Long) -> Unit, onDevices: (
                         NowPlayingTitle(now, favorite, onFavorite, openAlbum)
                         NowPlayingSeekBar(now)
                         NowPlayingTransport(compact = true)
-                        NowPlayingActions(now, onDevices, Modifier.align(Alignment.CenterHorizontally))
+                        NowPlayingActions(now, onDevices, onQueue, Modifier.align(Alignment.CenterHorizontally))
                     }
                 }
             }
@@ -201,7 +207,7 @@ fun NowPlayingSheet(onDismiss: () -> Unit, onAlbum: (Long) -> Unit, onDevices: (
                 Box(Modifier.padding(top = 28.dp)) { NowPlayingTitle(now, favorite, onFavorite, openAlbum) }
                 Box(Modifier.padding(top = 16.dp)) { NowPlayingSeekBar(now) }
                 Box(Modifier.padding(top = 12.dp)) { NowPlayingTransport(compact = false) }
-                NowPlayingActions(now, onDevices, Modifier.padding(top = 8.dp))
+                NowPlayingActions(now, onDevices, onQueue, Modifier.padding(top = 8.dp))
             }
         }
     }
@@ -253,6 +259,25 @@ private fun NowPlayingTitle(now: NowPlaying, favorite: Boolean, onFavorite: () -
                 if (favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                 if (favorite) "Remove from favourites" else "Add to favourites",
                 tint = if (favorite) Palette.accent else Palette.secondaryText,
+            )
+        }
+        NowPlayingMenu(now)
+    }
+}
+
+/** More for the song playing: endless radio started on it, which keeps it playing (§22). */
+@Composable
+private fun NowPlayingMenu(now: NowPlaying) {
+    val api = LocalApi.current
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, "More", tint = Palette.secondaryText) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text("Start radio") },
+                leadingIcon = { Icon(Icons.Outlined.Radio, null) },
+                onClick = { open = false; startRadio(api, context, RadioSeed.Song(now.trackId, now.title)) },
             )
         }
     }
@@ -325,7 +350,7 @@ private fun NowPlayingTransport(compact: Boolean) {
 }
 
 @Composable
-private fun NowPlayingActions(now: NowPlaying, onDevices: () -> Unit, modifier: Modifier) {
+private fun NowPlayingActions(now: NowPlaying, onDevices: () -> Unit, onQueue: () -> Unit, modifier: Modifier) {
     val app = LocalContext.current.applicationContext as MyTunesApp
     val videos = app.videos
     val videoSetting by app.preferences.musicVideos.collectAsState()
@@ -354,6 +379,11 @@ private fun NowPlayingActions(now: NowPlaying, onDevices: () -> Unit, modifier: 
         TextButton(onClick = onDevices) {
             Icon(Icons.Outlined.Devices, null, tint = Palette.secondaryText, modifier = Modifier.size(20.dp))
             Text("Devices", color = Palette.secondaryText, modifier = Modifier.padding(start = 8.dp))
+        }
+        // The station, the song playing and what comes after it.
+        TextButton(onClick = onQueue) {
+            Icon(Icons.AutoMirrored.Outlined.QueueMusic, null, tint = Palette.secondaryText, modifier = Modifier.size(20.dp))
+            Text("Queue", color = Palette.secondaryText, modifier = Modifier.padding(start = 8.dp))
         }
     }
 }

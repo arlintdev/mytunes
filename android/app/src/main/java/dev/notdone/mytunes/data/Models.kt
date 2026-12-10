@@ -381,6 +381,28 @@ data class Mix(
 data class MixDetail(val mix: Mix, val tracks: List<Track> = emptyList())
 
 /**
+ * A radio station (§22): started on a song or an artist, it keeps the queue
+ * ten songs ahead for as long as it plays. [seedTrackId] is null for one
+ * started on an artist. [downloading] is how many songs it is getting that
+ * the library doesn't have yet.
+ */
+@Serializable
+data class RadioStation(
+    val id: String,
+    val title: String = "",
+    val subtitle: String = "",
+    @SerialName("art_urls") val artUrls: List<String> = emptyList(),
+    @SerialName("seed_track_id") val seedTrackId: Long? = null,
+    @SerialName("seed_artist_id") val seedArtistId: Long? = null,
+    val downloads: Boolean = false,
+    val downloading: Int = 0,
+)
+
+/** `POST /radio` and `POST /radio/{id}/next`: the station, and the songs to queue after what is playing. */
+@Serializable
+data class RadioResponse(val station: RadioStation, val tracks: List<Track> = emptyList())
+
+/**
  * `GET /discover/mixes/{id}` (§21.2): a `similar` mix of catalog songs. [mix]
  * is null, with [status] `pending`, while the lookups behind it still run.
  */

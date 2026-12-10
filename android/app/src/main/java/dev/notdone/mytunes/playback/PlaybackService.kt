@@ -41,7 +41,7 @@ import kotlin.math.pow
  * lock-screen controls and headset buttons, through a Media3 session.
  */
 @OptIn(UnstableApi::class)
-class PlaybackService : MediaSessionService(), PlaybackHost {
+class PlaybackService : MediaSessionService(), PlaybackHost, RadioHost {
     private var session: MediaSession? = null
     private lateinit var player: ExoPlayer
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -86,6 +86,11 @@ class PlaybackService : MediaSessionService(), PlaybackHost {
                 matchVideo()
                 applyVolume()
                 app.handoff.reportNow()
+                // A new song started, by itself or by Next, Previous or a
+                // jump: the radio tops the queue up (§22.2).
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) {
+                    app.radio.songStarted()
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -106,7 +111,10 @@ class PlaybackService : MediaSessionService(), PlaybackHost {
 
             override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
                 // A track that played to its end goes into the history.
-                if (reason == Player.DISCONTINUITY_REASON_SEEK) app.handoff.reportNow()
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    app.handoff.reportNow()
+                    reportSkip(old, new)
+                }
                 if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
                     val finished = old.mediaItem?.mediaId?.toLongOrNull() ?: return
                     val ms = old.positionMs
@@ -133,6 +141,27 @@ class PlaybackService : MediaSessionService(), PlaybackHost {
             }
         }
         app.handoff.attach(this)
+        app.radio.attach(this)
+    }
+
+    /**
+     * A seek to another song before half of this one was heard is a skip
+     * (§22.4): Next here, in the notification or on a headset, or a tap in Up
+     * Next. Previous is not, and neither is a song that ends by itself (that
+     * is an auto transition, not a seek).
+     */
+    private fun reportSkip(old: Player.PositionInfo, new: Player.PositionInfo) {
+        val item = old.mediaItem ?: return
+        val trackId = item.mediaId.toLongOrNull() ?: return
+        val timeline = player.currentTimeline
+        val previous = if (old.mediaItemIndex in 0 until timeline.windowCount) {
+            timeline.getPreviousWindowIndex(old.mediaItemIndex, player.repeatMode, player.shuffleModeEnabled).takeIf { it != C.INDEX_UNSET }
+        } else null
+        val duration = item.mediaMetadata.durationMs ?: 0
+        if (Signals.isSkippedBySeek(old.mediaItemIndex, new.mediaItemIndex, previous, old.positionMs, duration)) {
+            val app = application as MyTunesApp
+            app.radio.report(app.api, trackId, Signals.SKIP, old.positionMs)
+        }
     }
 
     private fun applyVolume() {
@@ -193,9 +222,66 @@ class PlaybackService : MediaSessionService(), PlaybackHost {
     override fun pause() = player.pause()
 
     override fun playHere(api: Api, track: Track, positionMs: Long) {
+        // Handed a song from another device: whatever station played here is over.
+        (application as MyTunesApp).radio.end()
         player.setMediaItem(track.toMediaItem(api), positionMs)
         player.prepare()
         player.play()
+    }
+
+    // MARK: RadioHost
+
+    override val currentTrackId: Long? get() = player.currentMediaItem?.mediaId?.toLongOrNull()
+
+    override val songsAhead: Int
+        get() {
+            val timeline = player.currentTimeline
+            if (timeline.isEmpty) return 0
+            var n = 0
+            var index = player.currentMediaItemIndex
+            while (n < timeline.windowCount) {
+                index = timeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled)
+                if (index == C.INDEX_UNSET) break
+                n++
+            }
+            return n
+        }
+
+    override fun replaceQueue(api: Api, tracks: List<Track>, startIndex: Int) {
+        if (tracks.isEmpty()) return
+        player.shuffleModeEnabled = false
+        player.setMediaItems(tracks.map { it.toMediaItem(api) }, startIndex.coerceIn(tracks.indices), 0)
+        player.prepare()
+        player.play()
+    }
+
+    override fun replaceAfterCurrent(api: Api, tracks: List<Track>) {
+        player.shuffleModeEnabled = false
+        val current = player.currentMediaItemIndex
+        if (player.mediaItemCount == 0 || current == C.INDEX_UNSET) {
+            append(api, tracks)
+            return
+        }
+        // What came before stays, for Previous.
+        if (current + 1 < player.mediaItemCount) player.removeMediaItems(current + 1, player.mediaItemCount)
+        player.addMediaItems(tracks.map { it.toMediaItem(api) })
+    }
+
+    override fun append(api: Api, tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        val items = tracks.map { it.toMediaItem(api) }
+        if (player.mediaItemCount == 0) {
+            player.setMediaItems(items)
+            player.prepare()
+            player.play()
+            return
+        }
+        player.addMediaItems(items)
+        // Ran out while waiting for these: carry on with the first of them.
+        if (player.playbackState == Player.STATE_ENDED) {
+            player.seekTo(player.mediaItemCount - items.size, 0)
+            player.play()
+        }
     }
 
     // A song changes between its audio and its video by being swapped for a
@@ -234,6 +320,7 @@ class PlaybackService : MediaSessionService(), PlaybackHost {
 
     override fun onDestroy() {
         (application as MyTunesApp).handoff.detach(this)
+        (application as MyTunesApp).radio.detach(this)
         session?.run {
             player.release()
             release()

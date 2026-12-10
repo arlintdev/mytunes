@@ -244,7 +244,7 @@ struct LibraryView: View {
                             showsAlbum: true,
                             isCurrent: app.player.currentTrack?.id == track.id,
                             onPlay: {
-                                app.player.play(tracks, startingAt: index, source: "Songs")
+                                app.player.play(tracks, startingAt: index, source: "Songs", picked: true)
                             },
                             onToggleFavorite: { Task { await model.toggleFavorite(track) } },
                             onDelete: app.canDelete ? { pendingDeletion = track } : nil
@@ -303,7 +303,8 @@ struct LibraryView: View {
                                     app.player.play(
                                         model.filteredFavorites,
                                         startingAt: index,
-                                        source: "Favourites"
+                                        source: "Favourites",
+                                        picked: true
                                     )
                                 }
                             },

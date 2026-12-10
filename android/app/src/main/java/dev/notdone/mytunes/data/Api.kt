@@ -316,6 +316,34 @@ class Api(
 
     suspend fun mix(id: String): MixDetail = get("mixes/$id")
 
+    // MARK: Radio, skips and picks (§22)
+
+    /** Starts a station on a song or an artist; its songs come after the seed, which is not among them. */
+    suspend fun startRadio(trackId: Long? = null, artistId: Long? = null): RadioResponse =
+        json.decodeFromString(RadioResponse.serializer(), call("POST", "radio", body = buildJsonObject {
+            trackId?.let { put("track_id", it) }
+            artistId?.let { put("artist_id", it) }
+        }))
+
+    /** The songs that bring the queue back to ten after the [ahead] still queued; 404 once the station is gone. */
+    suspend fun radioNext(stationId: String, ahead: Int): RadioResponse =
+        json.decodeFromString(RadioResponse.serializer(), call("POST", "radio/$stationId/next", body = buildJsonObject {
+            put("ahead", ahead)
+        }))
+
+    suspend fun stopRadio(stationId: String) {
+        call("DELETE", "radio/$stationId")
+    }
+
+    /** A skip or a pick (§22.4), with how much of the song was heard. */
+    suspend fun signal(trackId: Long, kind: String, msPlayed: Long? = null) {
+        call("POST", "signals", body = buildJsonObject {
+            put("track_id", trackId); put("kind", kind)
+            msPlayed?.let { put("ms_played", it.coerceAtLeast(0)) }
+            put("at", java.time.Instant.now().toString())
+        })
+    }
+
     /** A `similar` mix (§21.2): catalog songs, some of them in the library. Never `mix(id)`, which would 404. */
     suspend fun discoverMix(id: String): DiscoverMixDetail = get("discover/mixes/$id")
 

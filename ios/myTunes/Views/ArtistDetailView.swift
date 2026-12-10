@@ -157,14 +157,14 @@ struct ArtistDetailView: View {
         }
     }
 
-    /// This artist and the ones that go with them, different each time
-    /// (docs/API.md §19.3). Beside the name rather than among Play and
+    /// This artist and the ones that go with them, for as long as it plays
+    /// (docs/API.md §22). Beside the name rather than among Play and
     /// Shuffle: those play this artist; radio plays a neighbourhood.
     @ViewBuilder
     private var radioButton: some View {
         if app.hasMixes {
             Button {
-                Task { await app.startRadio(mixID: Mix.artistRadioID(artist.id), for: artist.name) }
+                Task { await app.startRadio(artistID: artist.id, name: artist.name) }
             } label: {
                 Label("Radio", systemImage: "dot.radiowaves.left.and.right")
                     .font(.subheadline.weight(.semibold))
