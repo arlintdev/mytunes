@@ -2202,11 +2202,12 @@ function renderQueue() {
   const st = player.radio;
   radio.hidden = !st;
   if (st) {
+    // The station heads the songs it queued: they are Up next, and it is
+    // where they come from.
     radio.replaceChildren(
-      h("div", { class: "q-text" },
-        h("div", { class: "q-title" }, "📻 ", st.title),
-        h("div", { class: "q-sub" }, st.downloading > 0 ? "Finding new songs…" : st.subtitle)),
-      h("button", { class: "button small", type: "button", onclick: () => player.endRadio() }, "Stop radio"));
+      h("div", { class: "q-from", title: st.subtitle }, "📻 From ", h("strong", null, st.title),
+        st.downloading > 0 ? h("span", { class: "faint" }, " · Finding new songs…") : null),
+      h("button", { class: "link-btn", type: "button", onclick: () => player.endRadio() }, "Stop radio"));
   }
   const list = $("#queue-list");
   if (!player.queue.length) {

@@ -2067,7 +2067,10 @@ or `{ "artist_id": 3 }`. → `201`:
 them: started on the song that's playing, the app appends them; started from a
 list, it plays the seed and then them. Started on an artist,
 `seed_track_id` is `null` and the app plays `tracks` from the first.
-`downloads` says whether the station adds songs that aren't in the library;
+A station never queues a song it has played or queued lately, nor another
+copy of one (the same title by the same first-credited artist, whatever the
+brackets or featured artists say). `downloads` says whether the station adds
+songs that aren't in the library;
 `downloading` is how many it is getting now. → `404` for a song or artist this
 account can't see, `400` with neither.
 
@@ -2117,8 +2120,10 @@ account can't see. Skips and picks from the last 90 days count.
   artist page's Radio button) starts a station: §22.1, then play as described
   there. It replaces the queue.
 - While a station plays, ask §22.2 each time a new song starts and once a
-  minute while `downloading` > 0, and append what comes back. Up Next shows
-  the station's title, and "Finding new songs…" while `downloading` > 0.
+  minute while `downloading` > 0, and append what comes back. The station
+  goes in Up Next's heading, not among its songs: "From *title*", "Finding
+  new songs…" while `downloading` > 0, and Stop radio. Its songs are the
+  queue.
 - Stop the station (§22.3) when the listener plays anything else, clears the
   queue, or stops radio from Up Next. On a `404` from §22.2, start again from
   the current song.

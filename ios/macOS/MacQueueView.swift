@@ -37,10 +37,7 @@ struct MacQueueView: View {
                 }
             }
 
-            Section("Up Next") {
-                if let station = player.station {
-                    RadioStationRow(station: station, stop: player.stopRadio)
-                }
+            Section {
                 ForEach(player.upNext) { track in
                     MacQueueRow(
                         track: track,
@@ -52,6 +49,14 @@ struct MacQueueView: View {
                 }
                 .onMove { offsets, destination in
                     player.moveInUpNext(fromOffsets: offsets, toOffset: destination)
+                }
+            } header: {
+                // The station filling the queue, if one is, heads the songs
+                // it queued: they are Up Next, and it is where they come from.
+                if let station = player.station {
+                    RadioQueueHeader(station: station, count: player.upNext.count, stop: player.stopRadio)
+                } else {
+                    Text("Up Next")
                 }
             }
         }
