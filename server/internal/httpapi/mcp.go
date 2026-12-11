@@ -30,8 +30,10 @@ import (
 // and the role checks do not know or care whether the caller is an app or an
 // agent. There is no agent-specific permission system to get wrong.
 
-const mcpInstructions = `myTunes is a personal music library on a home server. You are acting as one
-of its accounts, with exactly what that account can do in the app.
+const mcpInstructions = `myTunes is a household music library on a home server, shared by everyone who
+signs in. You are acting as one of its accounts, with exactly what that account
+can do in the app. A person's own music is their favourites, their playlists and
+what they asked for (Wanted); everything else in the library is everyone's.
 
 Finding music:
 - search_library looks in what is already in the library.
@@ -39,7 +41,7 @@ Finding music:
   Wanted music takes minutes to arrive; list_wanted shows progress.
 - recommend_music suggests from the library and listening history: albums to
   rediscover, mixes (get_mix for their tracks, or artist radio), and music by
-  artists they play that they don't have yet, ready for add_to_wanted.
+  artists they play that the library doesn't have yet, ready for add_to_wanted.
 - find_alternatives looks for a better copy of a track already in the library;
   pass its ref and replaces_track_id to add_to_wanted to swap it in once it
   arrives (the original is kept until the replacement is really there).
@@ -753,7 +755,7 @@ func (s *Server) addMCPTools(srv *mcp.Server) {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "recommend_music",
-		Description: "Recommendations for this account from its own library and listening: albums worth coming back to (rediscover), mixes made from the library (play one with get_mix), and music by artists they play that is not in the library yet (suggestions, each with a ref for add_to_wanted). Suggestions are looked up in the background; if suggestions_status is \"pending\", call again in a few seconds.",
+		Description: "Recommendations for this account from its favourites, playlists, requests and listening, drawn from the shared library: albums worth coming back to (rediscover), mixes made from the library (play one with get_mix), and music by artists they play that is not in the library yet (suggestions, each with a ref for add_to_wanted). Suggestions are looked up in the background; if suggestions_status is \"pending\", call again in a few seconds.",
 		Annotations: readOnly("Recommend music"),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
 		u, err := s.mcpUser(ctx, req)

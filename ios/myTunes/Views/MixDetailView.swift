@@ -174,7 +174,7 @@ struct SimilarMixView: View {
         guard let model, model.detail != nil, !model.tracks.isEmpty else { return nil }
         let count = model.tracks.count
         var parts = ["\(count) song\(count == 1 ? "" : "s")"]
-        if model.libraryCount > 0 { parts.append("\(model.libraryCount) in your library") }
+        if model.libraryCount > 0 { parts.append("\(model.libraryCount) in the library") }
         return parts.joined(separator: " · ")
     }
 
@@ -206,7 +206,7 @@ struct SimilarMixView: View {
             }
             .buttonStyle(.borderedProminent)
             .disabled(model.libraryCount == 0 || model.isPreparingPlay)
-            .accessibilityLabel("Play the songs in your library")
+            .accessibilityLabel("Play the songs in the library")
 
             if model.canWant, model.hasWantable {
                 let request = CatalogWantRequest.mix(model.id)
@@ -225,7 +225,7 @@ struct SimilarMixView: View {
                 .buttonStyle(.bordered)
                 .disabled(model.wants.isWorking(request))
                 .accessibilityLabel(
-                    model.wants.isWorking(request) ? "Adding to Wanted" : "Add every song not in your library to Wanted"
+                    model.wants.isWorking(request) ? "Adding to Wanted" : "Add every song not in the library to Wanted"
                 )
             }
         }
@@ -263,7 +263,7 @@ struct SimilarMixView: View {
     private func play(_ model: SimilarMixViewModel, from trackID: Int?) async {
         let tracks = await model.playableTracks()
         guard !tracks.isEmpty else {
-            app.banner = "Couldn't find these songs in your library."
+            app.banner = "Couldn't find these songs in the library."
             return
         }
         let start = trackID.flatMap { id in tracks.firstIndex { $0.id == id } }

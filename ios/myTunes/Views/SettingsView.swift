@@ -78,7 +78,7 @@ struct SettingsView: View {
                             Label("Connected Agents", systemImage: "sparkles")
                         }
                     } footer: {
-                        Text("Let an AI agent like Claude search, add to Wanted and organise your music.")
+                        Text("Let an AI agent like Claude search, add to Wanted and organise your playlists and favourites.")
                     }
                 }
 
@@ -384,7 +384,7 @@ struct SettingsView: View {
                 + "Keychain itself will not release them without \(ways). Your password "
                 + "is never stored, and typing it stays the last resort."
         }
-        return "myTunes asks for \(ways) before it opens your library. Your tokens stay in "
+        return "myTunes asks for \(ways) before it opens. Your tokens stay in "
             + "the login keychain, which your account password already protects: putting "
             + "them behind \(app.biometrics.label) itself needs a signed keychain "
             + "entitlement that a locally built \(Platform.deviceName) app does not have, "

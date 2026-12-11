@@ -94,7 +94,7 @@ extension APIError: LocalizedError {
             case .forbidden: "You do not have permission to do that."
             case .rateLimited: "Too many attempts. Wait a moment and try again."
             case .providerUnavailable:
-                "The music provider is unavailable right now. Your library still works."
+                "The music provider is unavailable right now. The library still works."
             case .internalError: "The server hit an internal error: \(message)"
             default: message
             }

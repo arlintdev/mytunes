@@ -142,7 +142,7 @@ struct ArtistDetailView: View {
             .buttonBorderShape(.capsule)
             .tint(Theme.accent)
             .disabled(lookingUp)
-            .accessibilityHint("Shows all of \(artist.name)'s music, with Want on what you don't have")
+            .accessibilityHint("Shows all of \(artist.name)'s music, with Want on what the library doesn't have")
         }
     }
 

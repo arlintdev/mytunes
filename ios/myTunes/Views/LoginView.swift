@@ -209,7 +209,7 @@ struct LoginView: View {
             Text("myTunes")
                 .font(.largeTitle.bold())
                 .foregroundStyle(Theme.primaryText)
-            Text("Your library, your server.")
+            Text("Your music, your server.")
                 .font(.subheadline)
                 .foregroundStyle(Theme.secondaryText)
         }

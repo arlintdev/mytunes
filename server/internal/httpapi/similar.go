@@ -325,7 +325,7 @@ func describeMixWant(res *wantResult, title string) string {
 			}
 		}
 		if missing == 0 {
-			return fmt.Sprintf("Everything in %s is already in your library or on your Wanted list.", title)
+			return fmt.Sprintf("Everything in %s is already in the library or on your Wanted list.", title)
 		}
 		return fmt.Sprintf("Couldn't find the songs in %s to download.", title)
 	}

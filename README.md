@@ -5,7 +5,7 @@
 myTunes is a self-hosted music server with native iPhone, Mac and Android apps,
 and a web player built into the server. Point it
 at a folder of music and it becomes a library you can stream anywhere: albums,
-artists, playlists, favourites — and requests for the music you don't have yet,
+artists, playlists, favourites — and requests for the music the library doesn't have yet,
 which the server fetches through whichever sources its admin has set up.
 
 It runs as a small Docker container on anything from a Raspberry Pi to a NAS,
@@ -15,19 +15,20 @@ keeps everything in one SQLite file, and never phones home.
 
 ## Features
 
-- **Your whole library** — browse by album and artist, search, and play with a
+- **The whole library** — browse by album and artist, search, and play with a
   queue, lock-screen controls, AirPlay, and offline favourites on
   the iPhone.
 - **Playlists and favourites** that follow you between devices.
-- **A home screen made from your library** — recently played, daily mixes,
-  On Repeat, Forgotten Favourites, Library Discovery, artist and song radio,
-  "fans also like", albums to rediscover, and recently added: all worked out
-  on the server from your own library and listening, with no outside service.
+- **A home screen made from your listening and the shared library** — recently
+  played, daily mixes, On Repeat, Forgotten Favourites, Library Discovery,
+  artist and song radio, "fans also like", albums to rediscover, and recently
+  added: all worked out on the server from your favourites, playlists and
+  listening, with no outside service.
 - **Wanted** — search for music that isn't in the library, or pick from "You
   might like" (more by the artists you play), and tap Want. The server hands it
   to pluggable acquisition providers configured by the admin, and the app shows
-  each one until it lands. Find better copies of a track you already have and
-  replace it in place.
+  each one until it lands. Find better copies of a track the library already
+  has and replace it in place.
 - **Handoff between devices** — see what's playing on your other device right in
   the play bar and move playback here (or there) at the exact same spot.
 - **Volume equalisation** — tracks are measured once on the server and played at

@@ -492,7 +492,7 @@ final class AppModel {
                 player.play(track, source: track.album, picked: true)
                 return
             }
-            banner = "Couldn't find “\(title)” in your library."
+            banner = "Couldn't find “\\(title)” in the library."
         } catch {
             handle(error)
             banner = "Couldn't play “\(title)”: \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"

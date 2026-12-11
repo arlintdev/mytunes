@@ -103,7 +103,7 @@ struct LibraryView: View {
                 }
 
                 if model.isLoading && !model.hasLoadedOnce {
-                    ProgressView("Loading your library…")
+                    ProgressView("Loading the library…")
                         .padding(.top, 60)
                 } else {
                     switch model.section {
@@ -120,7 +120,7 @@ struct LibraryView: View {
         .refreshable { await model.reload() }
         .librarySearchable(
             text: Binding(get: { model.filter }, set: { model.filter = $0 }),
-            prompt: "Filter your library"
+            prompt: "Filter the library"
         )
     }
 

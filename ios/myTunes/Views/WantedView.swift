@@ -96,7 +96,7 @@ struct WantedView: View {
                         icon: "tray",
                         title: model.requests.isEmpty ? "Nothing wanted yet" : "Nothing matches",
                         message: model.requests.isEmpty
-                            ? "Search for an album and tap Want. Its progress shows up here until it is in your library."
+                            ? "Search for an album and tap Want. Its progress shows up here until it is in the library."
                             : "Nothing you want has that status right now."
                     )
                 }

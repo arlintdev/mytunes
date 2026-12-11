@@ -750,7 +750,7 @@ views.search = {
     if (document.activeElement !== input) input.value = q;
     if (!q) {
       return h("div", null, head("Search"), empty(
-        "Search your library" + (requestable().length ? ", or find something new to add to Wanted." : "."),
+        "Search the library" + (requestable().length ? ", or find something new to add to Wanted." : "."),
       ));
     }
 
@@ -766,14 +766,14 @@ views.search = {
 
     const out = h("div", null, head(`Results for “${q}”`));
     if (albums.length) {
-      out.append(h("h2", { class: "section-title" }, "Albums in your library"),
+      out.append(h("h2", { class: "section-title" }, "Albums in the library"),
         h("div", { class: "grid" }, ...albums.slice(0, 12).map(albumTile)));
     }
     if (tracks.length) {
       const { table } = trackTable({ list: tracks, showArt: true, showAlbum: true });
-      out.append(h("h2", { class: "section-title" }, "Songs in your library"), table);
+      out.append(h("h2", { class: "section-title" }, "Songs in the library"), table);
     }
-    if (!tracks.length) out.append(h("p", { class: "muted" }, "Nothing in your library matches."));
+    if (!tracks.length) out.append(h("p", { class: "muted" }, "Nothing in the library matches."));
 
     if (state.catalogs.length) {
       const row = h("div", { class: "shelf" }, h("p", { class: "faint" }, "Searching…"));
@@ -812,7 +812,7 @@ async function searchProvider(q, source, container) {
   } catch (e) {
     if (container.dataset.seq !== token) return;
     container.replaceChildren(h("p", { class: "muted" }, e.code === "provider_unavailable"
-      ? `${source.display_name} isn't reachable right now. Your library still works.`
+      ? `${source.display_name} isn't reachable right now. The library still works.`
       : e.message));
     return;
   }
@@ -963,7 +963,7 @@ function libraryTracksOf(tracks) {
 async function playSimilarMix(id) {
   const { tracks } = await api(`/discover/mixes/${id}`);
   const mine = libraryTracksOf(tracks || []);
-  if (!mine.length) { toast("None of these songs are in your library yet"); return; }
+  if (!mine.length) { toast("None of these songs are in the library yet"); return; }
   await playLibraryTracks(mine);
 }
 
@@ -1193,7 +1193,7 @@ views.similarMix = {
           h("div", { class: "kind" }, "Mix"),
           h("h1", null, mix.title),
           h("div", { class: "sub" }, mix.subtitle, ` · ${plural(tracks.length, "song")}`,
-            mine.length ? ` · ${mine.length} in your library` : ""),
+            mine.length ? ` · ${mine.length} in the library` : ""),
           h("div", { class: "actions" },
             mine.length ? h("button", { class: "button primary", type: "button", onclick: () => playLibraryTracks(mine).catch(showError) }, "▶ Play") : null,
             canWant && missing ? catalogWantButton({ mix: mix.id }, "＋ Want all", { small: false }) : null,
@@ -1315,7 +1315,7 @@ const findArtist = (ref) => `#/find/artist?ref=${encodeURIComponent(ref)}`;
 const findAlbum = (ref) => `#/find/album?ref=${encodeURIComponent(ref)}`;
 
 function catalogArtistTile(a, { libraryFirst = false } = {}) {
-  const sub = a.library_artist_id ? "In your library" : a.disambiguation || (a.fans ? `${fmtFans(a.fans)} fans` : "Artist");
+  const sub = a.library_artist_id ? "In library" : a.disambiguation || (a.fans ? `${fmtFans(a.fans)} fans` : "Artist");
   const href = a.library_artist_id && (libraryFirst || !a.ref) ? `#/artists/${a.library_artist_id}` : findArtist(a.ref);
   return h("a", { class: "tile artist", href },
     cover(a.image_url, a.name, { round: true }),
@@ -1428,7 +1428,7 @@ views.catalogArtist = {
     const a = p.artist;
     let action = null;
     if (a.library_artist_id) {
-      action = h("a", { class: "button", href: `#/artists/${a.library_artist_id}` }, "In your library");
+      action = h("a", { class: "button", href: `#/artists/${a.library_artist_id}` }, "In library");
     }
     const wantArtist = a.wanted ? wantedPill(a.wanted) : p.can_want ? catalogWantButton({ ref: a.ref }, "＋ Want artist", { small: false }) : null;
 

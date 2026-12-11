@@ -806,10 +806,10 @@ actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI, CatalogAdmi
             songs = Self.demoRecentlyPlayed.prefix(4).flatMap { (trackIDsByAlbum[$0] ?? []).prefix(3) }
                 .compactMap { tracksByID[$0] }
         case "discover":
-            (kind, title, detail) = (.discover, "Discover Weekly", "Songs in your library you have never played")
+            (kind, title, detail) = (.discover, "Discover Weekly", "Songs in the library you've never played")
             songs = everything.filter { !Self.demoRecentlyPlayed.contains($0.albumID) || $0.number > 6 }
         case "fresh":
-            (kind, title, detail) = (.fresh, "Fresh Finds", "New in your library this month")
+            (kind, title, detail) = (.fresh, "Fresh Finds", "New in the library this month")
             let newest = albumsByID.values.sorted { ($0.addedAt ?? .distantPast) > ($1.addedAt ?? .distantPast) }
             songs = newest.prefix(3).flatMap { (trackIDsByAlbum[$0.id] ?? []).prefix(4) }.compactMap { tracksByID[$0] }
         case let radio where radio.hasPrefix("artist-"):
@@ -1020,7 +1020,7 @@ actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI, CatalogAdmi
         switch request {
         case .track(let track):
             if track.libraryTrackID != nil {
-                return CatalogWantResult(message: "“\(track.title)” is already in your library.")
+                return CatalogWantResult(message: "“\(track.title)” is already in the library.")
             }
             let key = Self.demoTrackKey(artist: track.artist, title: track.title)
             if catalogWanted[key] != nil {
@@ -1046,13 +1046,13 @@ actor MockAPIClient: MyTunesAPI, FamilyAdminAPI, ConnectedAgentsAPI, CatalogAdmi
                     return CatalogWantResult(
                         added: added,
                         message: added.isEmpty
-                            ? "You already have everything by \(name)."
+                            ? "The library already has everything by \(name)."
                             : "Added \(added.count) release\(added.count == 1 ? "" : "s") by \(name) to Wanted."
                     )
                 }
                 if let album = demoCatalogAlbums(by: name).first(where: { $0.ref == ref }) {
                     if album.libraryAlbumID != nil {
-                        return CatalogWantResult(message: "“\(album.title)” is already in your library.")
+                        return CatalogWantResult(message: "“\(album.title)” is already in the library.")
                     }
                     let made = addDemoRequest(ref: ref, title: album.title, artist: name, year: album.year, art: album.artURL)
                     catalogWanted[ref] = made.id

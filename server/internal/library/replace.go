@@ -115,7 +115,7 @@ func (s *Scanner) completeReplacements(ctx context.Context) int {
 				// duplicate on disk is the right way to fail here.
 				s.log.ErrorContext(ctx, "retiring the replaced track failed; both copies remain",
 					"request_id", req.ID, "old", oldID, "new", replacement.ID, "err", err)
-				s.clearReplacement(ctx, req.ID, "the replacement is in your library; the old copy could not be removed")
+				s.clearReplacement(ctx, req.ID, "the replacement is in the library; the old copy could not be removed")
 				continue
 			}
 		}

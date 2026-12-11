@@ -529,7 +529,7 @@ extension View {
 func deleteTrackWarning(for track: Track) -> String {
     let who = track.artist.isEmpty ? track.album : track.artist
     let subject = who.isEmpty ? "This song" : "“\(track.title)” by \(who)"
-    return "\(subject) will be removed from your library, "
+    return "\(subject) will be removed from the library for everyone, "
         + "including every playlist and any offline copy on this device."
 }
 

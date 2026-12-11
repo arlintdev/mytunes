@@ -51,7 +51,7 @@
 	  the same code path, so this is not optional.
 	-->
 	<key>NSFaceIDUsageDescription</key>
-	<string>myTunes uses Face ID so you can unlock your library without typing your password.</string>
+	<string>myTunes uses Face ID so you can unlock myTunes without typing your password.</string>
 	<!-- Playback must survive the screen locking. -->
 	<key>UIBackgroundModes</key>
 	<array>

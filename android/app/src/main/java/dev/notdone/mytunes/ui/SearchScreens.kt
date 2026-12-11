@@ -130,7 +130,7 @@ fun SearchScreen(canSearch: Boolean, onAlbum: (Long) -> Unit, onWanted: () -> Un
                 try {
                     results = api.search(q)
                 } catch (e: ApiException) {
-                    error = if (e.isProviderUnavailable) "Search isn't available right now. Your library still plays as normal." else e.message
+                    error = if (e.isProviderUnavailable) "Search isn't available right now. The library still plays as normal." else e.message
                 }
             }
             local.join()
@@ -180,11 +180,11 @@ fun SearchScreen(canSearch: Boolean, onAlbum: (Long) -> Unit, onWanted: () -> Un
         when {
             lastSearched == null && !searching -> Message(
                 Icons.Filled.Search,
-                if (canSearch || hasCatalogs) "Find something new" else "Search your library",
+                if (canSearch || hasCatalogs) "Find something new" else "Search the library",
                 when {
-                    canSearch -> "Search your library, or for an artist or album to add to Wanted. It appears in your library when it arrives."
-                    hasCatalogs -> "Search your library, or for any artist to see their albums and songs."
-                    else -> "Find albums and songs in your library."
+                    canSearch -> "Search the library, or for an artist or album to add to Wanted. It appears in the library when it arrives."
+                    hasCatalogs -> "Search the library, or for any artist to see their albums and songs."
+                    else -> "Find albums and songs in the library."
                 },
             )
             library == null -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -196,7 +196,7 @@ fun SearchScreen(canSearch: Boolean, onAlbum: (Long) -> Unit, onWanted: () -> Un
                 Message(Icons.Outlined.CloudOff, "Couldn't search", error ?: libraryError, "Try again") { run(query.trim(), fromKeyboard = true) }
             else -> LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)) {
                 if (songs.isNotEmpty()) {
-                    item("library-header") { SearchHeader("In your library") }
+                    item("library-header") { SearchHeader("In the library") }
                     items(albums, key = { "album-${it.id}" }) { a ->
                         Row(
                             Modifier.fillMaxWidth().clickable { onAlbum(a.id) }.padding(16.dp, 8.dp),
@@ -314,7 +314,7 @@ private val statusLabels = mapOf(
     "searching" to "Looking for it",
     "downloading" to "Arriving",
     "importing" to "Adding to library",
-    "available" to "In your library",
+    "available" to "In library",
     "failed" to "Couldn't get it",
     "cancelled" to "Cancelled",
 )
@@ -338,7 +338,7 @@ fun WantedScreen(onAlbum: (Long) -> Unit) {
         )
         LoadView(loader) { wanted ->
             if (wanted.isEmpty()) {
-                Message(Icons.Outlined.Downloading, "Nothing wanted", "Albums you want from Search or Home show up here until they're in your library.")
+                Message(Icons.Outlined.Downloading, "Nothing wanted", "Albums you want from Search or Home show up here until they're in the library.")
             } else {
                 LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
                     items(wanted, key = { it.id }) { r -> WantedRow(r, onAlbum) { scope.launch { runCatching { api.removeWanted(r.id) }; loader.reload() } } }

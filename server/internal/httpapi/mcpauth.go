@@ -392,9 +392,9 @@ var loginPage = template.Must(template.New("login").Parse(`<!doctype html>
 </head><body><main>
   <div class="mark"><span></span></div>
   <h1>Connect to myTunes</h1>
-  <p class="lede"><span class="who">{{.ClientName}}</span> wants to use your myTunes library.</p>
+  <p class="lede"><span class="who">{{.ClientName}}</span> wants to use myTunes as you.</p>
   <div class="box">
-    It will be able to <b>search and browse your library</b>, <b>request music</b>, and
+    It will be able to <b>search and browse the library</b>, <b>request music</b>, and
     <b>organise your playlists and favourites</b> — as you, with what your account can do.
     You can disconnect it any time in myTunes › Settings › Connected Agents.
   </div>

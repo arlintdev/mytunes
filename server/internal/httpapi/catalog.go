@@ -450,7 +450,7 @@ func describeWant(res *wantResult, what, group string) string {
 	case len(res.Added) > 1:
 		msg := fmt.Sprintf("Added %d songs from %s to Wanted.", len(res.Added), group)
 		if have > 0 {
-			msg += fmt.Sprintf(" %d already in your library.", have)
+			msg += fmt.Sprintf(" %d already in the library.", have)
 		}
 		if missing > 0 {
 			msg += fmt.Sprintf(" %d couldn't be found.", missing)
@@ -459,7 +459,7 @@ func describeWant(res *wantResult, what, group string) string {
 	case len(res.Added) == 1:
 		return fmt.Sprintf("Added 1 song from %s to Wanted.", group)
 	case have > 0 && already == 0 && missing == 0:
-		return fmt.Sprintf("%s is already in your library.", what)
+		return fmt.Sprintf("%s is already in the library.", what)
 	case already > 0 && missing == 0:
 		return fmt.Sprintf("%s is already on your Wanted list.", what)
 	}

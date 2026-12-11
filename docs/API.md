@@ -1590,6 +1590,19 @@ Wanted in one tap.
 Every list respects the account's visibility (§14): a child's home screen is
 made of shared music, and has no suggestions and no Wanted.
 
+**The library is everyone's; your songs are yours.** The library is every song
+on the server, whoever added it. An account's own songs are the ones it has
+made its own: songs it **liked**, songs in **its playlists**, and songs it
+**asked for** (a request of its own that arrived, the song itself or the whole
+album asked for). Its plays, picks and skips (§22.4) are listening, not
+ownership: they rank what comes up, but playing something on a shared server
+doesn't make it yours. Everything "your" on the home screen (top artists,
+Forgotten Favourites, suggestions, Because you listen to …) is built from an
+account's own songs and listening; the rest of the library is there to
+discover (Library Discovery, Fresh Additions, Rediscover's never-played
+albums, cold-start mixes). Apps say "the library" for the shared library and
+keep "your" for likes, playlists, Wanted and listening.
+
 ### 19.1 Cost on a large library
 
 Nothing here scans the library or a person's whole history. The server reads a
@@ -1782,7 +1795,7 @@ are in a `ref` query parameter (URL-encode it).
   "wanted": null }
 ```
 `image_url` may be empty. `library_artist_id` is set when the library has this
-artist (offer "Open in your library"). `wanted` is `{"id","status"}` when the
+artist (offer "Open in the library"). `wanted` is `{"id","status"}` when the
 artist is on the user's Wanted list.
 
 **Album**
@@ -1868,7 +1881,7 @@ Every song in a §21 mix that the library doesn't have ("Want all"):
 ```json
 { "added": [ Request ],
   "skipped": [ { "title": "15 Step", "reason": "in_library" } ],
-  "message": "Added 9 songs from Hail to the Thief to Wanted. 1 already in your library." }
+  "message": "Added 9 songs from Hail to the Thief to Wanted. 1 already in the library." }
 ```
 
 Show `message` as it is (in a toast or banner), then reload the page so `wanted`
@@ -1924,7 +1937,7 @@ adds the catalog to the end of the list.
   artist opens their page.
 - **Catalog artist page:**
   - a header with the photo, name and fans, plus **Want** for the whole
-    artist (`ref`), or **In your library** when `library_artist_id` is set
+    artist (`ref`), or **In library** when `library_artist_id` is set
   - **Popular**: top tracks, each with Want, In library (plays it) or a
     Wanted status
   - **Albums**, **Singles and EPs**, and **Live and compilations**: tiles

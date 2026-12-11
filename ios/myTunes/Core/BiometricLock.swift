@@ -209,7 +209,7 @@ enum BiometricLock {
     static func unlockCredentials(
         from store: KeychainStore,
         serverURL: URL,
-        reason: String = "Unlock your myTunes library"
+        reason: String = "Unlock myTunes"
     ) async -> UnlockOutcome {
         let context = LAContext()
         // Two different passwords are in play on a Mac — the one you log in

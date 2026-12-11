@@ -1,7 +1,7 @@
 # myTunes (iOS and macOS)
 
-A native SwiftUI client for a myTunes server: browse and play your library,
-search the server's provider and request what you don't have yet, and watch
+A native SwiftUI client for a myTunes server: browse and play the household library,
+search the server's provider and request what it doesn't have yet, and watch
 those requests land.
 
 Two apps over one core: the iPhone app described below, and a native Mac app

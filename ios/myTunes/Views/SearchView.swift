@@ -57,8 +57,8 @@ struct SearchView: View {
                         icon: model.searchesProviders ? "sparkle.magnifyingglass" : "magnifyingglass",
                         title: "Search",
                         message: model.searchesProviders
-                            ? "Search your library, or find something new — tap Want on anything you don't already have, and the server will go and get it."
-                            : "Search your library by artist, album or song."
+                            ? "Search the library, or find something new — tap Want on anything the library doesn't have, and the server will go and get it."
+                            : "Search the library by artist, album or song."
                     )
                 }
                 .listRowBackground(Theme.background)
@@ -77,7 +77,7 @@ struct SearchView: View {
         .scrollContentBackground(.hidden)
         .librarySearchable(
             text: Binding(get: { model.query }, set: { model.query = $0 }),
-            prompt: model.searchesProviders ? "Artists, albums, songs" : "Search your library",
+            prompt: model.searchesProviders ? "Artists, albums, songs" : "Search the library",
             alwaysVisible: true
         )
         .onChange(of: model.query) { _, _ in model.queryChanged() }
@@ -103,10 +103,10 @@ struct SearchView: View {
                     if model.isSearchingLibrary || !model.hasSearchedLibrary {
                         HStack(spacing: 10) {
                             ProgressView()
-                            Text("Searching your library…").foregroundStyle(Theme.secondaryText)
+                            Text("Searching the library…").foregroundStyle(Theme.secondaryText)
                         }
                     } else {
-                        Text("Nothing in your library matches “\(model.query)”.")
+                        Text("Nothing in the library matches “\(model.query)”.")
                             .foregroundStyle(Theme.secondaryText)
                     }
                 }
@@ -151,7 +151,7 @@ struct SearchView: View {
                 }
             }
         } header: {
-            sectionHeader("In your library")
+            sectionHeader("In the library")
         }
     }
 
@@ -226,7 +226,7 @@ struct SearchView: View {
                 EmptyStateView(
                     icon: "antenna.radiowaves.left.and.right.slash",
                     title: "\(source.displayName) is unavailable",
-                    message: "The server cannot reach this source right now. Your library is unaffected — everything you already have still plays."
+                    message: "The server cannot reach this source right now. The library is unaffected — everything on the server still plays."
                 )
                 .listRowBackground(Theme.background)
                 .listRowSeparator(.hidden)
@@ -238,7 +238,7 @@ struct SearchView: View {
                 EmptyStateView(
                     icon: "antenna.radiowaves.left.and.right.slash",
                     title: "Provider unavailable",
-                    message: "The server could not reach its music provider. Your library is unaffected — you can still play everything you already have.",
+                    message: "The server could not reach its music provider. The library is unaffected — you can still play everything on the server.",
                     actionTitle: "Try Again",
                     action: { model.submit() }
                 )
@@ -425,13 +425,13 @@ struct SearchResultRow: View {
                         .foregroundStyle(.green)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Already in your library. Opens the album.")
+                .accessibilityLabel("Already in the library. Opens the album.")
             } else {
                 Label("In Library", systemImage: "checkmark.circle.fill")
                     .labelStyle(.iconOnly)
                     .font(.title3)
                     .foregroundStyle(.green)
-                    .accessibilityLabel("Already in your library")
+                    .accessibilityLabel("Already in the library")
             }
         } else if !canRequest {
             // Nothing to offer: no button, no explanation of a provider the
@@ -482,7 +482,7 @@ struct SearchResultRow: View {
         var parts = [result.title]
         if let artist = result.artist, artist != result.title { parts.append(artist) }
         if let year = result.year { parts.append(String(year)) }
-        if result.inLibrary { parts.append("in your library") }
+        if result.inLibrary { parts.append("in the library") }
         else if result.requested { parts.append("in Wanted") }
         return parts.joined(separator: ", ")
     }

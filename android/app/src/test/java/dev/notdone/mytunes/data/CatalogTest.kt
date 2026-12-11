@@ -149,7 +149,7 @@ class CatalogTest {
         val result = json.decodeFromString(CatalogWantResult.serializer(), """
             {"added": [{"id": 9, "title": "15 Step", "status": "pending"}],
              "skipped": [{"title": "Nude", "reason": "in_library"}, {"title": "X", "reason": "something_new"}],
-             "message": "Added 9 songs from In Rainbows to Wanted. 1 already in your library."}
+             "message": "Added 9 songs from In Rainbows to Wanted. 1 already in the library."}
         """.trimIndent())
         assertEquals(9L, result.added.single().id)
         assertEquals("something_new", result.skipped[1].reason)

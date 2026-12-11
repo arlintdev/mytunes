@@ -126,14 +126,14 @@ struct CatalogArtistView: View {
     private func artistAction(_ model: CatalogArtistViewModel) -> some View {
         if let libraryArtist = artist.libraryArtist {
             NavigationLink(value: libraryArtist) {
-                Label("In your library", systemImage: "checkmark.circle.fill")
+                Label("In library", systemImage: "checkmark.circle.fill")
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 6)
             }
             .buttonStyle(.bordered)
             .buttonBorderShape(.capsule)
             .tint(.green)
-            .accessibilityHint("Opens \(artist.name) in your library")
+            .accessibilityHint("Opens \(artist.name) in the library")
         } else if let wanted = artist.wanted {
             StatusChip(status: wanted.status)
         } else if model.canWant {
@@ -507,7 +507,7 @@ struct CatalogTrackRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Play \(track.title)")
-            .accessibilityHint("It's in your library")
+            .accessibilityHint("It's in the library")
         } else if let wanted = track.wanted {
             StatusChip(status: wanted.status)
         } else if canWant {
@@ -585,7 +585,7 @@ struct CatalogAlbumCard: View {
     }
 
     private var subtitle: String {
-        if album.libraryAlbumID != nil { return "In your library" }
+        if album.libraryAlbumID != nil { return "In library" }
         if let wanted = album.wanted { return "Wanted · \(wanted.status.label)" }
         return album.year.map(String.init) ?? " "
     }
@@ -624,7 +624,7 @@ struct CatalogArtistCard: View {
     }
 
     private var caption: String {
-        if artist.libraryArtistID != nil { return "In your library" }
+        if artist.libraryArtistID != nil { return "In library" }
         if !artist.disambiguation.isEmpty { return artist.disambiguation }
         return artist.fansLabel ?? "Artist"
     }
