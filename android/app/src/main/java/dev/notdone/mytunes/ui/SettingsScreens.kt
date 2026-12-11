@@ -176,7 +176,7 @@ fun SettingsScreen(onBack: () -> Unit, onFamily: () -> Unit, onAgents: () -> Uni
 
                 HorizontalDivider(color = Palette.hairline, modifier = Modifier.padding(top = 8.dp))
                 LinkRow(Icons.Outlined.AutoAwesome, "Connected Agents", onClick = onAgents)
-                Footnote("Let an AI agent like Claude search, add to Wanted and organise your music.")
+                Footnote("Let an AI agent like Claude search, add to Wanted and organise your playlists and favourites.")
 
                 SectionLabel("Playback", Modifier.padding(top = 12.dp))
                 Row(

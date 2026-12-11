@@ -169,7 +169,7 @@ func (e *Engine) Suggestions(ctx context.Context, user model.User, pg store.Page
 	}
 	// Only from real listening: suggesting more of a band picked at random
 	// for a cold start would be noise.
-	if len(p.trackPlays) == 0 && len(p.favTracks) == 0 {
+	if len(p.trackPlays) == 0 && len(p.own) == 0 {
 		return []Suggestion{}, 0, SuggestionsReady, nil
 	}
 	seeds, err := e.store.ArtistsByIDs(ctx, user.ID, take(p.topArtists, suggestSeeds))

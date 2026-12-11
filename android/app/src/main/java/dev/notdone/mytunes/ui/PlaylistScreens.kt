@@ -189,7 +189,7 @@ fun PlaylistScreen(playlistId: Long, onBack: () -> Unit, onAlbum: (Long) -> Unit
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete this playlist?") },
-            text = { Text("The songs stay in your library.") },
+            text = { Text("The songs stay in the library.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false

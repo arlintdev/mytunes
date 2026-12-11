@@ -184,3 +184,17 @@ func TestTrackWeightFollowsSkipsPicksAndPlays(t *testing.T) {
 		t.Errorf("a song skipped four times was picked first %d times in 2000 against an unknown one", got)
 	}
 }
+
+func TestYourOwnSongsWeighMoreThanTheLibrary(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	p := &profile{
+		trackPlays: map[int64]int{}, trackLast: map[int64]time.Time{},
+		favTracks:  map[int64]bool{1: true},
+		own:        map[int64]bool{1: true, 2: true},
+		trackSkips: map[int64]int{}, trackPicks: map[int64]int{},
+	}
+	liked, listed, library := p.trackWeight(1, now), p.trackWeight(2, now), p.trackWeight(3, now)
+	if !(liked > listed && listed > library) {
+		t.Errorf("liked %v, in a playlist or requested %v, only in the library %v: want them in that order", liked, listed, library)
+	}
+}

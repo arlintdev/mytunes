@@ -24,6 +24,9 @@ import (
 const (
 	// playWindow is how many of a user's newest plays a profile reads.
 	playWindow = 10000
+	// ownArtistMax is the most an artist's playlist and requested songs add
+	// to its score, the worth of four likes.
+	ownArtistMax = 2.0
 	// favWindow is how many of a user's newest favourites a profile reads.
 	favWindow = 2000
 	// graphPlays and graphPlaylistRows bound the household "goes with" graph.
@@ -99,6 +102,10 @@ type profile struct {
 	trackPlays   map[int64]int
 	trackLast    map[int64]time.Time
 	favTracks    map[int64]bool
+	// own are the user's own songs (store.MySongs): liked, in one of their
+	// playlists, or asked for and arrived. The library is everyone's; these
+	// are what "your" means.
+	own          map[int64]bool
 	playedAlbums map[int64]bool
 	// trackSkips and trackPicks count the songs a user skipped and chose in
 	// the last signalWindow.
@@ -130,7 +137,7 @@ func (e *Engine) profileFor(ctx context.Context, user model.User) (*profile, err
 	if err != nil {
 		return nil, err
 	}
-	favs, err := e.store.FavoritesMark(ctx, user.ID)
+	favs, err := e.store.MySongsMark(ctx, user.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -174,6 +181,7 @@ func (e *Engine) buildProfile(ctx context.Context, user model.User, now time.Tim
 		trackPlays:   map[int64]int{},
 		trackLast:    map[int64]time.Time{},
 		favTracks:    map[int64]bool{},
+		own:          map[int64]bool{},
 		playedAlbums: map[int64]bool{},
 		trackSkips:   map[int64]int{},
 		trackPicks:   map[int64]int{},
@@ -220,9 +228,25 @@ func (e *Engine) buildProfile(ctx context.Context, user model.User, now time.Tim
 		favAlbums[f.AlbumID]++
 		artistScore[f.ArtistID] += 0.5
 	}
+	// Songs in your playlists and songs you asked for count towards your
+	// artists too, a little less than a like, and no more than a few likes'
+	// worth per artist, so one requested box set doesn't make its artist
+	// your favourite.
+	mine, err := e.store.MySongs(ctx, user.ID)
+	if err != nil {
+		return nil, fmt.Errorf("reading your songs: %w", err)
+	}
+	ownScore := map[int64]float64{}
+	for _, m := range mine {
+		p.own[m.TrackID] = true
+		if !m.Liked && ownScore[m.ArtistID] < ownArtistMax {
+			ownScore[m.ArtistID] += 0.25
+			artistScore[m.ArtistID] += 0.25
+		}
+	}
 	p.topArtists = rankKeys(artistScore)
 
-	// Cold start: no plays and no favourites yet. Seed from a spread of the
+	// Cold start: no plays and no songs of your own yet. Seed from a spread of the
 	// library instead, so the first home screen still has mixes on it.
 	rng := seededRand(user.ID, dayNumber(now))
 	if len(p.topArtists) == 0 {
@@ -616,14 +640,15 @@ func (e *Engine) buildMixes(ctx context.Context, user model.User, p *profile, no
 		return err
 	}
 
-	// Forgotten favourites: played a lot, or favourited, and not for two months.
+	// Forgotten favourites: played a lot, or one of your own songs (liked, in
+	// a playlist of yours, or asked for), and not heard for two months.
 	var forgotten []int64
 	for id, n := range p.trackPlays {
 		if n >= 3 && now.Sub(p.trackLast[id]) > 60*24*time.Hour {
 			forgotten = append(forgotten, id)
 		}
 	}
-	for id := range p.favTracks {
+	for id := range p.own {
 		last, played := p.trackLast[id]
 		if (!played || now.Sub(last) > 60*24*time.Hour) && p.trackPlays[id] < 3 {
 			forgotten = append(forgotten, id)
@@ -715,7 +740,7 @@ func (e *Engine) buildMixes(ctx context.Context, user model.User, p *profile, no
 	}
 	pool = dedupe(pool)
 	shuffle(wrng, pool)
-	return add("discover", MixDiscover, "Library Discovery", "Songs in your library you've never played", pool)
+	return add("discover", MixDiscover, "Library Discovery", "Songs in the library you've never played", pool)
 }
 
 // radioTracks picks a mix's songs from a set of artists: the first artist is
@@ -778,6 +803,8 @@ func (p *profile) trackWeight(id int64, now time.Time) float64 {
 	w := 1.0
 	if p.favTracks[id] {
 		w += 3
+	} else if p.own[id] {
+		w += 2
 	}
 	w += math.Min(float64(p.trackPlays[id]), 20) * 0.3
 	w += math.Min(float64(p.trackPicks[id]), 10) * 0.6
@@ -790,15 +817,15 @@ func (p *profile) trackWeight(id int64, now time.Time) float64 {
 	return w
 }
 
-// Disliked says whether a user has skipped a song at least twice lately and
-// not chosen it since, so the radio leaves it out of the songs it adds on top
+// Disliked says whether a user has skipped a song at least twice lately, not
+// chosen it since, and not made it theirs (a like, a playlist, a request), so the radio leaves it out of the songs it adds on top
 // of its weighted picks.
 func (e *Engine) Disliked(ctx context.Context, user model.User, trackID int64) bool {
 	p, err := e.profileFor(ctx, user)
 	if err != nil || p == nil {
 		return false
 	}
-	return p.trackSkips[trackID] >= 2 && p.trackPicks[trackID] == 0
+	return p.trackSkips[trackID] >= 2 && p.trackPicks[trackID] == 0 && !p.own[trackID]
 }
 
 // RadioTracks picks songs for a radio station from a set of library artists,
@@ -997,7 +1024,7 @@ func (e *Engine) Home(ctx context.Context, user model.User) (*Home, error) {
 
 	// Top artists only from real listening: a cold-start sample is not
 	// anyone's "top".
-	if len(p.trackPlays) > 0 || len(p.favTracks) > 0 {
+	if len(p.trackPlays) > 0 || len(p.own) > 0 {
 		if h.TopArtists, err = e.store.ArtistsByIDs(ctx, user.ID, take(p.topArtists, topArtistMax)); err != nil {
 			return nil, err
 		}

@@ -39,7 +39,7 @@ struct NowPlayingView: View {
                 EmptyStateView(
                     icon: "music.note",
                     title: "Nothing playing",
-                    message: "Pick something from your library."
+                    message: "Pick something from the library."
                 )
             }
         }

@@ -236,7 +236,7 @@ fun CatalogArtistCard(artist: CatalogArtist, size: Dp = 120.dp, onClick: () -> U
             textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         )
         Text(
-            if (artist.libraryArtistId != null) "In your library" else "Artist",
+            if (artist.libraryArtistId != null) "In library" else "Artist",
             style = MaterialTheme.typography.bodySmall, color = Palette.secondaryText,
             maxLines = 1, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
         )
@@ -252,7 +252,7 @@ private fun CatalogAlbumCard(album: CatalogAlbum, onClick: () -> Unit) {
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         )
         val status = when {
-            album.libraryAlbumId != null -> "In your library"
+            album.libraryAlbumId != null -> "In library"
             album.wanted != null -> wantedStatusLabel(album.wanted.status)
             else -> null
         }
@@ -389,7 +389,7 @@ fun CatalogArtistScreen(
                             when {
                                 artist.libraryArtistId != null -> OutlinedButton(onClick = { onLibraryArtist(artist.libraryArtistId) }) {
                                     Icon(Icons.Outlined.LibraryMusic, null, tint = Palette.accent, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp)); Text("In your library", color = Palette.accent)
+                                    Spacer(Modifier.width(8.dp)); Text("In library", color = Palette.accent)
                                 }
                                 artist.wanted != null && !(p.canWant && artist.wanted.canWantAgain()) -> WantedStatus(artist.wanted)
                                 p.canWant -> WantButton("Want", artist.ref in page.busy, { page.want(artist.ref) { api.catalogWant(artist.ref) } })
@@ -581,7 +581,7 @@ fun DiscoverMixScreen(mixId: String, onBack: () -> Unit) {
                                 }
                                 Text(
                                     "${tracks.size} song${if (tracks.size == 1) "" else "s"}" +
-                                        if (playable.isNotEmpty()) " · ${playable.size} in your library" else "",
+                                        if (playable.isNotEmpty()) " · ${playable.size} in the library" else "",
                                     style = MaterialTheme.typography.bodySmall, color = Palette.tertiaryText, modifier = Modifier.padding(top = 4.dp),
                                 )
                                 Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

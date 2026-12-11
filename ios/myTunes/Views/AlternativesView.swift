@@ -69,7 +69,7 @@ struct AlternativesView: View {
             // sequence is reassuring: nothing is lost until the new copy is
             // really there.
             Text(
-                "\(candidate.title) will be downloaded. Once it is in your library it takes this "
+                "\(candidate.title) will be downloaded. Once it is in the library it takes this "
                 + "track's place in every playlist, and the old copy is removed. "
                 + "If the download fails, nothing changes."
             )
@@ -180,7 +180,7 @@ struct AlternativesView: View {
         var parts: [String] = []
         if let artist = result.artist, !artist.isEmpty { parts.append(artist) }
         if let year = result.year { parts.append(String(year)) }
-        if result.inLibrary { parts.append("Already in your library") }
+        if result.inLibrary { parts.append("Already in the library") }
         return parts.isEmpty ? result.type.capitalized : parts.joined(separator: " · ")
     }
 

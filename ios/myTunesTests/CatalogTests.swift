@@ -114,11 +114,11 @@ struct CatalogDecodingTests {
         let result = try decode(CatalogWantResult.self, """
         {"added":[{"id":7,"ref":"provider:x:video:1","title":"Undertow","status":"pending"}],
          "skipped":[{"title":"15 Step","reason":"in_library"}],
-         "message":"Added 1 song to Wanted. 1 already in your library."}
+         "message":"Added 1 song to Wanted. 1 already in the library."}
         """)
         #expect(result.added.map(\.id) == [7])
         #expect(result.skipped == [.init(title: "15 Step", reason: "in_library")])
-        #expect(result.message == "Added 1 song to Wanted. 1 already in your library.")
+        #expect(result.message == "Added 1 song to Wanted. 1 already in the library.")
 
         let bare = try decode(CatalogWantResult.self, #"{"added":[],"skipped":[]}"#)
         #expect(!bare.message.isEmpty)

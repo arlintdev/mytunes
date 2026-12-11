@@ -126,7 +126,7 @@ fun LibraryScreen(onAlbum: (Long) -> Unit, onArtist: (Long) -> Unit, onSettings:
     val filterField = @Composable { modifier: Modifier ->
         TextField(
             filter, { filter = it },
-            placeholder = { Text("Filter your library", maxLines = 1) },
+            placeholder = { Text("Filter the library", maxLines = 1) },
             leadingIcon = { Icon(Icons.Filled.Search, null) },
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
